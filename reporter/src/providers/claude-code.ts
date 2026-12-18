@@ -3,8 +3,7 @@
  *
  * Provider-specific and kept apart from the normalized schema. Only hook event names are modelled
  * here. Raw hook payloads (which contain session IDs, prompts, transcript paths, working
- * directories and tool data) are not modelled, parsed or copied: reading them belongs to the hook
- * adapter, a later stage.
+ * directories and tool data) are read only by `claude-code-hook.ts`, through an allow-list.
  */
 
 import type { EventType } from '../event.js';

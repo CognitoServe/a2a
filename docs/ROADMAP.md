@@ -26,8 +26,9 @@ Goal: establish verified facts about the environment and agent hook mechanisms.
 
 ## Stage 1 — Local reporter (F1–F7, Claude Code first)
 Steps:
-- [ ] 1.1 Reporter project initialization and versioned event schema with runtime validation (executed;
-      awaiting external review).
+- [x] 1.1 Reporter project initialization and versioned event schema with runtime validation (approved).
+- [ ] 1.2 Input validation and privacy enforcement: bounded parsing, allow-list extraction, HMAC session
+      references, event IDs, fail-closed errors (executed; awaiting external review).
 
 Stage acceptance criteria:
 - One command installs the reporter; one command uninstalls it and leaves no hooks, files or settings behind (verified on a clean machine).

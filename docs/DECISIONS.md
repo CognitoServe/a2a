@@ -109,21 +109,9 @@ Proposed technology choices are never recorded as Accepted.
   input needs explicit runtime validation; Node.js start-up cost per hook is not yet measured.
 - **Status:** Accepted (externally approved with Stage 1.1).
 
----
-
-## Proposed (not approved)
-
-## P-001 — Experimental probes use Node.js built-ins only
-- **Context:** Node.js v24.5.0 is installed; `jq` is not. EXP-0.2.1 used a Node built-in-only probe.
-- **Decision:** Proposed: continue using Node.js built-ins for Stage 0 experiment scripts.
-- **Reasoning:** No dependency installation; JSON parsing available; already proven to run as a hook.
-- **Alternatives:** Python (available), PowerShell, Git Bash + jq (jq not installed).
-- **Trade-offs:** Not a production-stack decision; Node process start-up cost per hook not yet measured.
-- **Status:** Proposed.
-
-## P-002 — Reporter package layout and tooling (Stage 1.1)
+## D-013 — Reporter package layout and tooling (Stage 1.1)
 - **Context:** Stage 1.1 initializes the repository and the reporter project.
-- **Decision:** Proposed: one Git repository at the project root; the reporter is a self-contained npm package
+- **Decision:** One Git repository at the project root; the reporter is a self-contained npm package
   in `reporter/` (`src/`, `test/`, compiled to `dist/`). TypeScript 7.1.2 (current release, native compiler)
   and `@types/node` 24.19.5 are the only dependencies, both development-only and pinned exactly with a
   committed lockfile; they were installed with `--ignore-scripts`. Tests are compiled with `tsc` and run with
@@ -137,11 +125,11 @@ Proposed technology choices are never recorded as Accepted.
 - **Trade-offs:** TypeScript 7 installs one platform-specific binary package (`@typescript/typescript-win32-x64`
   here) and is a new major release; `@types/node` adds `undici-types`. Four packages in total. Node.js >= 24
   is declared because only v24.5.0 has been tested.
-- **Status:** Proposed.
+- **Status:** Accepted (externally approved with Stage 1.1; formerly P-002).
 
-## P-003 — Normalized event schema v1 and hand-written runtime validation (Stage 1.1)
+## D-014 — Normalized event schema v1 and hand-written runtime validation (Stage 1.1)
 - **Context:** Stage 1.1 defines the internal event schema and its runtime validation.
-- **Decision:** Proposed: a closed six-field schema (`schema_version`, `event_id`, `provider`, `session_ref`,
+- **Decision:** A closed six-field schema (`schema_version`, `event_id`, `provider`, `session_ref`,
   `event_type`, `observed_at`; see `docs/ARCHITECTURE.md`) validated by a hand-written validator with no
   dependencies. Validation errors contain only a fixed code and a schema field name, never input values or
   unexpected key names. `session_ref` must be 64 lowercase hex characters, which rejects raw provider session
@@ -151,4 +139,50 @@ Proposed technology choices are never recorded as Accepted.
 - **Alternatives:** JSON Schema + Ajv; Zod; TypeScript types only (rejected: no runtime check).
 - **Trade-offs:** Validation logic must be maintained by hand and kept in step with the TypeScript type (a
   compile-time check ties the field list to the interface). Errors are less descriptive by design.
+- **Status:** Accepted (externally approved with Stage 1.1; formerly P-003).
+
+---
+
+## Proposed (not approved)
+
+## P-001 — Experimental probes use Node.js built-ins only
+- **Context:** Node.js v24.5.0 is installed; `jq` is not. EXP-0.2.1 used a Node built-in-only probe.
+- **Decision:** Proposed: continue using Node.js built-ins for Stage 0 experiment scripts.
+- **Reasoning:** No dependency installation; JSON parsing available; already proven to run as a hook.
+- **Alternatives:** Python (available), PowerShell, Git Bash + jq (jq not installed).
+- **Trade-offs:** Not a production-stack decision; Node process start-up cost per hook not yet measured.
+- **Status:** Proposed.
+
+## P-004 — Session reference derivation and session key handling (Stage 1.2)
+- **Context:** `session_ref` must correlate a session's events without revealing the provider session ID.
+- **Decision:** Proposed: `session_ref = hex(HMAC-SHA256(key, "a2a:session_ref:v1" NUL provider NUL
+  providerSessionId))`. The key is 32 bytes from `crypto.randomBytes`, imported as a Node.js secret
+  `KeyObject`; all-zero material and any other length are rejected. Key generation (`session-key.ts`) and
+  derivation (`session-ref.ts`) are separate modules. Storage is specified (`docs/ARCHITECTURE.md`) but not
+  implemented.
+- **Reasoning:** A keyed hash cannot be reversed or confirmed by brute force over the small UUID-shaped ID
+  space without the key, unlike a plain hash. The label versions the construction; including the provider
+  prevents cross-provider collisions. `KeyObject` keeps key bytes out of `String`, `JSON` and `inspect` output.
+- **Alternatives:** Plain SHA-256 (confirmable by anyone holding a candidate session ID); random per-session
+  IDs held in a local mapping (needs shared state between hook processes); truncated references (shorter, but
+  higher collision risk and inconsistent with schema v1).
+- **Trade-offs:** References depend on the key: losing or rotating it breaks correlation of in-flight sessions,
+  and the same session on two installations gets different references. Correctness depends on persistent
+  key storage, not yet implemented.
+- **Status:** Proposed.
+
+## P-005 — Claude Code hook ingestion: bounded, allow-listed, fail-closed (Stage 1.2)
+- **Context:** Raw hook payloads contain prompts, paths, tool data and possibly credentials.
+- **Decision:** Proposed: raw input is limited to 1 MiB of UTF-8 (checked before decoding or parsing), must be
+  valid UTF-8 and a JSON object. Only `hook_event_name` (one of the six supported events) and `session_id`
+  (UUID format, 8-4-4-4-12 hex) are read, as own data properties; all other fields are ignored and never
+  copied. Any failure yields a fixed error code (optionally one allow-listed field name) and no event; the
+  assembled event is re-validated against schema v1 before it is returned.
+- **Reasoning:** Allow-listing tolerates the extra keys seen in desktop payloads (EXP-0.2.7) while never
+  touching sensitive fields; failing closed means an unexpected format loses an event rather than leaking data.
+- **Alternatives:** Deny-list redaction of known sensitive fields (misses new fields); accepting any
+  non-empty session ID string (wider input to the HMAC, less protection against misplaced data).
+- **Trade-offs:** A future Claude Code change to the session ID format or event names drops events until the
+  reporter is updated. Only schema v1 fields are produced; tool names, sources and end reasons are not yet
+  captured.
 - **Status:** Proposed.

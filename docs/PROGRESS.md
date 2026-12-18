@@ -17,8 +17,9 @@ Last updated: 2026-12-18
 | Stage 0.2.7 Claude Code Desktop hook compatibility | **Approved and complete** (EXP-0.2.7; desktop 2.1.352: all 6 events incl. SessionEnd, 1 session) |
 | Stage 0 technical discovery | **Complete** (externally declared). Codex mechanism, timeouts and teardown reliability were not investigated |
 | Production technology stack | Reporter: Node.js, TypeScript strict, `node:test`, npm (D-012). Server, database, transport, dashboard: undecided |
-| Stage 1.1 reporter project initialization and event schema | **Executed — awaiting external review** (105/105 tests pass; P-002, P-003) |
-| Application implementation | Started: reporter scaffold, event schema v1 and validation only |
+| Stage 1.1 reporter project initialization and event schema | **Approved and complete** (105/105 tests; D-013, D-014) |
+| Stage 1.2 input validation and privacy enforcement | **Executed — awaiting external review** (243/243 tests; P-004, P-005) |
+| Application implementation | Reporter library only: schema v1, validation, bounded parsing, allow-list extraction, session_ref derivation. No storage, networking or hook registration |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
@@ -34,6 +35,10 @@ Last updated: 2026-12-18
   checked at output level only; hook failures are not surfaced by the CLI in `-p` text mode.
 - Timeouts and teardown reliability: separate experiments, each requiring its own approval.
 - Codex hook/event mechanism: not investigated; `provider` currently allows only `claude-code`.
+- Claude Code `session_id` format: UUID form (8-4-4-4-12 hex) checked only against local transcript file names,
+  with digits masked (no IDs read), on the assumption that file names equal session IDs. Not yet checked
+  against live hook payloads (the EXP probes stored presence only).
+- Session key storage: requirements defined (`docs/ARCHITECTURE.md`); not implemented.
 
 ## Stage 1.1 verification (2026-12-18)
 - `npm test` (clean build with `tsc`, then `node --test`): 105 tests, 9 suites, 105 pass, 0 fail.
@@ -42,7 +47,19 @@ Last updated: 2026-12-18
   tests; accepting any `session_ref` string failed 6; echoing key names in errors failed 14.
 - `npm audit`: 0 vulnerabilities. Installed packages: `typescript` 7.1.2, `@typescript/typescript-win32-x64`
   7.1.2, `@types/node` 24.19.5, `undici-types` 7.24.6; none has an install script.
-- Git initialized (`main`); nothing committed.
+- Git initialized (`main`); committed afterwards as `ca8ab56`.
+
+## Stage 1.2 verification (2026-12-18)
+- `npm test`: 243 tests, 30 suites, 243 pass, 0 fail (Stage 1.1 regression suites included).
+  `npm run typecheck`: no errors.
+- Per file: `validate` 90, `claude-code` 15 (unchanged from 1.1); `input` 28, `session-key` 19,
+  `session-ref` 18, `claude-code-hook` 73 (new).
+- First run: 242/243. The failure was a test-helper bug (a default parameter replaced an explicit `undefined`
+  key with the valid key); the test was fixed to call the function directly. No source change was needed.
+- Fault injection into compiled modules (each restored afterwards; 0 failures after restore): no size limit → 6
+  failures; event name echoed in error → 8; HMAC key ignored → 3; constant `event_id` → 1; no `session_id`
+  format check → 8; all-zero key accepted → 1.
+- No runtime dependencies; source imports only `node:crypto` and project modules.
 
 ## Next step
-External review of Stage 1.1. No further stage is approved.
+External review of Stage 1.2. No further stage is approved.
