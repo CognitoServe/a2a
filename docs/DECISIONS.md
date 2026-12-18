@@ -141,21 +141,9 @@ Proposed technology choices are never recorded as Accepted.
   compile-time check ties the field list to the interface). Errors are less descriptive by design.
 - **Status:** Accepted (externally approved with Stage 1.1; formerly P-003).
 
----
-
-## Proposed (not approved)
-
-## P-001 — Experimental probes use Node.js built-ins only
-- **Context:** Node.js v24.5.0 is installed; `jq` is not. EXP-0.2.1 used a Node built-in-only probe.
-- **Decision:** Proposed: continue using Node.js built-ins for Stage 0 experiment scripts.
-- **Reasoning:** No dependency installation; JSON parsing available; already proven to run as a hook.
-- **Alternatives:** Python (available), PowerShell, Git Bash + jq (jq not installed).
-- **Trade-offs:** Not a production-stack decision; Node process start-up cost per hook not yet measured.
-- **Status:** Proposed.
-
-## P-004 — Session reference derivation and session key handling (Stage 1.2)
+## D-015 — Session reference derivation and session key handling (Stage 1.2)
 - **Context:** `session_ref` must correlate a session's events without revealing the provider session ID.
-- **Decision:** Proposed: `session_ref = hex(HMAC-SHA256(key, "a2a:session_ref:v1" NUL provider NUL
+- **Decision:** `session_ref = hex(HMAC-SHA256(key, "a2a:session_ref:v1" NUL provider NUL
   providerSessionId))`. The key is 32 bytes from `crypto.randomBytes`, imported as a Node.js secret
   `KeyObject`; all-zero material and any other length are rejected. Key generation (`session-key.ts`) and
   derivation (`session-ref.ts`) are separate modules. Storage is specified (`docs/ARCHITECTURE.md`) but not
@@ -169,11 +157,11 @@ Proposed technology choices are never recorded as Accepted.
 - **Trade-offs:** References depend on the key: losing or rotating it breaks correlation of in-flight sessions,
   and the same session on two installations gets different references. Correctness depends on persistent
   key storage, not yet implemented.
-- **Status:** Proposed.
+- **Status:** Accepted (externally approved with Stage 1.2.2; formerly P-004).
 
-## P-005 — Claude Code hook ingestion: bounded, allow-listed, fail-closed (Stage 1.2)
+## D-016 — Claude Code hook ingestion: bounded, allow-listed, fail-closed (Stage 1.2)
 - **Context:** Raw hook payloads contain prompts, paths, tool data and possibly credentials.
-- **Decision:** Proposed: raw input is limited to 1 MiB of UTF-8 (checked before decoding or parsing), must be
+- **Decision:** raw input is limited to 1 MiB of UTF-8 (checked before decoding or parsing), must be
   valid UTF-8 and a JSON object. Only `hook_event_name` (one of the six supported events) and `session_id`
   (UUID format, 8-4-4-4-12 hex) are read, as own data properties; all other fields are ignored and never
   copied. Any failure yields a fixed error code (optionally one allow-listed field name) and no event; the
@@ -185,9 +173,9 @@ Proposed technology choices are never recorded as Accepted.
 - **Trade-offs:** A future Claude Code change to the session ID format or event names drops events until the
   reporter is updated. Only schema v1 fields are produced; tool names, sources and end reasons are not yet
   captured.
-- **Status:** Proposed.
+- **Status:** Accepted (externally approved with Stage 1.2.2; formerly P-005).
 
-## P-006 — Stage 1.2.2 security audit remediation
+## D-017 — Stage 1.2.2 security audit remediation
 - **Context:** The Stage 1.2 read-only security audit (PASS WITH CONDITIONS, no confirmed vulnerability)
   found that case variants of one session ID gave different references, duplicate keys were silently
   resolved to the last value, a crypto library failure was reported as `invalid_key`, and BOM handling
@@ -218,4 +206,16 @@ Proposed technology choices are never recorded as Accepted.
   private to `input.ts` and called only after parsing. Inputs are scanned twice (parse, then scan), both
   linear in at most 1 MiB. The `session_ref` of an uppercase session ID changes from its Stage 1.2 value;
   no references are stored yet, so nothing is migrated.
+- **Status:** Accepted (externally approved with Stage 1.2.2; formerly P-006).
+
+---
+
+## Proposed (not approved)
+
+## P-001 — Experimental probes use Node.js built-ins only
+- **Context:** Node.js v24.5.0 is installed; `jq` is not. EXP-0.2.1 used a Node built-in-only probe.
+- **Decision:** Proposed: continue using Node.js built-ins for Stage 0 experiment scripts.
+- **Reasoning:** No dependency installation; JSON parsing available; already proven to run as a hook.
+- **Alternatives:** Python (available), PowerShell, Git Bash + jq (jq not installed).
+- **Trade-offs:** Not a production-stack decision; Node process start-up cost per hook not yet measured.
 - **Status:** Proposed.

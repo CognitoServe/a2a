@@ -18,8 +18,8 @@ Last updated: 2026-12-18
 | Stage 0 technical discovery | **Complete** (externally declared). Codex mechanism, timeouts and teardown reliability were not investigated |
 | Production technology stack | Reporter: Node.js, TypeScript strict, `node:test`, npm (D-012). Server, database, transport, dashboard: undecided |
 | Stage 1.1 reporter project initialization and event schema | **Approved and complete** (105/105 tests; D-013, D-014) |
-| Stage 1.2 input validation and privacy enforcement | Executed (243/243 tests; P-004, P-005); security audit: **PASS WITH CONDITIONS**, no confirmed vulnerability |
-| Stage 1.2.2 security audit remediation | **Executed — awaiting external review** (286/286 tests; P-006; future requirements R1–R7) |
+| Stage 1.2 input validation and privacy enforcement | **Approved and complete** (243/243 tests; D-015, D-016); security audit: PASS WITH CONDITIONS, no confirmed vulnerability |
+| Stage 1.2.2 security audit remediation | **Approved and complete** (286/286 tests; D-017; future requirements R1–R7) |
 | Application implementation | Reporter library only: schema v1, validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation. No storage, networking or hook registration |
 
 ## Open verification items
@@ -98,4 +98,4 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Assumptions behind the tests were verified first (EXP-1.2.2).
 
 ## Next step
-External review of Stage 1.2.2. No further stage is approved.
+Stage 1.3 (Claude Code event normalization) is approved and in progress.

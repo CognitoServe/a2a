@@ -27,10 +27,10 @@ Goal: establish verified facts about the environment and agent hook mechanisms.
 ## Stage 1 — Local reporter (F1–F7, Claude Code first)
 Steps:
 - [x] 1.1 Reporter project initialization and versioned event schema with runtime validation (approved).
-- [ ] 1.2 Input validation and privacy enforcement: bounded parsing, allow-list extraction, HMAC session
-      references, event IDs, fail-closed errors (executed; security audit PASS WITH CONDITIONS).
-- [ ] 1.2.2 Security audit remediation: session ID case, duplicate keys, error codes, BOM, stronger tests;
-      future requirements R1–R7 documented (executed; awaiting external review).
+- [x] 1.2 Input validation and privacy enforcement: bounded parsing, allow-list extraction, HMAC session
+      references, event IDs, fail-closed errors (approved; security audit PASS WITH CONDITIONS).
+- [x] 1.2.2 Security audit remediation: session ID case, duplicate keys, error codes, BOM, stronger tests;
+      future requirements R1–R7 documented (approved).
 
 Stage acceptance criteria:
 - One command installs the reporter; one command uninstalls it and leaves no hooks, files or settings behind (verified on a clean machine).

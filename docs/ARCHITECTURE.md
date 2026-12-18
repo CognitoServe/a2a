@@ -106,7 +106,7 @@ error code; it never returns both.
 3. Reject input in which `hook_event_name` or `session_id` occurs more than once as a top-level key,
    including escaped spellings (`duplicate_field`), because `JSON.parse` silently keeps the last value. After
    `JSON.parse` has accepted the text, a linear scan skips string tokens, tracks bracket depth and collects
-   the top-level keys (P-006); no regular expressions are used.
+   the top-level keys (D-017); no regular expressions are used.
 4. Read only `hook_event_name` and `session_id`, as own data properties. `hook_event_name` must be one of the
    six supported events (`unsupported_event` otherwise); `session_id` must be UUID-formatted
    (`invalid_field`) and is lowercased before derivation. Every other field, at any depth, is ignored and
@@ -118,7 +118,7 @@ Errors contain only the code and, where relevant, `hook_event_name` or `session_
 input values, key material, parser or exception messages. The module performs no I/O and writes no output.
 
 ### Session reference derivation
-`session_ref = hex(HMAC-SHA256(key, "a2a:session_ref:v1" NUL provider NUL providerSessionId))` (P-004). The
+`session_ref = hex(HMAC-SHA256(key, "a2a:session_ref:v1" NUL provider NUL providerSessionId))` (D-015). The
 key is 32 bytes from the OS CSPRNG (`crypto.randomBytes`), held as a secret `KeyObject`. Generation and
 derivation are separate modules. `deriveSessionRef` uses the session ID exactly as given; the Claude Code
 adapter lowercases it first, so every spelling of one UUID gives one reference. Invalid arguments give
