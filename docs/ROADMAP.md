@@ -1,0 +1,84 @@
+# Roadmap
+
+Each stage is complete only when all its acceptance criteria are met with recorded evidence
+(`docs/EXPERIMENTS.md` or test results). Stages run in order; each step within a stage needs approval.
+Feature numbers (F1–F21) refer to `docs/PRODUCT.md`.
+
+**Cross-cutting rule:** privacy enforcement and failure isolation begin with the first reporter
+implementation (Stage 1) and are re-tested in every later stage.
+
+Targets marked *TBD* are not yet approved and must be set before that stage starts.
+
+## Stage 0 — Technical discovery
+Goal: establish verified facts about the environment and agent hook mechanisms.
+- [x] 0.1 Environment inspected and documented (EXP-0.1).
+- [x] 0.2.1 Synchronous Claude Code `SessionStart` hook delivers valid JSON to a local process (EXP-0.2.1, approved).
+- [x] 0.2.2 Asynchronous `SessionStart` delivery (EXP-0.2.2, approved). Non-blocking behaviour and reliability unverified.
+- [x] 0.2.3 Multiple lifecycle event capture (EXP-0.2.3, approved). SessionEnd not captured.
+- [x] 0.2.4 Sequential event delivery reliability, 5 runs (EXP-0.2.4, approved; preliminary).
+- [x] 0.2.5 Hook failure isolation (EXP-0.2.5, approved; preliminary).
+- [x] 0.2.6 Non-blocking behaviour and performance (EXP-0.2.6, approved).
+- [x] 0.2.7 Claude Code Desktop hook compatibility (EXP-0.2.7, approved).
+- [x] Reporter technology approved: Node.js, TypeScript strict, `node:test`, npm (D-012). Server stack undecided.
+- Stage 0 declared complete by external review. Not performed, carried forward to be scheduled separately:
+  - [ ] Timeouts; teardown reliability (incl. SessionEnd); event-to-status mapping experiments.
+  - [ ] Codex hook/event mechanism documented and verified with one experiment.
+
+## Stage 1 — Local reporter (F1–F7, Claude Code first)
+Steps:
+- [ ] 1.1 Reporter project initialization and versioned event schema with runtime validation (executed;
+      awaiting external review).
+
+Stage acceptance criteria:
+- One command installs the reporter; one command uninstalls it and leaves no hooks, files or settings behind (verified on a clean machine).
+- Selected Claude Code events are captured into a persistent local queue (F5).
+- 100% of queued records pass the secret-removal and privacy tests; zero raw payload fields persisted (automated tests, F4).
+- Heartbeat emitted every 30 s ± *TBD* tolerance (F6, test).
+- Failure injection (reporter crash, disk full, queue locked, timeout) produces no change in agent output or exit code in any tested case (F7).
+- Added latency per hook invocation below a measured, approved threshold (*TBD*).
+
+## Stage 2 — Event ingestion (F8, F10)
+- Server accepts authenticated reporter submissions; unauthenticated requests are rejected (test).
+- Invalid or oversized events are rejected without crashing the server (test).
+- Deduplication: replaying the same batch creates no duplicate events (test).
+- Events queued during a server outage are delivered after recovery (test).
+- Event history is retained for 30 days by default and purged after (test with controlled clock).
+
+## Stage 3 — State engine (F9)
+- Each approved status (Working, Needs approval, Your turn, Failed, Lost contact, Ended) is derived correctly from recorded event sequences (test per status).
+- `Stop` maps to "Your turn" and is never treated as task success (test).
+- Missing heartbeats produce "Lost contact" after a *TBD* timeout (test).
+- Out-of-order and missing events produce a defined, documented state (tests).
+
+## Stage 4 — Live dashboard (F12–F15)
+- Live agent list orders agents requiring attention first (test).
+- Agent cards show person, agent, repository, branch, task, status and time, limited by sharing level (tests per level).
+- Session event timeline shows a session's events in order (test).
+- Filters by person, repository, agent and status return correct results (tests).
+- A status change appears within the latency target (*TBD*). Dashboard performs no agent actions (review).
+
+## Stage 5 — Codex integration (F2)
+- Codex sessions produce the same normalized events and statuses as Claude Code (tests with recorded fixtures).
+- Codex adapter passes the same privacy and failure-isolation suites as Claude Code.
+
+## Stage 6 — Reliability
+- Reporter, queue and server survive restart without event loss beyond a defined bound (test).
+- Queue size is bounded with a documented overflow policy (test).
+- Soak test of *TBD* duration completes with no agent disruption and no unbounded resource growth.
+
+## Stage 7 — Team and privacy (F16–F18)
+- Admins can create a team, issue invitation links and remove members; members cannot (authorization tests).
+- Admin and member roles enforced on every server endpoint (tests incl. cross-team access attempts).
+- Sharing levels nothing / status only (default) / full detail expose exactly their permitted fields (tests).
+- Sharing level is enforced by the reporter before transmission, not only by the server (test).
+
+## Stage 8 — Coordination and alerts (F19–F21)
+- Alerts fire for excessive approval waiting, agent failure or lost contact, and potential overlapping file modifications across developers, at *TBD* thresholds (tests).
+- Alerts are delivered to Slack or Discord (initial order undecided) (integration test).
+- Alerts and coordination features are observational only; no agent control paths exist (review).
+
+## Stage 9 — Packaging and validation (F1, F11)
+- Server deploys with a single Docker command on a clean machine from documented steps.
+- Reporter one-command install and clean uninstall verified on clean machines.
+- Full privacy, failure-isolation, security review and acceptance suites pass.
+- All V1 acceptance criteria in `docs/PRODUCT.md` are met with evidence.

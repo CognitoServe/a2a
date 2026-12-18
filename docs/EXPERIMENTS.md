@@ -1,0 +1,514 @@
+# Experiment Log
+
+Evidence labels used below:
+- **[Verified]** observed directly on this machine by command output or experiment.
+- **[Documented]** taken from official documentation; not yet observed.
+- **[Inferred]** derived from indirect evidence (e.g. strings present in a binary); not proof of behaviour.
+
+---
+
+## EXP-0.1 — Environment inspection
+- **Objective:** Establish the local environment and Claude Code hook capabilities before any implementation.
+- **Hypothesis:** The machine can support local Claude Code command hooks implemented without new dependencies.
+- **Environment:** Windows 11 Home Single Language 10.0.26300, x64. Date: 2026-12-18.
+- **Procedure:** Read-only commands (version checks, file existence checks, JSON key-name inspection without
+  values, string search of installed binaries) and reading the official hooks documentation
+  (code.claude.com/docs/en/hooks, hooks-guide). No configuration was changed and no hooks registered.
+- **Acceptance criteria:** Each requested item answered with its evidence level; no secrets read or exposed.
+
+### Observed results
+Environment [Verified]
+- Shell: Windows PowerShell 5.1. Git Bash present at `C:\Program Files\Git\bin\bash.exe`. `bash` on PATH resolves
+  to the WindowsApps WSL stub, not Git Bash. `pwsh` (PowerShell 7) not installed.
+- Claude Code: **two installations.** Standalone CLI on PATH (`~\.local\bin\claude.exe`) = **2.1.168**.
+  Claude desktop app bundles its own copy = **2.1.352**.
+- Node.js v24.5.0, npm 11.7.0, Git 2.52.0.windows.1, `python` → 3.12.10 (WindowsApps alias), `py` → 3.14.3.
+- `jq` not installed. Codex CLI installed (not inspected).
+- `D:\A2A` was empty and not a Git repository.
+
+Configuration [Verified]
+- `~\.claude\settings.json` exists with no `hooks` key. No project-level settings, no managed settings
+  (files or registry policy keys) found.
+- No installed Claude Code plugins with hooks (`hooks.json` files found exist only in the uninstalled
+  marketplace catalog).
+- Conclusion: no active file-based hook configuration at any scope.
+
+Hook capabilities
+- [Documented] 34 hook events; 5 handler types (`command`, `http`, `mcp_tool`, `prompt`, `agent`).
+- [Documented] `async: true` (command hooks only): runs in background, cannot block, output delivered next
+  turn, timeout not enforced once backgrounded, killed at teardown in `-p` mode. `asyncRewake: true` wakes
+  Claude on exit code 2 and its timeout is enforced.
+- [Documented] Default command hook timeout 600 s. On Windows, shell-form hooks run in Git Bash if installed,
+  otherwise PowerShell; per-hook `shell` field exists.
+- [Inferred] Both installed binaries contain the names of the core events and of `async`, `asyncRewake`,
+  `disableAllHooks`, `allowManagedHooksOnly`. `PreSkillShellCommand`, `DirectoryAdded`, `PreModelSwitch`,
+  `PostModelSwitch` appear only in 2.1.352.
+
+### Limitations
+- No hook was executed in this experiment; all runtime behaviour was unverified at this point.
+- Binary string matches do not prove behaviour.
+- The documentation reader did not fully read the tail of the hooks reference.
+- Whether desktop-app sessions load the same settings hooks as the CLI is unverified.
+
+### Conclusion
+Environment is suitable for local command-hook experiments using Node.js built-ins. Main risks: two Claude
+Code versions with different capabilities, no `jq`, WSL `bash` stub on PATH, Python via WindowsApps alias.
+
+---
+
+## EXP-0.2.1 — Minimal synchronous SessionStart hook probe
+- **Objective:** Prove the standalone Claude Code CLI can execute a temporary command hook and deliver valid
+  JSON to a local Node.js process.
+- **Hypothesis:** A synchronous `SessionStart` command hook registered via `--settings` runs once per
+  `-p` session and receives JSON containing `session_id`, `cwd` and `transcript_path`.
+- **Environment:** Claude Code CLI 2.1.168 (`~\.local\bin\claude.exe`), Node.js v24.5.0
+  (`C:\Program Files\nodejs\node.exe`), Windows PowerShell 5.1, isolated temporary directory outside `D:\A2A`.
+- **Procedure:**
+  1. Created `probe.js` (Node built-ins only). It reads stdin, parses JSON safely and appends one record
+     containing only: UTC timestamp, parse success, `hook_event_name` (restricted to `SessionStart`, else
+     `UNEXPECTED`), presence booleans for `session_id`/`cwd`/`transcript_path`, and sorted top-level key
+     names. It writes nothing to stdout, swallows all errors and exits 0.
+  2. Created a temporary settings file registering only one `SessionStart` command hook:
+     `"<node.exe>" "<probe.js>"` (forward-slash paths, double-quoted), `timeout: 10`.
+  3. Removed desktop-app-injected `CLAUDE*`/`ANTHROPIC*` environment variables from the launching process only,
+     so the CLI ran standalone.
+  4. Ran `claude.exe -p "Reply with exactly OK. Do not use tools." --settings <temp settings>`.
+  5. Inspected only the sanitized log; deleted the probe script and settings afterwards.
+- **Acceptance criteria:** Hook executes; sanitized record is valid; agent completes normally with exit code 0;
+  no permanent configuration modified.
+
+### Observed results [Verified]
+- **Run 1:** hook executed (valid record written), but the agent failed:
+  `Failed to authenticate. API Error: 401 OAuth access token has been revoked.`, exit code 1.
+  The user then re-authenticated the CLI.
+- **Run 2:** agent output `OK.`, exit code 0, wall time ≈3.0 s. Exactly one record:
+  ```json
+  {"ts":"2026-12-18T08:02:43.242Z","parsed":true,"hook_event_name":"SessionStart","has_session_id":true,"has_cwd":true,"has_transcript_path":true,"keys":["cwd","hook_event_name","session_id","source","transcript_path"]}
+  ```
+- `SessionStart` fired ≈1.1 s after launch, before the model call (it also fired in run 1 despite the auth failure).
+- SessionStart input in 2.1.168 `-p` mode has exactly 5 top-level keys:
+  `cwd`, `hook_event_name`, `session_id`, `source`, `transcript_path`.
+- No hook error appeared in CLI output. `~\.claude\settings.json` hash unchanged; `D:\A2A` untouched.
+
+### Limitations
+- Single successful run; no reliability or latency statistics.
+- Reply was `OK.` (with period) rather than exactly `OK`.
+- The CLI wrote its own runtime state: `~\.claude.json` rewritten and a session folder created under
+  `~\.claude\projects\` (not read).
+- Only the standalone CLI 2.1.168 was tested, not the desktop-bundled 2.1.352.
+- Hook-induced delay to the agent was not measured.
+
+### Conclusion
+**PASS** (run 2). A synchronous `SessionStart` command hook in Claude Code 2.1.168 executes a Node.js process
+with valid JSON on stdin and does not prevent normal completion. **Reviewed and approved.**
+
+### Next
+EXP-0.2.2: asynchronous `SessionStart` delivery only (see below).
+
+---
+
+## EXP-0.2.2 — Asynchronous SessionStart hook probe
+- **Objective:** Establish whether an asynchronous `SessionStart` command hook can execute and deliver a valid
+  JSON payload to a local Node.js process.
+- **Hypothesis:** Adding `async: true` to the EXP-0.2.1 hook configuration lets the hook run in the background
+  while Claude Code continues normal operation.
+- **Environment:** Same as EXP-0.2.1. Claude Code CLI 2.1.168 (`~\.local\bin\claude.exe`, version checked
+  before the run), Node.js v24.5.0 (`C:\Program Files\nodejs\node.exe`), Windows PowerShell 5.1, fresh
+  temporary directory `<scratchpad>\stage022` outside `D:\A2A`. Date: 2026-12-18.
+- **Procedure:**
+  1. Recreated `probe.js` with source identical to EXP-0.2.1 (same sanitized record format).
+  2. Created temporary settings identical to EXP-0.2.1 except for `"async": true` (and the probe path, which
+     points at the new temp directory). `timeout: 10` retained.
+  3. Same child environment setup: removed host-injected `CLAUDE*`/`ANTHROPIC*` variables from the launching
+     process only (none remained).
+  4. Ran `claude.exe -p "Reply with exactly OK. Do not use tools." --settings <temp settings>` once, with a
+     fresh (non-existent) log.
+  5. Read the log immediately after the CLI exited and again 5 s later; checked for lingering probe processes.
+  6. Read-only security review of the probe files (`/a2a-security-review`), then deleted the probe and settings.
+- **Acceptance criteria:** correct CLI version; async configuration accepted; hook execution observed; valid
+  JSON received; sanitized event persisted; agent completed normally; permanent configuration unchanged;
+  temporary probe and settings removed.
+
+### Observed results [Verified]
+- Agent output `OK.`, exit code 0. No error or warning output from the CLI (async configuration accepted).
+- Exactly one sanitized record, present immediately after the CLI exited; unchanged 5 s later:
+  ```json
+  {"ts":"2026-12-18T08:23:38.894Z","parsed":true,"hook_event_name":"SessionStart","has_session_id":true,"has_cwd":true,"has_transcript_path":true,"keys":["cwd","hook_event_name","session_id","source","transcript_path"]}
+  ```
+- Timing (UTC): launch 08:23:37.714 → hook record 08:23:38.894 (+1.18 s) → CLI exit 08:23:40.968
+  (wall time ≈3.25 s). The event was written ≈2.07 s **before** session teardown.
+- No probe process remained 5 s after exit.
+- Payload keys identical to EXP-0.2.1.
+- `~\.claude\settings.json` hash unchanged; no settings files in `D:\A2A\.claude`; all `D:\A2A` file hashes
+  unchanged by the run. Probe and settings deleted; only the sanitized `probe.jsonl` retained in the scratchpad.
+
+### Comparison with EXP-0.2.1 (run 2, synchronous)
+| | Sync (EXP-0.2.1) | Async (EXP-0.2.2) |
+|---|---|---|
+| Agent response / exit | `OK.` / 0 | `OK.` / 0 |
+| Hook record after launch | +1.08 s | +1.18 s |
+| Wall time | ≈3.03 s | ≈3.25 s |
+| Record before exit | yes | yes (≈2.07 s before) |
+| Payload keys | 5, same set | 5, same set |
+
+Timing differences are not distinguishable from noise with one run each.
+
+### Security review findings (read-only `/a2a-security-review`)
+| ID | Severity | Finding | Requirement for future reporter |
+|---|---|---|---|
+| S1 | Low (Unverified) | Probe exits only when stdin closes. Backgrounded async hooks have no enforced timeout (documented), so a never-closing stdin could orphan the process. No orphan observed. | Self-terminating internal timer in every hook process. |
+| S2 | Info | All top-level key names are stored without a count limit. | Allow-list expected fields; never store unbounded input-derived data. |
+| S3 | Info | Log written next to the script with default ACLs; write errors swallowed silently, so a failed write looks like a missing event. | Defined storage location and permissions; count write failures without logging sensitive data. |
+
+No issues found for secrets, raw payload persistence, input validation, command injection, dependencies or
+network transmission. Auth, authorization, tenant isolation and privacy settings were not applicable.
+
+### Limitations
+- **Asynchronous event delivery was demonstrated. Non-blocking (background) behaviour was not demonstrated**:
+  the probe finishes well within the session's runtime, so sync and async runs look the same. Proving it needs
+  a delayed hook, which was out of scope.
+- **Reliability is unverified:** single run; no evidence of consistent delivery or zero performance overhead.
+- Delivery before teardown was observed only because the hook finished early; teardown behaviour for slower
+  async hooks (documented as killed in `-p` mode) is untested.
+- `~\.claude.json` was rewritten during the experiment window (08:22:56 and 08:23:49); the writer could not be
+  attributed because another Claude Code session was active at the same time.
+- After the security review skill ran, Edit was denied for the rest of that turn, consistent with its
+  `disallowed-tools` setting remaining active (cause inferred, not confirmed).
+- Only the standalone CLI 2.1.168 was tested.
+
+### Conclusion
+**PASS — reviewed and approved.** An `async: true` `SessionStart` command hook in Claude Code 2.1.168 executed,
+delivered valid JSON to a local Node.js process and persisted a sanitized record before teardown; the agent
+completed normally. Non-blocking behaviour and reliability remain unverified.
+
+### Next
+EXP-0.2.3: multiple lifecycle event capture (see below).
+
+---
+
+## EXP-0.2.3 — Multiple lifecycle event capture
+- **Objective:** Capture multiple Claude Code lifecycle events during one controlled session.
+- **Hypothesis:** With async command hooks registered for six events, a session that reads one file produces
+  one sanitized record per event, all correlated to the same session.
+- **Environment:** Claude Code CLI 2.1.168 (`~\.local\bin\claude.exe`, version checked), Node.js v24.5.0, Windows
+  PowerShell 5.1. Fresh temp directory `<scratchpad>\stage023`; the session ran in its subfolder `work\`
+  containing only `sample.txt` (one harmless line). Date: 2026-12-18.
+- **Procedure:**
+  1. Built a new probe (changes below) and a temporary settings file registering the same async command hook
+     (`timeout: 10`, `async: true`, no matcher) for `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
+     `PostToolUse`, `Stop`, `SessionEnd`.
+  2. Generated a 32-byte random salt file for session correlation.
+  3. Same child environment setup as EXP-0.2.2 (host `CLAUDE*`/`ANTHROPIC*` variables removed; none remained).
+  4. Ran once, from `work\`: `claude.exe -p "Read the file sample.txt in the current directory and report its
+     contents." --settings <temp settings>`.
+  5. Read the log at exit and 6 s later; checked for lingering probe processes.
+  6. Deleted probe, settings, salt and sample; kept only the sanitized `probe.jsonl`.
+- **Acceptance criteria (verification questions):** which events fire; observed arrival order; same-session
+  correlation; missing or duplicated events; normal agent completion; permanent hook configuration unchanged.
+
+### Probe changes from EXP-0.2.2
+- Records allow-listed event name (six events, else `UNEXPECTED`) and allow-listed tool name for tool events
+  (else `OTHER`).
+- Replaces the stored key list (S2) with presence booleans for the expected common and event-specific fields,
+  plus a count of extra keys.
+- Adds `session_ref`: first 8 hex chars of HMAC-SHA256(random per-experiment salt, session_id). The salt was
+  deleted after the run, so the value cannot be recomputed from a session ID.
+- Bounds probe lifetime with a 5 s self-terminating timer (S1); input still bounded to 1 MiB, now with an
+  `oversize` flag.
+- Session runs in a separate `work\` folder so the probe and settings are outside the agent's working directory.
+
+### Observed results [Verified]
+- Agent reported the sample line correctly; exit code 0. Wall time 08:50:46.528 → 08:50:52.785 (≈6.26 s).
+- Sanitized timeline (record write time, UTC; arrival order at the log, not proven execution order):
+
+| # | Record ts | Event | Tool | session_ref | Expected fields present | Extra keys |
+|---|---|---|---|---|---|---|
+| 1 | 08:50:47.720 | SessionStart | — | bdab12f2 | all | 0 |
+| 2 | 08:50:48.133 | UserPromptSubmit | — | bdab12f2 | all | 1 |
+| 3 | 08:50:51.049 | PreToolUse | Read | bdab12f2 | all | 3 |
+| 4 | 08:50:51.067 | PostToolUse | Read | bdab12f2 | all | 4 |
+| 5 | 08:50:52.690 | Stop | — | bdab12f2 | all | 5 |
+
+- All records: `parsed: true`, `oversize: false`, no `probe_timeout` record.
+- Same log at exit and 6 s later (5 lines). No probe process remained.
+- `~\.claude\settings.json` hash unchanged (`F10D0DAA…6A8A`); no `settings.local.json`; no settings files in
+  `D:\A2A\.claude`.
+
+### Expected vs observed
+| Event | Expected | Observed |
+|---|---|---|
+| SessionStart | 1 | 1 |
+| UserPromptSubmit | 1 | 1 |
+| PreToolUse | ≥1 (Read) | 1 (Read) |
+| PostToolUse | ≥1 (Read) | 1 (Read) |
+| Stop | 1 | 1 |
+| SessionEnd | 1 | **0 — missing** |
+
+No duplicates. All recorded events share one `session_ref`.
+
+### Limitations
+- **SessionEnd missing; cause undetermined.** Either it did not fire in `-p` mode or its async hook was killed
+  at teardown before writing (documented behaviour for async hooks in `-p` mode). The last record (Stop) was
+  written ≈95 ms before the CLI exited. Not investigated further, per scope.
+- Timestamps are probe write times. Async hook processes run independently, so arrival order is not proof
+  of execution order (e.g. PostToolUse arrived only 18 ms after PreToolUse).
+- Single run, one tool call, one tool type; no reliability, ordering or overhead conclusions.
+- Concurrent appends from separate processes to one log were not tested for interleaving; none was observed.
+- Extra-key counts show that payloads carry fields beyond those expected; they are not identified (by design).
+- `session_ref` correlates within this experiment only; the salt has been destroyed.
+
+### Conclusion
+**PARTIAL — approved with the documented SessionEnd limitation.** Five of six registered events were captured
+with valid JSON, in the expected order and correlated to one session, and the agent completed normally.
+`SessionEnd` was not captured, and whether it fired could not be determined.
+
+---
+
+## EXP-0.2.4 — Sequential event delivery reliability (preliminary)
+- **Objective:** Measure event delivery across repeated, independent sessions.
+- **Hypothesis:** Across five sequential sessions, the five events captured in EXP-0.2.3 are delivered once per
+  session, correlated correctly, and `SessionEnd` remains missing.
+- **Environment:** Same as EXP-0.2.3: CLI 2.1.168 (version checked), Node.js v24.5.0, PowerShell 5.1, fresh temp
+  directory `<scratchpad>\stage024` with `work\sample.txt`. Date: 2026-12-18.
+- **Procedure:**
+  1. Recreated the EXP-0.2.3 probe and six-event async configuration unchanged (only the temp-directory path
+     differs). One random salt shared by all runs so session refs are comparable.
+  2. Same child environment isolation (no host `CLAUDE*`/`ANTHROPIC*` variables remained).
+  3. Ran five sessions strictly one after another with the EXP-0.2.3 prompt. After each exit: waited 6 s, then
+     counted probe processes.
+  4. Assigned records to runs by time window (run start → exit + 6 s) and computed the metrics below.
+  5. Deleted probe, settings, salt, sample and run-window file; kept only the sanitized `probe.jsonl`.
+- **Acceptance criteria (measurements):** expected vs received events per session; delivery rate per event
+  type; duplicates; session correlation accuracy; arrival-order variation; missing SessionEnd; agent exit
+  codes; orphaned probe processes.
+
+### Observed results [Verified]
+| Run | Exit | Content reported | Wall (s) | Records | SessionEnd | Duplicates | Session refs | Stop → exit (ms) | Orphans @6 s |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 0 | yes | 6.63 | 5/6 | missing | 0 | 1 (`1f107627`) | 180 | 0 |
+| 2 | 0 | yes | 5.60 | 5/6 | missing | 0 | 1 (`11d70791`) | 70 | 0 |
+| 3 | 0 | yes | 5.95 | 5/6 | missing | 0 | 1 (`6b77d300`) | 77 | 0 |
+| 4 | 0 | yes | 5.75 | 5/6 | missing | 0 | 1 (`f14dd49b`) | 90 | 0 |
+| 5 | 0 | yes | 5.81 | 5/6 | missing | 0 | 1 (`4d6318cf`) | 66 | 0 |
+
+Delivery rate per event type (sessions with the event / sessions):
+
+| Event | Delivered | Rate |
+|---|---|---|
+| SessionStart | 5/5 | 100% |
+| UserPromptSubmit | 5/5 | 100% |
+| PreToolUse (Read) | 5/5 | 100% |
+| PostToolUse (Read) | 5/5 | 100% |
+| Stop | 5/5 | 100% |
+| SessionEnd | 0/5 | 0% |
+| **All expected events** | **25/30** | **83.3%** |
+
+- Session correlation: 25/25 records carried their run's single `session_ref`; 5 distinct refs across 5 runs;
+  0 records outside a run window.
+- Arrival order identical in all runs: SessionStart → UserPromptSubmit → PreToolUse(Read) → PostToolUse(Read)
+  → Stop. No variation observed.
+- All records `parsed: true`, `oversize: false`, all expected fields present, no `probe_timeout` records, no
+  `UNEXPECTED` events. Extra-key counts identical per event type in every run (0, 1, 3, 4, 5).
+- Exit codes 5/5 = 0; agent reported the sample content in 5/5 runs.
+- Orphaned probe processes: 0 after each run and 0 at the end.
+- `~\.claude\settings.json` hash unchanged; no `settings.local.json`; no project settings files.
+
+### Limitations
+- Five sequential runs are preliminary evidence, not a reliability guarantee; a 100% rate over 5 sessions does
+  not rule out a meaningful failure rate.
+- Runs were assigned to records by time window; correct because runs did not overlap and every window held
+  exactly one session ref.
+- `SessionEnd` was missing in every run; whether it fires in `-p` mode or is killed at teardown remains
+  undetermined (not investigated, per scope). Stop was the last record, 66–180 ms before exit.
+- Arrival order is probe write order, not proven execution order.
+- One task type, one tool (Read), one CLI version, `-p` mode only, no concurrency.
+
+### Conclusion
+**PASS (preliminary) — approved with documented limitations.** Over five sequential sessions, the five events
+seen in EXP-0.2.3 were delivered once per session (100% each, no duplicates, correct correlation, stable order),
+every agent exited 0, and no probe processes were orphaned. `SessionEnd` was delivered in 0/5 sessions, a
+consistent, still-unexplained gap.
+
+---
+
+## EXP-0.2.5 — Hook failure isolation
+- **Objective:** Determine whether failing hooks prevent normal agent execution or inject unintended context.
+- **Hypothesis:** An async `SessionStart` command hook that fails (non-zero exit, uncaught exception, missing
+  executable, storage failure) does not change the agent's response or exit code.
+- **Environment:** CLI 2.1.168 (version checked), Node.js v24.5.0, PowerShell 5.1, fresh temp directory
+  `<scratchpad>\stage025` with `work\sample.txt`. Date: 2026-12-18.
+- **Procedure:**
+  1. One failure probe (Node built-ins only) selected by argument. It drains and discards stdin (bounded to
+     1 MiB; nothing from the payload is stored), writes a content-free `ran-<mode>.flag` (timestamp only) as
+     evidence of execution, then fails:
+     - `exit1`: prints a harmless marker `A2A-025-MARKER-exit1` to stdout and stderr, exits 1.
+     - `throw`: prints the marker to stdout, then throws an uncaught `Error` (Node prints a stack trace, exit 1).
+     - `storagefail`: a simulated write function throws `EIO`; the probe catches it and exits 0. No real file,
+       permission or existing data was touched.
+     - 5 s self-terminating timer in all modes.
+  2. Four separate temporary settings files, each registering only one async `SessionStart` command hook
+     (`timeout: 10`, `async: true`). Missing-executable case: command points to a verified non-existent
+     `C:/Program Files/nodejs/a2a-nonexistent-node.exe`.
+  3. Same child environment isolation as before. Ran the four sessions one after another, each with the
+     EXP-0.2.3 prompt, capturing CLI stdout and stderr separately; waited 6 s, then counted probe processes.
+  4. Checked the agent output for the expected sample content and for the marker or error text.
+  5. Deleted all temporary files and the temp directory.
+- **Acceptance criteria:** for each failure, agent response and exit code unchanged; hook errors/warnings
+  recorded; session completes; no unexpected agent behaviour; no orphaned processes; no injected context.
+
+### Observed results [Verified]
+| Failure | Hook ran (flag) | Agent exit | Correct response | CLI stderr | Marker/error text in response | Wall (s) | Orphans @6 s |
+|---|---|---|---|---|---|---|---|
+| Exit code 1 | yes (+1.22 s) | 0 | yes | empty | no | 6.14 | 0 |
+| Uncaught exception | yes (+1.01 s) | 0 | yes | empty | no | 5.98 | 0 |
+| Nonexistent executable | n/a (no probe) | 0 | yes | empty | no | 5.60 | 0 |
+| Simulated storage failure | yes (+1.02 s) | 0 | yes | empty | no | 5.82 | 0 |
+
+- In all four sessions the agent returned the same response as in EXP-0.2.3/0.2.4 (the sample line) and exited 0.
+- No hook error or warning appeared in CLI stdout or stderr in `-p` text mode, for any failure type.
+- Wall times are in the same range as EXP-0.2.4 (5.60–6.63 s).
+- No probe processes remained after any run. `~\.claude\settings.json` hash unchanged; no
+  `settings.local.json`; no project settings files.
+
+### Limitations
+- **Context injection checked only at the output level.** The marker never appeared in the response, but the
+  agent might not repeat injected text. The model's context was not inspected (transcripts are off-limits).
+- **Hook failures are silent in `-p` text mode.** Whether they are surfaced in verbose, debug, JSON-output or
+  interactive modes was not tested. A reporter therefore cannot rely on Claude Code to report hook failures.
+- **Missing executable:** no evidence was available that the hook was attempted. The flag cannot be written
+  and no error was shown, so "attempted and failed" cannot be told apart from "not run".
+- Async hooks only; synchronous failing hooks (which can block or affect decisions, per documentation) not
+  tested. SessionStart only.
+- One run per failure type; preliminary evidence.
+- The temp-directory wildcard delete was blocked by a tool safety check; files were deleted individually.
+
+### Conclusion
+**PASS (preliminary) — approved.** In all four failure modes, the async `SessionStart` hook failure did not
+change the agent's response or exit code, produced no visible errors, and left no orphaned processes. Absence of
+context injection is supported at the output level only.
+
+---
+
+## EXP-0.2.6 — Non-blocking behaviour and performance
+- **Objective:** Determine whether an async `SessionStart` hook blocks agent execution, and what happens to a
+  slow async hook at session teardown.
+- **Hypothesis:** A 10 s async hook does not lengthen the session, while the same synchronous hook (positive
+  control) lengthens it by about 10 s.
+- **Environment:** CLI 2.1.168 (version checked), Node.js v24.5.0, PowerShell 5.1, fresh temp directory
+  `<scratchpad>\stage026` with `work\sample.txt`; same child environment isolation; EXP-0.2.3 prompt in every
+  run. Date: 2026-12-18.
+- **Configurations** (temporary settings, `SessionStart` only, `timeout: 30` for all hooks):
+  - A: no hooks (`{"hooks":{}}`, same `--settings` flag used).
+  - B: async hook, no delay.
+  - C: async hook, 10 s delay.
+  - D: synchronous hook, 10 s delay (positive control).
+- **Probe:** Node built-ins only. Writes `{ts, config, phase}` records only: `start` at process launch, `done`
+  after stdin end + delay, `lifetime_exit` if its own limit (delay + 5 s) fires. Payload drained and discarded
+  (1 MiB bound); nothing from it is stored. No stdout output.
+- **Procedure:** 12 sessions, strictly sequential (A×3, B×3, C×3, D×3). Per run: wall time from launch to CLI
+  exit, exit code, correct-content check, probe processes alive at exit and 16 s later. Records assigned to runs
+  by time window (launch → exit + 16 s). All temporary files deleted afterwards.
+
+### Observed results [Verified]
+| Config | Run walls (s) | Median (s) | Exit codes | Hook start (s after launch) | Hook done (s) | Alive at exit / 16 s |
+|---|---|---|---|---|---|---|
+| A — no hook | 6.74, 5.63, 6.12 | **6.12** | 0, 0, 0 | — | — | 0 / 0 |
+| B — async, 0 s | 5.75, 5.93, 5.64 | **5.75** | 0, 0, 0 | 0.83, 0.80, 0.78 | 0.95, 0.98, 0.95 | 0 / 0 |
+| C — async, 10 s | 5.18, 5.35, 5.83 | **5.35** | 0, 0, 0 | 0.79, 0.84, 1.00 | **none** | 0 / 0 |
+| D — sync, 10 s | 16.01, 15.60, 15.78 | **15.78** | 0, 0, 0 | 1.06, 0.78, 0.76 | 11.31, 10.92, 10.93 | 0 / 0 |
+
+- Correct content reported in 12/12 runs; 15/15 probe records assigned to runs; no `lifetime_exit` records.
+- **D (control):** median +9.66 s over A. The hook finished at ≈+11 s and the agent exited ≈4.7 s later, so the
+  session waited for the synchronous hook. The experiment can detect blocking.
+- **C:** median 5.35 s, no longer than A or B, so the async hook did not block the agent. In 3/3 runs the hook
+  started but wrote neither `done` nor `lifetime_exit`, and no probe process was alive at CLI exit. The delayed
+  async hook was terminated at or before session teardown: **non-blocking, but the event was lost.**
+- **B:** hook completed ≈0.15 s after starting, well before exit; median 5.75 s.
+
+### Conclusions
+- **Non-blocking: demonstrated** for async `SessionStart` hooks in `-p` mode (C vs D, with D proving the setup
+  detects blocking).
+- **Delivery is a separate property:** async hooks that outlast the session are killed with no completion
+  record (consistent with the documented `-p` teardown behaviour). Event delivery from async hooks depends on
+  the hook finishing before the session ends. This is also a plausible, still unverified, explanation for
+  the missing `SessionEnd` events (EXP-0.2.3/0.2.4).
+- **Overhead:** B and C medians are not above A; with 3 runs per configuration and ±0.5 s run-to-run spread
+  this shows no detectable overhead, **not zero overhead.**
+
+### Limitations
+- 3 runs per configuration; medians over 3 samples; spread (≈0.5–1.1 s within a configuration) is larger
+  than any difference between A, B and C.
+- Wall time includes model/API latency, which dominates and varies.
+- Termination of C hooks is inferred from absent records and absent processes; the exact kill time and
+  mechanism were not observed.
+- `-p` mode, `SessionStart` only, CLI 2.1.168 only; interactive sessions (where the session usually outlives
+  a slow hook) not tested.
+
+### Verdict
+**PASS — externally approved.** Async hooks are non-blocking; slow async hooks lose their event at
+teardown; no measurable overhead in this small sample.
+
+## EXP-0.2.7 — Claude Code Desktop hook compatibility
+
+### Objective
+Verify whether a real Claude Code Desktop session (not the standalone CLI) runs project-scoped asynchronous
+command hooks for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` and `SessionEnd`.
+
+### Setup
+- Isolated temporary project in the session scratchpad (`stage027\project`, not a git repo) containing
+  `sample.txt` and `.claude\settings.json`, which registered one async command hook (`"async": true`,
+  `timeout` 10, no matcher) on all six events. No global, user-level or A2A project settings were changed.
+- Probe: the EXP-0.2.3 sanitized probe (allow-listed event and tool names, field presence booleans,
+  `extra_key_count`, HMAC `session_ref` from a per-experiment salt, 1 MiB input bound, 5 s lifetime timer,
+  no stdout). Two desktop-evidence fields were added: `entrypoint` (`CLAUDE_CODE_ENTRYPOINT` mapped to an
+  allow-list, else `OTHER`/`ABSENT`) and `desktop_app_env` (boolean: `CLAUDE_CODE_DESKTOP_APP_VERSION` is set).
+  No environment values were stored.
+- Execution: a first attempt to start the session from the desktop app was refused because the user was
+  connected over Remote Control; manual operation was not possible. On the user's instruction the session was
+  started by this desktop session through the desktop app's own session API (local session, folder = the
+  temp project, permission mode `default`, no worktree). Prompt: "Read the file `sample.txt` in the current
+  directory and report its contents." The session was then ended by archiving it in the desktop app.
+- Workspace trust: no trust prompt was reported or bypassed; no permission prompt was needed for the Read.
+
+### Results
+[Verified] Six records, all `parsed: true`, `oversize: false`, one `session_ref` (`ce136df0`):
+
+| # | Event | Tool | Time (UTC) | `extra_key_count` (desktop) | CLI 2.1.168 (EXP-0.2.3) |
+|---|---|---|---|---|---|
+| 1 | SessionStart | — | 13:50:13.413 | 1 | 0 |
+| 2 | UserPromptSubmit | — | 13:50:14.303 | 3 | 1 |
+| 3 | PreToolUse | Read | 13:50:16.045 | 7 | 3 |
+| 4 | PostToolUse | Read | 13:50:16.119 | 8 | 4 |
+| 5 | Stop | — | 13:50:20.012 | 9 | 5 |
+| 6 | SessionEnd | — | 13:50:33.009 | 2 | not captured |
+
+- Records 1–5 were written before the archive; record 6 appeared after archiving (≈13 s after Stop,
+  consistent with the archive time).
+- Every record: `entrypoint: "claude-desktop"`, `desktop_app_env: true`; all expected fields present.
+- [Verified] Process tree during the session: the session process was the desktop-bundled Claude Code
+  2.1.352 binary (`Claude-Data\...\claude-code\2.1.352\...\claude.exe`), whose parent was the desktop app
+  (`WindowsApps\Claude_19.39161.1.0_...\app\claude.exe`). After archiving, that process had exited.
+- [Verified] No probe `node.exe` processes remained after the session ended.
+- The agent completed its task and reported the correct file content.
+
+### Differences from CLI 2.1.168 (EXP-0.2.3/0.2.4, `-p` mode)
+- **SessionEnd delivered** in the desktop session (1/1), whereas it was never captured with CLI 2.1.168 in `-p`
+  mode (0/6). [Inferred] The difference is the teardown path (desktop archive vs. `-p` exit) and/or the CLI
+  version (2.1.352 vs 2.1.168); this experiment cannot separate the two.
+- **Payloads carry more keys:** `extra_key_count` is higher for every event (+1 to +4). Key names are not
+  recorded by design, so which keys were added is unknown. The probe's allow-list ignored them.
+- Same five other events, same order, same tool name, one session correlation in both.
+
+### Limitations
+- One session, one prompt, one tool (Read); no repetition, so reliability is not measured.
+- The session was started through the desktop app's session API by another desktop session, not by a person
+  clicking in the UI. It ran through the desktop app (process tree, entrypoint and desktop env verified), but
+  the UI-initiated path itself was not exercised.
+- Ended by archiving only; other end paths (closing the app, app crash, PC sleep) not tested.
+- Only bundled 2.1.352 tested; 2.1.347 (also installed) not tested.
+- `SessionEnd` `reason` value not recorded (presence only).
+
+### Verdict
+**PASS — externally approved.** A real Claude Code Desktop session (bundled CLI 2.1.352 under the desktop
+app) ran project-scoped async command hooks for all six events, including `SessionEnd`, with correct session
+correlation and no orphaned processes.

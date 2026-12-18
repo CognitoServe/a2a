@@ -1,0 +1,9 @@
+# Dependencies and build output
+node_modules/
+dist/
+
+# Local, machine-specific or secret files
+.env
+.env.*
+*.log
+.claude/settings.local.json
