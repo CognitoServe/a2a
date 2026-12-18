@@ -8,7 +8,11 @@
 
 import type { EventType } from '../event.js';
 
-/** Claude Code hook event names observed in EXP-0.2.3 (CLI 2.1.168) and EXP-0.2.7 (Desktop, 2.1.352). */
+/**
+ * Claude Code hook event names observed in EXP-0.2.3 (CLI 2.1.168), EXP-0.2.7 (Desktop, 2.1.352) and
+ * EXP-1.3 (`PostToolUseFailure` and `StopFailure` on 2.1.168 and 2.1.352; `PermissionRequest` on 2.1.352
+ * only — 2.1.168 did not send it for an automatically denied call).
+ */
 export const CLAUDE_CODE_HOOK_EVENTS = [
   'SessionStart',
   'UserPromptSubmit',
@@ -16,6 +20,9 @@ export const CLAUDE_CODE_HOOK_EVENTS = [
   'PostToolUse',
   'Stop',
   'SessionEnd',
+  'PostToolUseFailure',
+  'PermissionRequest',
+  'StopFailure',
 ] as const;
 export type ClaudeCodeHookEvent = (typeof CLAUDE_CODE_HOOK_EVENTS)[number];
 
@@ -26,6 +33,9 @@ const EVENT_TYPE_BY_HOOK_EVENT: Readonly<Record<ClaudeCodeHookEvent, EventType>>
   PostToolUse: 'tool_use_end',
   Stop: 'agent_stop',
   SessionEnd: 'session_end',
+  PostToolUseFailure: 'tool_use_failure',
+  PermissionRequest: 'permission_request',
+  StopFailure: 'agent_turn_failure',
 });
 
 /** Returns the normalized event type for a Claude Code hook event name, or `undefined` if unsupported. */

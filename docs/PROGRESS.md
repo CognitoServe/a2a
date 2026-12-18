@@ -20,25 +20,29 @@ Last updated: 2026-12-18
 | Stage 1.1 reporter project initialization and event schema | **Approved and complete** (105/105 tests; D-013, D-014) |
 | Stage 1.2 input validation and privacy enforcement | **Approved and complete** (243/243 tests; D-015, D-016); security audit: PASS WITH CONDITIONS, no confirmed vulnerability |
 | Stage 1.2.2 security audit remediation | **Approved and complete** (286/286 tests; D-017; future requirements R1–R7) |
-| Application implementation | Reporter library only: schema v1, validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation. No storage, networking or hook registration |
+| Stage 1.3 Claude Code event normalization | **Approved and complete** (EXP-1.3; 342/342 tests; D-018) |
+| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation. No storage, networking or hook registration |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
   session end are terminated and their events lost.
 - Hook delivery reliability: preliminary only (EXP-0.2.4, 5 sequential runs). Overhead: none detectable in 3 runs
   per configuration (EXP-0.2.6); not shown to be zero.
-- SessionEnd delivery in `-p` mode: not observed in 6 sessions (EXP-0.2.3, EXP-0.2.4); teardown termination is a
-  plausible but unverified cause. In a Claude Code Desktop session ended by archiving it was delivered (EXP-0.2.7,
-  1 session).
+- SessionEnd delivery in `-p` mode: CLI 2.1.168 never delivered it after a normal exit (0/12: EXP-0.2.3, EXP-0.2.4,
+  EXP-1.3) but did after an error exit (3/3, EXP-1.3); the desktop-bundled 2.1.352 delivered it in 9/9 `-p`
+  sessions (EXP-1.3) and once on desktop archive (EXP-0.2.7). Version-dependent; cause not determined.
 - Desktop compatibility: one desktop session only (EXP-0.2.7); repeatability and other end paths untested.
   Desktop payloads carry more keys than CLI 2.1.168 (names unknown).
 - Hook failure isolation: preliminary (EXP-0.2.5, async SessionStart only, one run per mode). Context injection
   checked at output level only; hook failures are not surfaced by the CLI in `-p` text mode.
 - Timeouts and teardown reliability: separate experiments, each requiring its own approval.
 - Codex hook/event mechanism: not investigated; `provider` currently allows only `claude-code`.
-- Claude Code `session_id` format: UUID form (8-4-4-4-12 hex) checked only against local transcript file names,
-  with digits masked (no IDs read), on the assumption that file names equal session IDs. Not yet checked
-  against live hook payloads (the EXP probes stored presence only).
+- Claude Code `session_id` format: **verified** in live hook payloads as a lowercase UUID version 4 (18 sessions,
+  2.1.168 and 2.1.352, EXP-1.3; format only recorded).
+- Unresolved event mappings (EXP-1.3; see `docs/ARCHITECTURE.md`): `PermissionRequest` not sent by 2.1.168 for
+  an automatically denied call; interactive permission dialogs untested; no verified event for a permission
+  decision's outcome; `PermissionDenied` and `Notification` never observed; only the `model_not_found`
+  `StopFailure` category and non-interrupt tool failures reproduced.
 - Session key storage: requirements defined (`docs/ARCHITECTURE.md`); not implemented.
 - Future requirements R1–R7 (`docs/ARCHITECTURE.md`): bounded streaming stdin reader, process lifetime limit,
   no stdout, clearing key buffers, persistent key storage, real payload sizes, release dependency audits.
@@ -97,5 +101,18 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Source still has no I/O and no runtime dependencies; imports only `node:crypto` and project modules.
 - Assumptions behind the tests were verified first (EXP-1.2.2).
 
+## Stage 1.3 verification (2026-12-18)
+- Git checkpoint before Stage 1.3 work: working tree clean; tracked content scanned for secret patterns (only
+  synthetic test fixtures found) and generated files (`dist/`, `node_modules/` ignored). Committed `4087ff3`
+  (approval records through Stage 1.2.2; documentation only). Stage 1.3 changes are not committed.
+- EXP-1.3: 18 live `-p` sessions (2 versions × 3 scenarios × 3 runs); results in `docs/EXPERIMENTS.md`.
+- `npm test`: 342 tests, 41 suites, 342 pass, 0 fail on the first run. `npm run typecheck`: no errors.
+  Per file: `validate` 100 (+10), `claude-code` 25 (+10), `claude-code-hook` 121 (+36), `input` 54,
+  `session-key` 21, `session-ref` 21 (unchanged).
+- Fault injection into the compiled adapter (each restored; 342/342 afterwards): tool failure mapped to agent
+  turn failure → 6 failing tests; `StopFailure` mapped to `agent_stop` → 10; `PermissionRequest` mapping
+  removed → 5.
+- No new fields, dependencies or I/O; source imports unchanged.
+
 ## Next step
-Stage 1.3 (Claude Code event normalization) is approved and in progress.
+Stage 1.4.1 (persistent session key storage) is approved and in progress.

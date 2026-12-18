@@ -539,3 +539,74 @@ depend on. Node v24.5.0, Windows 11; in-memory scripts only, no files written.
 ### Conclusion
 The assumptions hold on this runtime; the Stage 1.2.2 tests use these mechanisms. Other Node versions are
 untested.
+
+---
+
+## EXP-1.3 — Live session_id format and failure / permission hook events
+- **Objective:** (1) Verify the live `session_id` format. (2) Determine whether `PostToolUseFailure`,
+  `PermissionRequest` and `StopFailure` fire, in harmless controlled scenarios, and what they indicate.
+- **Environment:** Windows 11, Node.js v24.5.0, 2026-12-18. Two Claude Code versions run in `-p` mode:
+  CLI 2.1.168 (`~\.local\bin\claude.exe`) and the desktop-bundled 2.1.352 binary run directly as a CLI. Same
+  child environment as EXP-0.2.2 (host `CLAUDE*`/`ANTHROPIC*` variables removed), plus
+  `DISABLE_AUTOUPDATER=1`. Settings passed with `--settings <temp file>`; no settings file was changed.
+  Sessions ran in a temp `work\` folder containing only `sample.txt`; `--max-turns 4`.
+- **Hooks:** eleven events registered (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`,
+  `PostToolUseFailure`, `PermissionRequest`, `PermissionDenied`, `Notification`, `Stop`, `StopFailure`,
+  `SessionEnd`), each with one synchronous and one asynchronous command hook (`timeout` 10, no matcher).
+- **Probe (sanitized, Node built-ins):** bounded stdin (1 MiB), 5 s lifetime timer, no stdout, exit 0. Per
+  record: event and tool name (allow-lists), `permission_mode` (allow-list), presence booleans for documented
+  fields, count of other keys, value types, `is_interrupt` (boolean), `StopFailure.error` (documented enum
+  only), and for `session_id` only: type, UUID-format match, lowercase match and version digit. Correlation:
+  first 8 hex of HMAC-SHA256 with a random salt, deleted after the runs. No identifiers, prompts, paths, tool
+  input or output, error text or messages were recorded; a check of the final log found no UUID- or path-like
+  values. A synthetic self-test confirmed no stdout and no sensitive values before the live runs.
+- **Scenarios (3 runs each per version, 18 sessions):**
+  - `toolfail`: read a missing file with the Read tool, reply `MISSING`.
+  - `permission`: create `note.txt` with the Write tool, which needs permission in `default` mode; no rule
+    and no hook approved it, so in `-p` mode it was denied automatically. Reply `DENIED`, no other tool.
+  - `stopfail`: `--model a2a-nonexistent-model` (one rejected API request), reply `OK`.
+
+### Results [Verified]
+- **session_id:** a lowercase UUID version 4 (8-4-4-4-12 hex) in every record of all 18 sessions on both
+  versions; one correlation tag per session.
+- Event sequences (identical for the sync and async hooks in every run; 174 records, no parse failures,
+  timeouts or oversize records):
+
+| Scenario | 2.1.168 (3/3 runs) | 2.1.352 (3/3 runs) | Agent result |
+|---|---|---|---|
+| toolfail | SessionStart, UserPromptSubmit, PreToolUse(Read), **PostToolUseFailure(Read)**, Stop | same, then SessionEnd | `MISSING`, exit 0 |
+| permission | SessionStart, UserPromptSubmit, PreToolUse(Write), Stop | SessionStart, UserPromptSubmit, PreToolUse(Write), **PermissionRequest(Write)**, Stop, SessionEnd | `DENIED`, exit 0; `note.txt` not created |
+| stopfail | SessionStart, UserPromptSubmit, **StopFailure** (`error` = `model_not_found`), SessionEnd | same | model error message, exit 1 |
+
+- `PostToolUseFailure`: replaced `PostToolUse` for the failed call; all documented fields present (`error`
+  a string, `is_interrupt` `false`, `duration_ms` a number). The turn then ended with an ordinary `Stop`, not
+  `StopFailure`.
+- `StopFailure`: replaced `Stop`; `error` held a documented value, `last_assistant_message` was present,
+  `error_details` and `permission_mode` were absent.
+- `PermissionRequest` (2.1.352 only): fired between `PreToolUse` and the automatic denial; `tool_use_id`
+  absent, as documented. The denied call produced no `PostToolUse`, `PostToolUseFailure` or
+  `PermissionDenied`.
+- `PermissionDenied` and `Notification`: never fired.
+- `SessionEnd` in `-p` mode: 2.1.352 9/9; 2.1.168 0/6 after a normal exit (as in EXP-0.2.3/0.2.4) but 3/3
+  after the error exit.
+- Post-conditions: `~\.claude\settings.json` hash unchanged (`F10D0DAA…6A8A`); no `settings.local.json`; no
+  probe processes left; temp probe, settings, salt and sample deleted; only the sanitized log kept.
+
+### Conclusions
+- **Approval request:** `PermissionRequest` indicates that a tool call needed a permission decision. Verified
+  on 2.1.352 for an automatically denied call; not sent by 2.1.168 in that case. Interactive dialogs
+  untested. The decision outcome has no verified event.
+- **Tool operation failure:** `PostToolUseFailure` (both versions, 6/6).
+- **Agent turn failure:** `StopFailure` (both versions, 6/6), in place of `Stop`.
+- A tool failure is not an agent failure: in every `toolfail` run the turn ended normally with `Stop`.
+
+### Limitations
+- `-p` mode only; interactive and desktop-UI sessions not exercised for these events.
+- One failure kind per event: a missing file (Read), an unknown model. Other tools, interrupts
+  (`is_interrupt: true`) and other API error categories were not reproduced.
+- The 2.1.352 runs used the desktop-bundled binary as a CLI, not the desktop app.
+- Three runs per scenario and version: consistent, but not a reliability measurement.
+
+### Verdict
+**PASS.** All three events were reproduced and their meaning established within the limits above;
+`PermissionRequest` is version-dependent.

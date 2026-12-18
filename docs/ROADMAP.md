@@ -31,6 +31,8 @@ Steps:
       references, event IDs, fail-closed errors (approved; security audit PASS WITH CONDITIONS).
 - [x] 1.2.2 Security audit remediation: session ID case, duplicate keys, error codes, BOM, stronger tests;
       future requirements R1–R7 documented (approved).
+- [x] 1.3 Claude Code event normalization: live session_id format check; tool failure, permission request and
+      agent turn failure events (approved).
 
 Stage acceptance criteria:
 - One command installs the reporter; one command uninstalls it and leaves no hooks, files or settings behind (verified on a clean machine).

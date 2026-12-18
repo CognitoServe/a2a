@@ -43,7 +43,7 @@ payloads never reach disk or network.
 | Team permissions | Teams, invitation links, member removal, admin/member roles, sharing levels (F16–F18). | Enforced server-side on every query, in addition to local enforcement. |
 | Alert engine | Alerts for excessive approval wait, failure or lost contact, potential overlapping file modifications (F19–F21) to Slack or Discord. | Observational only; no actions on agents. |
 
-## Reporter implementation (Stages 1.1–1.2.2)
+## Reporter implementation (Stages 1.1–1.3)
 
 Repository layout (one Git repository; reporter is a self-contained npm package):
 
@@ -80,6 +80,27 @@ A closed set of six fields; any other field is rejected. All values are bounded 
 | `tool_use_end` | `PostToolUse` |
 | `agent_stop` | `Stop` (never task success, D-008) |
 | `session_end` | `SessionEnd` |
+| `tool_use_failure` | `PostToolUseFailure` (one tool call failed; the turn continues — not an agent failure) |
+| `permission_request` | `PermissionRequest` (a tool call needed a permission decision; the decision is not recorded) |
+| `agent_turn_failure` | `StopFailure` (the turn ended because of an API error, in place of `Stop`) |
+
+The last three were added in Stage 1.3 from EXP-1.3. `schema_version` stays `1` (D-018): the change only adds
+`event_type` values and nothing has been stored or sent yet.
+
+**Unresolved event mappings (Stage 1.3; not normalized, rejected as `unsupported_event`):**
+- `PermissionRequest` on Claude Code 2.1.168: not sent for an automatically denied call in `-p` mode
+  (0/3), so on older versions the absence of `permission_request` does not mean no approval was needed.
+  Interactive permission dialogs (a person answering) were not exercised on any version.
+- `PermissionDenied`: never observed (documented to fire only for auto-mode classifier denials, not tested).
+- `Notification` (including `permission_prompt`, documented to fire after a prompt has waited ~6 s):
+  never observed in `-p` mode; not normalized.
+- The outcome of a permission request (approved or denied) has no verified event: an automatically denied
+  call produced neither `PostToolUseFailure` nor `PermissionDenied`.
+- `StopFailure` error categories other than `model_not_found` (rate limit, authentication, server error,
+  maximum output tokens, ...) were not reproduced; they are mapped by event name only and the category is
+  not captured.
+- `PostToolUseFailure` with `is_interrupt: true` (a user interrupt) was not reproduced.
+- Other hook events (`SubagentStop`, `PreCompact`, `PostToolBatch`, ...) are not investigated.
 
 The schema has no field for prompts, transcripts, paths, working directories, tool names, tool arguments,
 tool responses or raw payloads. Provider-specific definitions are kept in `src/providers/` and are not part of
@@ -108,7 +129,7 @@ error code; it never returns both.
    `JSON.parse` has accepted the text, a linear scan skips string tokens, tracks bracket depth and collects
    the top-level keys (D-017); no regular expressions are used.
 4. Read only `hook_event_name` and `session_id`, as own data properties. `hook_event_name` must be one of the
-   six supported events (`unsupported_event` otherwise); `session_id` must be UUID-formatted
+   nine supported events (`unsupported_event` otherwise); `session_id` must be UUID-formatted
    (`invalid_field`) and is lowercased before derivation. Every other field, at any depth, is ignored and
    never copied.
 5. Derive `session_ref`, assign `event_id` and `observed_at`, and re-validate the event against schema v1

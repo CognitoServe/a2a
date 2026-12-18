@@ -174,7 +174,22 @@ describe('invalid field types and values', () => {
 });
 
 describe('unsupported event types', () => {
-  const unsupported = ['SessionStart', 'Stop', 'Notification', 'subagent_stop', 'SESSION_START', '', 'toString'];
+  const unsupported = [
+    'SessionStart',
+    'Stop',
+    'Notification',
+    'subagent_stop',
+    'SESSION_START',
+    '',
+    'toString',
+    'StopFailure',
+    'PostToolUseFailure',
+    'PermissionRequest',
+    'permission_denied',
+    'tool_failure',
+    'agent_failure',
+    'TOOL_USE_FAILURE',
+  ];
   for (const eventType of unsupported) {
     it(`rejects event_type ${JSON.stringify(eventType)}`, () => {
       assert.deepEqual(errorsOf(validateEvent(withField('event_type', eventType))), [
@@ -278,7 +293,21 @@ describe('schema field set', () => {
     );
   });
 
-  it('has six normalized event types', () => {
-    assert.equal(new Set(EVENT_TYPES).size, 6);
+  it('has exactly the nine normalized event types', () => {
+    assert.deepEqual(
+      [...EVENT_TYPES],
+      [
+        'session_start',
+        'prompt_submit',
+        'tool_use_start',
+        'tool_use_end',
+        'agent_stop',
+        'session_end',
+        'tool_use_failure',
+        'permission_request',
+        'agent_turn_failure',
+      ],
+    );
+    assert.equal(new Set(EVENT_TYPES).size, 9);
   });
 });

@@ -19,8 +19,13 @@ export type Provider = (typeof PROVIDERS)[number];
 
 /**
  * Normalized lifecycle event types, one per experimentally observed lifecycle event
- * (EXP-0.2.3, EXP-0.2.7). `agent_stop` means the agent stopped responding; it never means the
+ * (EXP-0.2.3, EXP-0.2.7, EXP-1.3). `agent_stop` means the agent stopped responding; it never means the
  * task succeeded (D-008).
+ *
+ * - `tool_use_failure`: one tool call failed. The agent's turn continues; this is not an agent failure.
+ * - `permission_request`: a tool call needed a permission decision (it may be answered by a person or,
+ *   where nobody can be asked, denied automatically). It says nothing about the decision itself.
+ * - `agent_turn_failure`: the agent's turn ended because of an API error, in place of `agent_stop`.
  */
 export const EVENT_TYPES = [
   'session_start',
@@ -29,6 +34,9 @@ export const EVENT_TYPES = [
   'tool_use_end',
   'agent_stop',
   'session_end',
+  'tool_use_failure',
+  'permission_request',
+  'agent_turn_failure',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

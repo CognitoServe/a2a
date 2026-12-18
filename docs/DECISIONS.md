@@ -208,6 +208,26 @@ Proposed technology choices are never recorded as Accepted.
   no references are stored yet, so nothing is migrated.
 - **Status:** Accepted (externally approved with Stage 1.2.2; formerly P-006).
 
+## D-018 — Normalized failure and permission events; schema version unchanged (Stage 1.3)
+- **Context:** EXP-1.3 reproduced `PostToolUseFailure`, `StopFailure` and (on 2.1.352) `PermissionRequest`.
+  The approved status model (D-008) has "Needs approval" and "Failed" ("Agent turn encountered a failure").
+- **Decision:** add three `event_type` values and map them in the Claude Code adapter:
+  `PostToolUseFailure` → `tool_use_failure`, `PermissionRequest` → `permission_request`, `StopFailure` →
+  `agent_turn_failure`. No fields are added: tool names, error categories, error text and permission
+  details are not captured. `schema_version` stays `1`. Unverified events (`PermissionDenied`,
+  `Notification` and others) stay unsupported.
+- **Reasoning:** Separate types keep a tool failure (the turn continues) apart from an agent turn failure
+  (the turn ended), as observed. `permission_request` names what was observed — a decision was needed — and
+  not who answered or how. Keeping the six-field schema preserves the privacy boundary. The version is not
+  bumped because the change only adds enum values and no event has been stored, sent or read by any
+  consumer yet.
+- **Alternatives:** Bump `schema_version` to 2 (correct once consumers exist; churn without benefit now);
+  add an error-category field for `StopFailure` (allow-listable, but only one value was reproduced);
+  map `Notification` `permission_prompt` to `permission_request` (not observed).
+- **Trade-offs:** On Claude Code 2.1.168, approval requests are invisible in `-p` mode. Once events are
+  stored or transmitted, any further `event_type` change must bump `schema_version`.
+- **Status:** Accepted (externally approved with Stage 1.3; formerly P-007).
+
 ---
 
 ## Proposed (not approved)

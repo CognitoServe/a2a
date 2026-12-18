@@ -76,6 +76,26 @@ function payload(hookEventName: string, extra: Record<string, unknown> = {}): Re
     },
     Stop: { stop_hook_active: false },
     SessionEnd: { reason: 'other' },
+    PostToolUseFailure: {
+      tool_name: 'Bash',
+      tool_input: { command: `psql ${SECRETS.connection}` },
+      tool_use_id: 'toolu_01SYNTHETIC',
+      error: `Exit code 2\nFATAL: password authentication failed for ${SECRETS.connection}`,
+      is_interrupt: false,
+      duration_ms: 4187,
+    },
+    PermissionRequest: {
+      tool_name: 'Write',
+      tool_input: { file_path: 'C:/Users/someone/work/secret-project/.env', content: `TOKEN=${SECRETS.githubToken}` },
+      permission_suggestions: [
+        { type: 'addRules', rules: [{ toolName: 'Write', ruleContent: SECRETS.awsKeyId }], behavior: 'allow' },
+      ],
+    },
+    StopFailure: {
+      error: 'rate_limit',
+      error_details: `429 Too Many Requests for key ${SECRETS.anthropicKey}`,
+      last_assistant_message: `API Error: Rate limit reached (${SECRETS.privateKey})`,
+    },
   };
   return { ...common, ...specific[hookEventName], ...extra };
 }
@@ -97,7 +117,13 @@ const EXPECTED_TYPES: [string, string][] = [
   ['PostToolUse', 'tool_use_end'],
   ['Stop', 'agent_stop'],
   ['SessionEnd', 'session_end'],
+  ['PostToolUseFailure', 'tool_use_failure'],
+  ['PermissionRequest', 'permission_request'],
+  ['StopFailure', 'agent_turn_failure'],
 ];
+
+/** Hook events added in Stage 1.3 (EXP-1.3). */
+const STAGE_1_3_EVENTS = ['PostToolUseFailure', 'PermissionRequest', 'StopFailure'];
 
 describe('valid hook payloads', () => {
   const expectedRef = deriveSessionRef(KEY, 'claude-code', SESSION_ID);
@@ -253,7 +279,19 @@ describe('hook event names', () => {
     assert.deepEqual(errorOf(normalize(JSON.stringify(input))), { code: 'missing_field', field: 'hook_event_name' });
   });
 
-  for (const name of ['Notification', 'SubagentStop', 'PreCompact', 'stop', '', 'toString', '__proto__']) {
+  for (const name of [
+    'Notification',
+    'SubagentStop',
+    'PreCompact',
+    'stop',
+    '',
+    'toString',
+    '__proto__',
+    'PermissionDenied',
+    'PostToolBatch',
+    'stopfailure',
+    'PostToolUseFailure\n',
+  ]) {
     it(`rejects unsupported hook_event_name ${JSON.stringify(name)}`, () => {
       assert.deepEqual(errorOf(normalize(JSON.stringify(payload('Stop', { hook_event_name: name })))), {
         code: 'unsupported_event',
@@ -382,6 +420,80 @@ describe('invalid cryptographic keys', () => {
       // Called directly: the `normalize` helper's default parameter would replace `undefined`.
       const result = normalizeClaudeCodeHookInput(JSON.stringify(payload('Stop')), key, NOW);
       assert.deepEqual(errorOf(result), { code: 'invalid_key' });
+    });
+  }
+});
+
+describe('Stage 1.3 events', () => {
+  it('keeps a tool failure distinct from an agent turn failure', () => {
+    const tool = normalize(JSON.stringify(payload('PostToolUseFailure')));
+    const turn = normalize(JSON.stringify(payload('StopFailure')));
+    assert.ok(tool.ok && turn.ok);
+    assert.equal(tool.event.event_type, 'tool_use_failure');
+    assert.equal(turn.event.event_type, 'agent_turn_failure');
+  });
+
+  it('maps an interrupted tool failure to tool_use_failure, not to an agent failure', () => {
+    const result = normalize(JSON.stringify(payload('PostToolUseFailure', { is_interrupt: true })));
+    assert.ok(result.ok);
+    assert.equal(result.event.event_type, 'tool_use_failure');
+  });
+
+  for (const error of ['rate_limit', 'model_not_found', 'server_error', 'unknown', 'not-a-documented-value']) {
+    it(`maps StopFailure with error ${JSON.stringify(error)} to agent_turn_failure without copying the error`, () => {
+      const result = normalize(JSON.stringify(payload('StopFailure', { error })));
+      assert.ok(result.ok);
+      assert.equal(result.event.event_type, 'agent_turn_failure');
+      assert.equal(Object.keys(result.event).length, 6);
+      assertExcludes(result, [error, ...SENSITIVE_MARKERS]);
+    });
+  }
+
+  it('produces the same session_ref for new and existing events of one session', () => {
+    const refs = new Set(
+      ['SessionStart', ...STAGE_1_3_EVENTS, 'Stop'].map((name) => {
+        const result = normalize(JSON.stringify(payload(name)));
+        assert.ok(result.ok);
+        return result.event.session_ref;
+      }),
+    );
+    assert.deepEqual([...refs], [SESSION_ID_REF]);
+  });
+
+  for (const name of STAGE_1_3_EVENTS) {
+    describe(`malformed ${name} payloads`, () => {
+      it('rejects a missing session_id', () => {
+        const input = payload(name);
+        delete input['session_id'];
+        assert.deepEqual(errorOf(normalize(JSON.stringify(input))), { code: 'missing_field', field: 'session_id' });
+      });
+
+      it('rejects an invalid session_id', () => {
+        const result = normalize(JSON.stringify(payload(name, { session_id: SECRETS.password })));
+        assert.deepEqual(errorOf(result), { code: 'invalid_field', field: 'session_id' });
+        assertExcludes(result, SENSITIVE_MARKERS);
+      });
+
+      it('rejects truncated JSON', () => {
+        assert.deepEqual(errorOf(normalize(JSON.stringify(payload(name)).slice(0, -2))), { code: 'invalid_json' });
+      });
+
+      it('rejects input over 1 MiB', () => {
+        const big = JSON.stringify(payload(name, { padding: SECRETS.password + 'x'.repeat(MAX_INPUT_BYTES) }));
+        const result = normalize(big);
+        assert.deepEqual(errorOf(result), { code: 'input_too_large' });
+        assertExcludes(result, SENSITIVE_MARKERS);
+      });
+
+      it('rejects a duplicated hook_event_name', () => {
+        const text = `{"hook_event_name":"Stop",${JSON.stringify(payload(name)).slice(1)}`;
+        assert.deepEqual(errorOf(normalize(text)), { code: 'duplicate_field', field: 'hook_event_name' });
+      });
+
+      it('rejects the event name in the wrong case', () => {
+        const result = normalize(JSON.stringify(payload(name, { hook_event_name: name.toLowerCase() })));
+        assert.deepEqual(errorOf(result), { code: 'unsupported_event', field: 'hook_event_name' });
+      });
     });
   }
 });
