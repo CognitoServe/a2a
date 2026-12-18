@@ -186,3 +186,36 @@ Proposed technology choices are never recorded as Accepted.
   reporter is updated. Only schema v1 fields are produced; tool names, sources and end reasons are not yet
   captured.
 - **Status:** Proposed.
+
+## P-006 — Stage 1.2.2 security audit remediation
+- **Context:** The Stage 1.2 read-only security audit (PASS WITH CONDITIONS, no confirmed vulnerability)
+  found that case variants of one session ID gave different references, duplicate keys were silently
+  resolved to the last value, a crypto library failure was reported as `invalid_key`, and BOM handling
+  differed between bytes and string input.
+- **Decision:** Proposed:
+  1. The Claude Code adapter lowercases the validated UUID `session_id` before derivation;
+     `deriveSessionRef` itself stays provider-neutral and uses its input as given.
+  2. Input in which `session_id` or `hook_event_name` occurs more than once as a top-level key (including
+     escaped spellings) is rejected with `duplicate_field`. Detection is a short linear scan (about 50 lines with comments) that runs only
+     after `JSON.parse` has accepted the text: it skips string tokens (honouring backslash escapes), tracks
+     bracket depth, treats a depth-1 string followed by `:` as a key, and decodes keys containing escapes with
+     `JSON.parse`. Duplicates of other keys and of nested keys are accepted.
+  3. `importSessionKey` and `deriveSessionRef` return `internal_error` when the crypto library throws on
+     valid arguments; `invalid_key` means only that the key itself is invalid.
+  4. One leading byte order mark is ignored for both input types (the `TextDecoder` already did this for
+     bytes); it still counts towards the 1 MiB limit.
+- **Reasoning:** (1) UUIDs are case-insensitive, so one canonical form keeps correlation stable. (2) The
+  `JSON.parse` reviver runs on the final object and cannot see duplicates; a regex is unreliable against
+  strings and escapes and is excluded by the stage brief; a full custom parser would be far more code to get
+  right. Relying on `JSON.parse` for validity reduces the scan to recognising strings and brackets in input
+  already known to be valid JSON. (3) Separate codes let a future reporter distinguish a broken key from a
+  broken runtime without exposing details. (4) RFC 8259 §8.1 allows ignoring a BOM, and accepting it for one
+  type but not the other was arbitrary.
+- **Alternatives:** Reject every duplicate key anywhere (would drop events over fields the reporter never
+  reads); a full custom JSON parser (more code and risk); rejecting a BOM for both types (drops events over
+  a harmless prefix); lowercasing inside `deriveSessionRef` (would impose UUID semantics on future providers).
+- **Trade-offs:** The scan relies on the precondition that `JSON.parse` accepted the same text; it is
+  private to `input.ts` and called only after parsing. Inputs are scanned twice (parse, then scan), both
+  linear in at most 1 MiB. The `session_ref` of an uppercase session ID changes from its Stage 1.2 value;
+  no references are stored yet, so nothing is migrated.
+- **Status:** Proposed.

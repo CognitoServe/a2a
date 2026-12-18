@@ -18,8 +18,9 @@ Last updated: 2026-12-18
 | Stage 0 technical discovery | **Complete** (externally declared). Codex mechanism, timeouts and teardown reliability were not investigated |
 | Production technology stack | Reporter: Node.js, TypeScript strict, `node:test`, npm (D-012). Server, database, transport, dashboard: undecided |
 | Stage 1.1 reporter project initialization and event schema | **Approved and complete** (105/105 tests; D-013, D-014) |
-| Stage 1.2 input validation and privacy enforcement | **Executed — awaiting external review** (243/243 tests; P-004, P-005) |
-| Application implementation | Reporter library only: schema v1, validation, bounded parsing, allow-list extraction, session_ref derivation. No storage, networking or hook registration |
+| Stage 1.2 input validation and privacy enforcement | Executed (243/243 tests; P-004, P-005); security audit: **PASS WITH CONDITIONS**, no confirmed vulnerability |
+| Stage 1.2.2 security audit remediation | **Executed — awaiting external review** (286/286 tests; P-006; future requirements R1–R7) |
+| Application implementation | Reporter library only: schema v1, validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation. No storage, networking or hook registration |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
@@ -39,6 +40,9 @@ Last updated: 2026-12-18
   with digits masked (no IDs read), on the assumption that file names equal session IDs. Not yet checked
   against live hook payloads (the EXP probes stored presence only).
 - Session key storage: requirements defined (`docs/ARCHITECTURE.md`); not implemented.
+- Future requirements R1–R7 (`docs/ARCHITECTURE.md`): bounded streaming stdin reader, process lifetime limit,
+  no stdout, clearing key buffers, persistent key storage, real payload sizes, release dependency audits.
+  Defined only; none implemented.
 
 ## Stage 1.1 verification (2026-12-18)
 - `npm test` (clean build with `tsc`, then `node --test`): 105 tests, 9 suites, 105 pass, 0 fail.
@@ -61,5 +65,37 @@ Last updated: 2026-12-18
   format check → 8; all-zero key accepted → 1.
 - No runtime dependencies; source imports only `node:crypto` and project modules.
 
+## Stage 1.2 security audit (2026-12-18, read-only `/a2a-security-review`)
+Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
+
+| Finding | Severity | Disposition |
+|---|---|---|
+| F-01 case variants of one session ID give different `session_ref` | Low | Fixed in 1.2.2 (lowercased) |
+| F-02 duplicate keys silently resolved to the last value | Low | Fixed in 1.2.2 (`duplicate_field`) |
+| F-03 deep-nesting test could not fail | Low | Fixed in 1.2.2 (result assertions) |
+| F-04 ~22–29 MB heap per 1 MiB worst-case input; large payloads dropped | Info | Deferred: R6 (measure real sizes) |
+| F-05 caller's key buffer not cleared | Info | Documented: key storage requirement 9, R4 |
+| F-06 catch-all branches untested | Info | Fixed in 1.2.2 (injected failures) |
+| F-07 privacy assertions checked prefixes only | Info | Fixed in 1.2.2 (complete values, encodings) |
+| F-08 crypto failure reported as `invalid_key` | Info | Fixed in 1.2.2 (`internal_error`) |
+| F-09 BOM accepted for bytes, rejected for strings | Info | Fixed in 1.2.2 (ignored for both) |
+| F-10 dependency audit not run offline; native TypeScript binary at build | Info | Deferred: R7 |
+| C-1 bounded stdin reader, lifetime limit, no stdout | Condition | Deferred: R1–R3 |
+| C-2 key storage | Condition | Deferred: R5 |
+
+## Stage 1.2.2 verification (2026-12-18)
+- `npm test` (clean build, then `node --test`): 286 tests, 37 suites, 286 pass, 0 fail (all Stage 1.1 and
+  1.2 suites included). `npm run typecheck`: no errors.
+- Per file: `validate` 90, `claude-code` 15 (unchanged); `input` 54 (+26), `session-key` 21 (+2),
+  `session-ref` 21 (+3), `claude-code-hook` 85 (+12).
+- First run: 285/286. The failure was in a new test: its 100,000-key input was 1.08 MB, over the limit,
+  so the test's own size check failed. Reduced to 90,000 keys; no source change.
+- Fault injection into compiled modules (each restored; 286/286 afterwards): no lowercasing → 1 failing test;
+  duplicate check disabled → 14; escaped keys not decoded → 2; string tokens not skipped → 14; HMAC failure
+  reported as `invalid_key` → 2; key import failure reported as `invalid_key` → 1; string BOM not removed →
+  2; exception message copied into an error → 3.
+- Source still has no I/O and no runtime dependencies; imports only `node:crypto` and project modules.
+- Assumptions behind the tests were verified first (EXP-1.2.2).
+
 ## Next step
-External review of Stage 1.2. No further stage is approved.
+External review of Stage 1.2.2. No further stage is approved.

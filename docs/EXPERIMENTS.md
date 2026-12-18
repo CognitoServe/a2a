@@ -512,3 +512,30 @@ command hooks for `SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse
 **PASS — externally approved.** A real Claude Code Desktop session (bundled CLI 2.1.352 under the desktop
 app) ran project-scoped async command hooks for all six events, including `SessionEnd`, with correct session
 correlation and no orphaned processes.
+
+---
+
+## EXP-1.2.2 — Parser, encoding and test-tooling assumptions (Stage 1.2 audit and 1.2.2)
+
+### Objective
+Verify, before relying on them, the runtime behaviours that the Stage 1.2.2 remediation and its tests
+depend on. Node v24.5.0, Windows 11; in-memory scripts only, no files written.
+
+### Results [Verified]
+- **Parse cost (Stage 1.2 audit):** `parseHookInput` on 1 MiB inputs used about 29 MB heap / 77 ms for
+  valid nesting 524,285 levels deep, 22 MB / 65 ms for 349,522 empty objects and 10 MB / 39 ms for
+  ~130,000 keys. V8's `JSON.parse` handled the deep nesting without a stack overflow.
+- **Case and duplicates (Stage 1.2 audit, before remediation):** uppercase and lowercase spellings of one
+  session ID gave different `session_ref` values; input with two valid `session_id` values was accepted and
+  attributed to the last one.
+- **BOM:** `new TextDecoder('utf-8', { fatal: true })` removes exactly one leading U+FEFF (a second one
+  remains); `JSON.parse` rejects a string that starts with U+FEFF.
+- **Failure injection in tests:** `node:crypto` properties are writable and configurable; replacing
+  `randomUUID` or `createHmac` on the default export with `mock.method` and calling
+  `syncBuiltinESMExports()` makes the replacement visible to modules that import the function by name,
+  and restoring and syncing again undoes it. Before remediation an injected `createHmac` failure was
+  reported as `invalid_key`. `Buffer.byteLength` is writable, so it can be replaced in the same way.
+
+### Conclusion
+The assumptions hold on this runtime; the Stage 1.2.2 tests use these mechanisms. Other Node versions are
+untested.

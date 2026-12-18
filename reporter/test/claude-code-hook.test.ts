@@ -10,9 +10,18 @@ import {
 import { generateSessionKeyMaterial, importSessionKey } from '../src/session-key.js';
 import { deriveSessionRef } from '../src/session-ref.js';
 import { validateEvent } from '../src/validate.js';
-import { TEST_KEY_MATERIAL, assertExcludes, assertNoOutput } from './helpers.js';
+import {
+  INJECTED_FAILURE_MARKER,
+  TEST_KEY_MATERIAL,
+  assertExcludes,
+  assertNoOutput,
+  throwingProxy,
+  withFailingCrypto,
+} from './helpers.js';
 
 const SESSION_ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+/** HMAC-SHA256 known answer for TEST_KEY_MATERIAL and SESSION_ID (see session-ref.test.ts). */
+const SESSION_ID_REF = 'cfe9cad87908109e65f311c1b9f7a5fbff39ea050e0c99023c5a9b6e73bf8a4c';
 const NOW = new Date('2026-12-18T13:50:13.413Z');
 
 function importKey(material: Uint8Array = TEST_KEY_MATERIAL) {
@@ -38,7 +47,7 @@ const SENSITIVE_MARKERS = [
   ...Object.values(SECRETS),
   SYNTHETIC,
   SESSION_ID,
-  SESSION_ID.slice(0, 8),
+  SESSION_ID.replaceAll('-', ''),
   'C:/Users/someone',
   'secret-project',
   'Summarize the quarterly numbers',
@@ -120,8 +129,8 @@ describe('valid hook payloads', () => {
     assert.equal(normalize(Buffer.from(JSON.stringify(payload('Stop')))).ok, true);
   });
 
-  it('accepts an uppercase session ID', () => {
-    assert.equal(normalize(JSON.stringify(payload('Stop', { session_id: SESSION_ID.toUpperCase() }))).ok, true);
+  it('accepts a string that starts with a byte order mark', () => {
+    assert.equal(normalize(`\uFEFF${JSON.stringify(payload('Stop'))}`).ok, true);
   });
 
   it('uses the current time when no time is given', () => {
@@ -152,6 +161,15 @@ describe('session references', () => {
     const second = normalize(input, importKey(generateSessionKeyMaterial()));
     assert.ok(first.ok && second.ok);
     assert.notEqual(first.event.session_ref, second.event.session_ref);
+  });
+
+  it('are the same for lowercase, uppercase and mixed-case spellings of one session ID', () => {
+    const mixed = [...SESSION_ID].map((c, i) => (i % 2 === 0 ? c.toUpperCase() : c)).join('');
+    for (const spelling of [SESSION_ID, SESSION_ID.toUpperCase(), mixed]) {
+      const result = normalize(JSON.stringify(payload('Stop', { session_id: spelling })));
+      assert.ok(result.ok);
+      assert.equal(result.event.session_ref, SESSION_ID_REF);
+    }
   });
 
   it('differ for different sessions with the same key', () => {
@@ -286,8 +304,36 @@ describe('unknown and nested fields', () => {
     assert.equal(normalize(`{"__proto__":{"x":1},${JSON.stringify(payload('Stop')).slice(1)}`).ok, true);
   });
 
-  it('uses the last value when a field is duplicated (JSON.parse semantics)', () => {
-    const text = `{"session_id":"not-valid","session_id":"${SESSION_ID}","hook_event_name":"Stop"}`;
+  it('accepts valid nesting at the largest depth that fits in 1 MiB', () => {
+    const prefix = `${JSON.stringify(payload('PreToolUse')).slice(0, -1)},"tool_input":`;
+    const depth = Math.floor((MAX_INPUT_BYTES - prefix.length - 1) / 2);
+    const text = `${prefix}${'['.repeat(depth)}${']'.repeat(depth)}}`;
+    assert.ok(Buffer.byteLength(text) <= MAX_INPUT_BYTES && Buffer.byteLength(text) >= MAX_INPUT_BYTES - 2);
+    const result = normalize(text);
+    assert.ok(result.ok);
+    assert.equal(result.event.event_type, 'tool_use_start');
+  });
+});
+
+describe('duplicate allow-listed fields', () => {
+  const OTHER_ID = '7c9e6679-7425-40de-944b-e07fc1f90ae7';
+  const body = JSON.stringify(payload('Stop')).slice(1, -1);
+  const rejected: [string, string, string][] = [
+    ['two valid session IDs', `{${body},"session_id":"${OTHER_ID}"}`, 'session_id'],
+    ['an invalid then a valid session ID', `{"session_id":"not-valid",${body}}`, 'session_id'],
+    ['an escaped duplicate session_id', `{${body},"session\\u005fid":"${OTHER_ID}"}`, 'session_id'],
+    ['two hook event names', `{"hook_event_name":"SessionStart",${body}}`, 'hook_event_name'],
+  ];
+  for (const [name, text, field] of rejected) {
+    it(`rejects ${name} and produces no event`, () => {
+      const result = normalize(text);
+      assert.deepEqual(errorOf(result), { code: 'duplicate_field', field });
+      assertExcludes(result, [...SENSITIVE_MARKERS, OTHER_ID]);
+    });
+  }
+
+  it('accepts duplicates of other or nested fields', () => {
+    const text = `{${body},"cwd":"x","cwd":"y","meta":{"session_id":"a","session_id":"b"}}`;
     assert.equal(normalize(text).ok, true);
   });
 });
@@ -347,6 +393,55 @@ describe('fail-closed edge cases', () => {
   });
 });
 
+describe('internal failures produce internal_error, no event and no exception details', () => {
+  const input = JSON.stringify(payload('UserPromptSubmit'));
+  const sensitive = [...SENSITIVE_MARKERS, INJECTED_FAILURE_MARKER, TEST_KEY_MATERIAL];
+
+  for (const method of ['randomUUID', 'createHmac'] as const) {
+    it(`when crypto.${method} throws`, () => {
+      withFailingCrypto(method, () => {
+        let result: HookResult | undefined;
+        assertNoOutput(() => {
+          result = normalize(input);
+        });
+        assert.ok(result !== undefined);
+        assert.deepEqual(errorOf(result), { code: 'internal_error' });
+        assertExcludes(result, sensitive);
+      });
+    });
+  }
+
+  it('when the observation time throws on conversion', () => {
+    const now = new Date(NOW);
+    now.toISOString = () => {
+      throw new Error(`injected failure ${INJECTED_FAILURE_MARKER} ${SESSION_ID}`);
+    };
+    const result = normalizeClaudeCodeHookInput(input, KEY, now);
+    assert.deepEqual(errorOf(result), { code: 'internal_error' });
+    assertExcludes(result, sensitive);
+  });
+
+  it('when the observation time converts to a non-timestamp', () => {
+    const now = new Date(NOW);
+    now.toISOString = () => SECRETS.password;
+    const result = normalizeClaudeCodeHookInput(input, KEY, now);
+    assert.deepEqual(errorOf(result), { code: 'internal_error' });
+    assertExcludes(result, sensitive);
+  });
+
+  it('when the extractor is given an object whose inspection throws', () => {
+    const result = extractClaudeCodeMetadata(throwingProxy());
+    assert.deepEqual(result, { ok: false, error: { code: 'internal_error' } });
+    assertExcludes(result, sensitive);
+  });
+
+  it('as invalid_input when the raw input is an object whose inspection throws', () => {
+    const result = normalize(throwingProxy());
+    assert.deepEqual(errorOf(result), { code: 'invalid_input' });
+    assertExcludes(result, sensitive);
+  });
+});
+
 describe('sensitive information never appears in outputs or errors', () => {
   const inputs: [string, unknown][] = [
     ...EXPECTED_TYPES.map(([name]): [string, unknown] => [`valid ${name}`, JSON.stringify(payload(name))]),
@@ -387,6 +482,6 @@ describe('sensitive information never appears in outputs or errors', () => {
     assertNoOutput(() => {
       result = normalize(JSON.stringify(payload('UserPromptSubmit')), TEST_KEY_MATERIAL);
     });
-    assertExcludes(result, [...SENSITIVE_MARKERS, TEST_KEY_MATERIAL.toString('hex')]);
+    assertExcludes(result, [...SENSITIVE_MARKERS, TEST_KEY_MATERIAL]);
   });
 });

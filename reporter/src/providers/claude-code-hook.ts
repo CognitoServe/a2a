@@ -5,7 +5,9 @@
  * - Raw input is size-bounded and parsed by `parseHookInput`.
  * - Only two allow-listed fields are read: `hook_event_name` and `session_id`. Every other field
  *   (prompt, transcript_path, cwd, tool_input, tool_response, ...) is never read or copied.
- * - The provider session ID is used only as HMAC input and never leaves this function.
+ * - Input in which either allow-listed field occurs more than once at the top level is rejected.
+ * - The provider session ID is lowercased (it is a validated UUID) and used only as HMAC input; it never
+ *   leaves this function.
  * - Fail closed: any malformed, unsupported or unexpected input yields an error and no event.
  * - Errors carry a fixed code and at most an allow-listed field name. Nothing is logged. Never throws.
  */
@@ -30,7 +32,8 @@ export type ClaudeCodeAllowedField = (typeof CLAUDE_CODE_ALLOWED_FIELDS)[number]
 const CLAUDE_CODE_SESSION_ID = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
 
 export type HookErrorCode =
-  | ParseErrorCode
+  | Exclude<ParseErrorCode, 'duplicate_key'>
+  | 'duplicate_field'
   | 'missing_field'
   | 'invalid_field'
   | 'unsupported_event'
@@ -81,7 +84,11 @@ export function extractClaudeCodeMetadata(payload: unknown): ExtractResult {
       return fail('invalid_field', 'session_id');
     }
 
-    return { ok: true, metadata: { hookEventName: hookEventName as ClaudeCodeHookEvent, sessionId } };
+    // UUIDs are case-insensitive (RFC 9562): one canonical form keeps session_ref stable across spellings.
+    return {
+      ok: true,
+      metadata: { hookEventName: hookEventName as ClaudeCodeHookEvent, sessionId: sessionId.toLowerCase() },
+    };
   } catch {
     return fail('internal_error');
   }
@@ -97,9 +104,13 @@ export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: 
       return fail('invalid_key');
     }
 
-    const parsed = parseHookInput(input);
+    const parsed = parseHookInput(input, CLAUDE_CODE_ALLOWED_FIELDS);
     if (!parsed.ok) {
-      return fail(parsed.error.code);
+      const { code, key: field } = parsed.error;
+      if (code === 'duplicate_key') {
+        return field === undefined ? fail('internal_error') : fail('duplicate_field', field);
+      }
+      return fail(code);
     }
 
     const extracted = extractClaudeCodeMetadata(parsed.value);

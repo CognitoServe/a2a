@@ -9,7 +9,13 @@ import {
   importSessionKey,
   isSessionKey,
 } from '../src/session-key.js';
-import { TEST_KEY_MATERIAL } from './helpers.js';
+import {
+  INJECTED_FAILURE_MARKER,
+  TEST_KEY_MATERIAL,
+  assertExcludes,
+  throwingProxy,
+  withFailingCrypto,
+} from './helpers.js';
 
 describe('session key generation', () => {
   it('generates 32 bytes of key material', () => {
@@ -49,6 +55,7 @@ describe('session key import', () => {
     ['64 bytes', Buffer.concat([TEST_KEY_MATERIAL, TEST_KEY_MATERIAL])],
     ['32 zero bytes', Buffer.alloc(32)],
     ['a DataView', new DataView(new ArrayBuffer(32))],
+    ['an object whose inspection throws', throwingProxy()],
   ];
   for (const [name, material] of invalid) {
     it(`rejects ${name}`, () => {
@@ -67,12 +74,17 @@ describe('session key import', () => {
   it('does not reveal key material through String, JSON or inspect', () => {
     const imported = importSessionKey(TEST_KEY_MATERIAL);
     assert.ok(imported.ok);
-    const hex = TEST_KEY_MATERIAL.toString('hex');
-    const base64 = TEST_KEY_MATERIAL.toString('base64');
-    for (const text of [String(imported.key), JSON.stringify(imported), inspect(imported, { depth: 10 })]) {
-      assert.ok(!text.includes(hex));
-      assert.ok(!text.includes(base64));
-    }
+    assertExcludes(imported, [TEST_KEY_MATERIAL]);
+    assertExcludes(imported.key, [TEST_KEY_MATERIAL]);
+    assert.ok(!inspect(imported.key, { showHidden: true, depth: Infinity }).includes(TEST_KEY_MATERIAL.toString('hex')));
+  });
+
+  it('reports a crypto library failure as internal_error, not invalid_key, without its message', () => {
+    withFailingCrypto('createSecretKey', () => {
+      const result = importSessionKey(TEST_KEY_MATERIAL);
+      assert.deepEqual(result, { ok: false, error: { code: 'internal_error' } });
+      assertExcludes(result, [INJECTED_FAILURE_MARKER, TEST_KEY_MATERIAL]);
+    });
   });
 });
 
@@ -81,7 +93,7 @@ describe('isSessionKey', () => {
     const { privateKey, publicKey } = generateKeyPairSync('ed25519');
     const short = importSessionKey(TEST_KEY_MATERIAL.subarray(0, 16));
     assert.equal(short.ok, false);
-    for (const value of [undefined, null, TEST_KEY_MATERIAL, 'key', privateKey, publicKey]) {
+    for (const value of [undefined, null, TEST_KEY_MATERIAL, 'key', privateKey, publicKey, throwingProxy()]) {
       assert.equal(isSessionKey(value), false);
     }
   });

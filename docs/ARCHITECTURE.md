@@ -43,7 +43,7 @@ payloads never reach disk or network.
 | Team permissions | Teams, invitation links, member removal, admin/member roles, sharing levels (F16–F18). | Enforced server-side on every query, in addition to local enforcement. |
 | Alert engine | Alerts for excessive approval wait, failure or lost contact, potential overlapping file modifications (F19–F21) to Slack or Discord. | Observational only; no actions on agents. |
 
-## Reporter implementation (Stages 1.1–1.2)
+## Reporter implementation (Stages 1.1–1.2.2)
 
 Repository layout (one Git repository; reporter is a self-contained npm package):
 
@@ -95,25 +95,35 @@ a normalized event.
 - `event_id` is generated with `crypto.randomUUID()` when an event is created.
 - Not yet defined: the transport format sent to the server.
 
-### Raw hook input handling (Stage 1.2)
+### Raw hook input handling (Stages 1.2, 1.2.2)
 `normalizeClaudeCodeHookInput(input, key, now)` never throws and returns either a validated event or an
 error code; it never returns both.
 1. Reject an invalid session key (`invalid_key`).
-2. Reject input over 1 MiB of UTF-8 before decoding or parsing (`input_too_large`); reject invalid UTF-8
-   (`invalid_encoding`), invalid JSON (`invalid_json`) and non-object JSON (`not_an_object`).
-3. Read only `hook_event_name` and `session_id`, as own data properties. `hook_event_name` must be one of the
+2. Reject input over 1 MiB of UTF-8 before decoding or parsing (`input_too_large`); the limit counts a byte
+   order mark. Ignore one leading byte order mark for both bytes and string input (any further one is invalid
+   JSON). Reject invalid UTF-8 (`invalid_encoding`), invalid JSON (`invalid_json`) and non-object JSON
+   (`not_an_object`).
+3. Reject input in which `hook_event_name` or `session_id` occurs more than once as a top-level key,
+   including escaped spellings (`duplicate_field`), because `JSON.parse` silently keeps the last value. After
+   `JSON.parse` has accepted the text, a linear scan skips string tokens, tracks bracket depth and collects
+   the top-level keys (P-006); no regular expressions are used.
+4. Read only `hook_event_name` and `session_id`, as own data properties. `hook_event_name` must be one of the
    six supported events (`unsupported_event` otherwise); `session_id` must be UUID-formatted
-   (`invalid_field`). Every other field, at any depth, is ignored and never copied.
-4. Derive `session_ref`, assign `event_id` and `observed_at`, and re-validate the event against schema v1
-   (`internal_error` on any unexpected failure).
+   (`invalid_field`) and is lowercased before derivation. Every other field, at any depth, is ignored and
+   never copied.
+5. Derive `session_ref`, assign `event_id` and `observed_at`, and re-validate the event against schema v1
+   (`internal_error` on any unexpected failure, including a crypto library failure).
 
 Errors contain only the code and, where relevant, `hook_event_name` or `session_id` as a field name — never
-input values, key material or parser messages. The module performs no I/O and writes no output.
+input values, key material, parser or exception messages. The module performs no I/O and writes no output.
 
 ### Session reference derivation
 `session_ref = hex(HMAC-SHA256(key, "a2a:session_ref:v1" NUL provider NUL providerSessionId))` (P-004). The
 key is 32 bytes from the OS CSPRNG (`crypto.randomBytes`), held as a secret `KeyObject`. Generation and
-derivation are separate modules.
+derivation are separate modules. `deriveSessionRef` uses the session ID exactly as given; the Claude Code
+adapter lowercases it first, so every spelling of one UUID gives one reference. Invalid arguments give
+`invalid_key`, `invalid_provider` or `invalid_session_id`; a failure inside the crypto library gives
+`internal_error` (as does a `createSecretKey` failure in `importSessionKey`).
 
 ### Session key storage requirements (defined; not implemented)
 1. **One key per user per installation**, created once on first use and reused by every hook process; a
@@ -132,6 +142,28 @@ derivation are separate modules.
 7. **Rotation and loss** produce new references: in-flight sessions lose correlation. Rotation is an explicit
    user action, not automatic.
 8. **Uninstall removes the key** (F1 clean uninstall).
+9. **Temporary key buffers are cleared** (`fill(0)`) after import wherever the reporter owns them (the
+   buffer read from storage, newly generated material once persisted). `importSessionKey` copies the
+   material into a `KeyObject` and leaves the caller's buffer untouched, because it does not own it.
+
+### Future requirements (defined in Stage 1.2.2; not implemented)
+Recorded from the Stage 1.2 security audit; each needs its own approved step.
+- **R1 — Bounded streaming stdin reader.** The hook entry point reads stdin incrementally and stops as soon
+  as more than `MAX_INPUT_BYTES` (1 MiB) have arrived: it drops what it has read, produces no event and never
+  buffers further input. `parseHookInput`'s limit applies only to input already in memory.
+- **R2 — Internal process lifetime limit.** Every hook process ends itself on an internal timer and never
+  relies on stdin closing or on Claude Code's timeout (S1). The limit value is to be measured and approved.
+- **R3 — No stdout output.** The hook process writes nothing to stdout (for some events Claude Code adds
+  hook stdout to the agent's context [Documented]; EXP-0.2.5 checked injection at output level only) and
+  nothing sensitive to stderr, and exits with status 0 on every path, including its own
+  failures.
+- **R4 — Clear temporary key buffers** after import where ownership permits (key storage requirement 9).
+- **R5 — Secure persistent key storage** meeting key storage requirements 1–9 above.
+- **R6 — Measure real hook payload sizes** (per event type, including large `PostToolUse` tool responses)
+  before the 1 MiB limit is confirmed; oversized payloads are currently dropped, so `tool_use_end` events
+  with large responses would be lost.
+- **R7 — Dependency auditing before every release:** `npm ci --ignore-scripts` from the committed lockfile,
+  `npm audit` with zero unresolved vulnerabilities, and review of any new or changed dependency.
 
 ## Failure isolation principles
 - The agent must behave identically whether A2A is healthy, broken, slow or absent.
@@ -166,3 +198,4 @@ From the EXP-0.2.2 security review (details in `docs/EXPERIMENTS.md`):
 - Transport event format, transport protocol, authentication scheme, database engine. (The internal
   normalized event schema v1 is defined above.)
 - Platform-specific session key storage (requirements defined above; mechanism not chosen).
+- Hook entry point lifetime limit value and stdin reader design (R1–R3).
