@@ -33,6 +33,8 @@ Steps:
       future requirements R1–R7 documented (approved).
 - [x] 1.3 Claude Code event normalization: live session_id format check; tool failure, permission request and
       agent turn failure events (approved).
+- [x] 1.4.1 Persistent session key storage (Windows): atomic creation, owner-only ACL, fail-closed loading
+      (approved).
 
 Stage acceptance criteria:
 - One command installs the reporter; one command uninstalls it and leaves no hooks, files or settings behind (verified on a clean machine).

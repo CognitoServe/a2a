@@ -21,7 +21,8 @@ Last updated: 2026-12-18
 | Stage 1.2 input validation and privacy enforcement | **Approved and complete** (243/243 tests; D-015, D-016); security audit: PASS WITH CONDITIONS, no confirmed vulnerability |
 | Stage 1.2.2 security audit remediation | **Approved and complete** (286/286 tests; D-017; future requirements R1–R7) |
 | Stage 1.3 Claude Code event normalization | **Approved and complete** (EXP-1.3; 342/342 tests; D-018) |
-| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation. No storage, networking or hook registration |
+| Stage 1.4.1 persistent session key storage | **Approved and complete** (EXP-1.4.1; 407/407 tests; D-019; Windows only) |
+| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage (Windows). No event storage, networking or hook registration |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
@@ -43,10 +44,13 @@ Last updated: 2026-12-18
   an automatically denied call; interactive permission dialogs untested; no verified event for a permission
   decision's outcome; `PermissionDenied` and `Notification` never observed; only the `model_not_found`
   `StopFailure` category and non-interrupt tool failures reproduced.
-- Session key storage: requirements defined (`docs/ARCHITECTURE.md`); not implemented.
+- Session key storage: implemented on Windows (Stage 1.4.1); macOS/Linux return `unsupported_platform`; elevated
+  (administrator-token) runs, key rotation and uninstall untested or not implemented; ~0.35 s per load.
+- `%LOCALAPPDATA%` is redirected for processes of the packaged Claude Desktop app (EXP-1.4.1); any future A2A
+  state on Windows must avoid it or be verified from both desktop and terminal hooks.
 - Future requirements R1–R7 (`docs/ARCHITECTURE.md`): bounded streaming stdin reader, process lifetime limit,
   no stdout, clearing key buffers, persistent key storage, real payload sizes, release dependency audits.
-  Defined only; none implemented.
+  R4 and R5 implemented for the Windows key store (Stage 1.4.1); the others are not implemented.
 
 ## Stage 1.1 verification (2026-12-18)
 - `npm test` (clean build with `tsc`, then `node --test`): 105 tests, 9 suites, 105 pass, 0 fail.
@@ -114,5 +118,20 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   removed → 5.
 - No new fields, dependencies or I/O; source imports unchanged.
 
+## Stage 1.4.1 verification (2026-12-18)
+- Git checkpoint for approved Stage 1.3: staged content inspected (only synthetic test fixtures matched secret
+  patterns; `dist/`, `node_modules/` ignored); committed `16b722e` (Stage 1.3 code, tests, docs and approval
+  record, P-007 → D-018). Stage 1.4.1 changes are not committed.
+- EXP-1.4.1 (platform behaviour) recorded in `docs/EXPERIMENTS.md`.
+- `npm test`: 407 tests, 56 suites, 407 pass, 0 fail, 0 skipped, on the first run (~78 s; key-store tests
+  run real PowerShell, icacls and child processes). `npm run typecheck`: no errors.
+- Per file: `key-store` 65 (new); `validate` 100, `claude-code` 25, `claude-code-hook` 121, `input` 54,
+  `session-key` 21, `session-ref` 21 (unchanged).
+- Interrupted initialization: 9 kills at 0–1400 ms → 7 before and 2 after the commit; every following load
+  succeeded with the correct `created` flag. Concurrent initialization: 8 processes, exactly 1 created the
+  key, all derived the same `session_ref`, no staging directory left.
+- Afterwards: no test temp directories, orphaned PowerShell processes or `%USERPROFILE%\.a2a` remained;
+  experiment scratch files deleted.
+
 ## Next step
-Stage 1.4.1 (persistent session key storage) is approved and in progress.
+Stage 1.4.2 (durable local event queue) is approved and in progress.

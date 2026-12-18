@@ -228,6 +228,32 @@ Proposed technology choices are never recorded as Accepted.
   stored or transmitted, any further `event_type` change must bump `schema_version`.
 - **Status:** Accepted (externally approved with Stage 1.3; formerly P-007).
 
+## D-019 — Persistent session key storage on Windows (Stage 1.4.1)
+- **Context:** D-015 needs one persistent key per user per installation (key storage requirements 1–9).
+- **Decision:** store the key at `%USERPROFILE%\.a2a\session-key\key.bin` (69-byte versioned file
+  with a SHA-256 checksum). Create it atomically by writing into a staging directory that is first
+  restricted to the current user, then renaming the directory into place. Protect it with an explicit,
+  protected DACL (owner and sole Allow entry = current user) applied and verified through Windows
+  PowerShell `Set-Acl`/`Get-Acl`, checked as SDDL on every load together with link and hard-link checks.
+  Never repair or replace a missing, unreadable, corrupt or insecure key; distinguish first run (no key
+  directory) from loss (key directory without a valid key). Other platforms return `unsupported_platform`
+  until their protection is implemented behind the same interface.
+- **Reasoning:** `%LOCALAPPDATA%` is redirected for processes of the packaged desktop app (EXP-1.4.1), which
+  would split the key between desktop and terminal hooks; the user profile root is not. A directory rename
+  is the only built-in atomic "create if absent" for a directory with content, and it never replaces an
+  existing one. Node.js has no ACL API and POSIX modes are ignored on Windows, so the OS's own PowerShell
+  cmdlets are used instead of a native dependency; SDDL avoids parsing localized `icacls` output.
+- **Alternatives:** `%LOCALAPPDATA%\A2A` (split by virtualization); DPAPI (`ProtectedData`) encryption of
+  the key at rest (also needs PowerShell or a native module; adds no protection against the same user, which
+  is the trust boundary here; can be evaluated later); `icacls` (faster but its output is localized); a
+  native addon or npm ACL package (dependency and supply-chain cost); a lock file plus in-place write (more
+  failure states than rename).
+- **Trade-offs:** ~0.35 s per load (one PowerShell call), ~1.1 s on first run. Administrators and SYSTEM
+  can still take ownership or read the file (inherent in Windows). Deleting the whole key directory resets
+  the key. Elevated (administrator-token) runs, macOS and Linux are not supported yet. Leftover staging
+  directories from a killed first run are ignored but not removed.
+- **Status:** Accepted (externally approved with Stage 1.4.1; formerly P-008).
+
 ---
 
 ## Proposed (not approved)

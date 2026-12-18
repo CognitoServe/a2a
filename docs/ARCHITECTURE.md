@@ -43,7 +43,7 @@ payloads never reach disk or network.
 | Team permissions | Teams, invitation links, member removal, admin/member roles, sharing levels (F16–F18). | Enforced server-side on every query, in addition to local enforcement. |
 | Alert engine | Alerts for excessive approval wait, failure or lost contact, potential overlapping file modifications (F19–F21) to Slack or Discord. | Observational only; no actions on agents. |
 
-## Reporter implementation (Stages 1.1–1.3)
+## Reporter implementation (Stages 1.1–1.4.1)
 
 Repository layout (one Git repository; reporter is a self-contained npm package):
 
@@ -55,6 +55,8 @@ reporter/
   src/input.ts                 bounded parsing of raw hook input (1 MiB, UTF-8, JSON object)
   src/session-key.ts           session key generation and import (no storage)
   src/session-ref.ts           session_ref derivation (HMAC-SHA256)
+  src/key-store.ts             persistent session key storage (portable logic, Stage 1.4.1)
+  src/key-store-windows.ts     Windows owner-only ACL protection for the key store
   src/providers/claude-code.ts Claude Code hook event names → normalized event types
   src/providers/claude-code-hook.ts  raw Claude Code hook input → normalized event (allow-list, fail closed)
   test/                        node:test suites, compiled with the sources to dist/
@@ -146,7 +148,7 @@ adapter lowercases it first, so every spelling of one UUID gives one reference. 
 `invalid_key`, `invalid_provider` or `invalid_session_id`; a failure inside the crypto library gives
 `internal_error` (as does a `createSecretKey` failure in `importSessionKey`).
 
-### Session key storage requirements (defined; not implemented)
+### Session key storage requirements (Stage 1.4.1: implemented on Windows)
 1. **One key per user per installation**, created once on first use and reused by every hook process; a
    per-process or ephemeral key would break session correlation.
 2. **Creation is atomic:** concurrent hook processes must not create different keys (create-exclusive, then
@@ -167,6 +169,41 @@ adapter lowercases it first, so every spelling of one UUID gives one reference. 
    buffer read from storage, newly generated material once persisted). `importSessionKey` copies the
    material into a `KeyObject` and leaves the caller's buffer untouched, because it does not own it.
 
+### Session key storage implementation (Stage 1.4.1, D-019)
+`loadOrCreateSessionKey({ root?, platform? })` never throws and returns `{ key, created }` or a code.
+- **Location:** `<root>\session-key\key.bin`; default root `%USERPROFILE%\.a2a` on Windows (`$HOME/.a2a`
+  elsewhere). Not `%LOCALAPPDATA%`: processes descended from the packaged Claude Desktop app have new
+  `%LOCALAPPDATA%` folders redirected into the package's private storage, so desktop and terminal hooks would
+  get different keys (EXP-1.4.1). `%USERPROFILE%` is not redirected.
+- **Atomic creation:** the key is generated and written (`wx`, `fsync`) into a private staging directory
+  `<root>\.session-key.staging-<uuid>` whose ACL was set and confirmed first; the staging directory is checked
+  again and then renamed to `session-key`. A rename never replaces an existing directory (EXP-1.4.1), so of
+  concurrent first runs exactly one wins and the others load its key. Transient rename failures are retried
+  (5 × 50 ms); the outcome, not the error code, decides.
+- **First run vs. loss:** `session-key` absent → first-time initialization (`created: true`). Present with
+  the key missing → `key_missing`; unreadable → `key_inaccessible`; malformed → `key_corrupt`. None of these
+  is ever repaired or replaced. Deleting the whole `session-key` directory is indistinguishable from a first
+  run and creates a new key (reset/uninstall semantics).
+- **File format:** 69 bytes: `A2AK`, version `0x01`, 32 key bytes, SHA-256 of the preceding 37 bytes.
+- **Checks on every load:** application and key directories are real directories (junctions and symbolic
+  links rejected), the key file is a regular file with exactly one hard link, and the directory and file are
+  owner-only (below); then the key is read through one descriptor and imported. Any failure → no key.
+- **Windows protection:** Windows ignores POSIX modes (verified), so the staging directory gets an explicit
+  DACL via Windows PowerShell `Set-Acl`: owner = current user, inheritance removed, one Allow entry
+  (FullControl, inherited by children) for the current user SID. Verification reads both descriptors with
+  `Get-Acl` and checks SDDL (language-independent): owner is the user, the directory DACL is protected, every
+  Allow entry names the user (Deny entries tolerated), no object or conditional entries. Paths are passed in
+  environment variables, never interpolated. Cost: ~0.35 s per PowerShell call; a load makes one, a first
+  run three.
+- **Codes:** `unsupported_platform` (macOS, Linux: no protection implemented yet), `invalid_location`,
+  `key_missing`, `key_corrupt`, `key_inaccessible`, `insecure_storage`, `verification_failed`,
+  `initialization_failed`, `internal_error`. Results never contain key material, paths or system messages.
+- **Buffers:** generated material, the encoded file buffer and the read buffer are cleared (`fill(0)`) after
+  use; the `KeyObject` holds the only remaining copy in memory.
+- **Portability:** the store depends on a `StorageProtection` interface (`restrictDirectory`, `verify`); a
+  macOS or Linux implementation (mode `0700`/`0600`, owner and mode checks) plugs in without changing the
+  storage logic.
+
 ### Future requirements (defined in Stage 1.2.2; not implemented)
 Recorded from the Stage 1.2 security audit; each needs its own approved step.
 - **R1 — Bounded streaming stdin reader.** The hook entry point reads stdin incrementally and stops as soon
@@ -179,7 +216,9 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
   nothing sensitive to stderr, and exits with status 0 on every path, including its own
   failures.
 - **R4 — Clear temporary key buffers** after import where ownership permits (key storage requirement 9).
-- **R5 — Secure persistent key storage** meeting key storage requirements 1–9 above.
+  *Implemented in Stage 1.4.1 for the key store.*
+- **R5 — Secure persistent key storage** meeting key storage requirements 1–9 above. *Implemented in Stage
+  1.4.1 on Windows; macOS and Linux not implemented; uninstall (requirement 8) not implemented.*
 - **R6 — Measure real hook payload sizes** (per event type, including large `PostToolUse` tool responses)
   before the 1 MiB limit is confirmed; oversized payloads are currently dropped, so `tool_use_end` events
   with large responses would be lost.
@@ -218,5 +257,5 @@ From the EXP-0.2.2 security review (details in `docs/EXPERIMENTS.md`):
 - Codex integration mechanism.
 - Transport event format, transport protocol, authentication scheme, database engine. (The internal
   normalized event schema v1 is defined above.)
-- Platform-specific session key storage (requirements defined above; mechanism not chosen).
+- Session key storage on macOS and Linux; behaviour under an elevated (administrator) token; key rotation.
 - Hook entry point lifetime limit value and stdin reader design (R1–R3).

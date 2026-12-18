@@ -610,3 +610,35 @@ untested.
 ### Verdict
 **PASS.** All three events were reproduced and their meaning established within the limits above;
 `PermissionRequest` is version-dependent.
+
+---
+
+## EXP-1.4.1 — Windows storage location, ACL and rename behaviour for the session key store
+- **Objective:** Verify the platform behaviour the key store relies on before implementing it.
+- **Environment:** Windows 11, Node.js v24.5.0, Windows PowerShell 5.1, 2026-12-18. Experiments ran in a
+  scratchpad directory; two probe folders were created in the user profile and removed (below). No settings
+  were changed.
+
+### Results [Verified]
+- **`%LOCALAPPDATA%` is redirected for this app's processes.** A folder created in `%LOCALAPPDATA%` by a
+  process descended from Claude Desktop (this session) was visible to that process but **not** from an
+  ordinary PowerShell terminal (`Test-Path` False). It existed instead under
+  `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Local\` (True). The same test in `%USERPROFILE%`
+  (`.a2a-…` folder) was visible from both. `%LOCALAPPDATA%\Temp` was visible from both. Both probe folders
+  were deleted from this session and confirmed absent from the terminal; `%USERPROFILE%\.a2a` did not exist.
+  [Inferred] This is MSIX file-system virtualization for the packaged desktop app; hooks started by Claude
+  Desktop (whose processes descend from the packaged app, EXP-0.2.7) would see the redirected location.
+- **POSIX modes do not protect on Windows:** `mkdir(..., { mode: 0o700 })` kept the inherited DACL.
+- **Inherited access is broad:** the scratchpad directory's DACL inherited Allow entries for SYSTEM,
+  Administrators and two further account SIDs. After `Set-Acl` with protection, owner and one rule, the
+  directory SDDL was `D:PAI(A;OICI;FA;;;<user>)` with owner = user, and a file created inside had only the
+  inherited `(A;ID;FA;;;<user>)` entry.
+- **Rename never replaces a directory:** renaming onto an existing non-empty or empty directory failed with
+  `EPERM`; `link` onto an existing file failed with `EEXIST`.
+- **Links:** `lstat` reports a junction as a symbolic link (not a directory); `stat().nlink` reports 2 after
+  creating a hard link and 1 after removing it; creating a file symbolic link was permitted for this user.
+- **Cost:** one Windows PowerShell invocation (identity or `Get-Acl`) took 339–409 ms.
+
+### Conclusion
+The key store uses `%USERPROFILE%\.a2a`, explicit protected DACLs checked as SDDL, directory rename for
+atomic commit, and `lstat`/`nlink` checks. Each check is exercised by the Stage 1.4.1 tests.
