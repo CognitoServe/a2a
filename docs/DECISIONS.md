@@ -473,6 +473,24 @@ Proposed technology choices are never recorded as Accepted.
   this is for loopback development only.
 - **Status:** Accepted (externally approved with Stage 2.3; formerly P-016).
 
+## D-029 — Agent state engine: derived on read from stored events (Stage 3.1)
+- **Context:** Stage 3.1 requires a deterministic state engine over stored normalized events that handles
+  duplicate, delayed, missing and out-of-order events, recovers from persisted history, never treats a tool
+  failure as agent failure or `Stop` as success, never fabricates termination, and keeps Lost contact pending
+  heartbeats.
+- **Proposal:** a pure function from a session's event set to its status (`server/src/state.ts`), ordered by
+  `observed_at`, lifecycle rank and `event_id`, deduplicated by `event_id`; recovery by recomputation from the
+  `events` table; no stored state, no new table or dependency. Transition table and ambiguous cases in
+  `docs/ARCHITECTURE.md` ("State engine").
+- **Alternatives considered:** a persisted, incrementally updated state table (faster reads, but needs its own
+  migration and consistency rules and can diverge from the events); applying events in arrival order (not
+  deterministic under redelivery and backoff); letting late tool events reopen a finished turn (an asynchronous
+  `PostToolUse` arriving after `Stop` would show Working after the agent finished).
+- **Trade-offs:** reading all of a session's events on every evaluation (fine for development volumes; Stage 4
+  may need a bounded query or cache); depends on reporter clocks; a lost `prompt_submit` hides one turn's
+  activity; a lost `session_end` leaves a session in its last status until heartbeats exist.
+- **Status:** Accepted (externally approved with Stage 3.1; formerly P-017).
+
 ---
 
 ## Proposed (not approved)

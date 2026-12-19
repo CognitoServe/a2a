@@ -32,6 +32,7 @@ Last updated: 2026-12-19
 | Stage 2.2 PostgreSQL persistence and deduplication | **Approved and complete** (EXP-2.2; server 103/103, reporter 540/540 tests; D-026, D-027; real isolated PostgreSQL 18.1) |
 | Stage 2.3 reporter-to-server communication | **Approved and complete** (EXP-2.3; server 125/125, reporter 576/576 tests; D-028; loopback development delivery) |
 | Stage 2.4 end-to-end testing | **Approved and complete** (EXP-2.4; 36 live sessions on 2.1.168 and 2.1.353, all passed; no product bug found; server 125/125, reporter 576/576 tests) |
+| Stage 3.1 agent state engine | **Approved and complete** (EXP-3.1; D-029; server 206/206 tests; 6/6 injected faults caught) |
 | Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stages 2.1–2.2): health check and authenticated batch ingestion on loopback, stored in PostgreSQL in one transaction per batch with versioned migrations and idempotent deduplication. Reporter-to-server delivery (Stage 2.3): background sender in the reporter process, loopback HTTP with the development token. No permanent hook registration or retention cleanup |
 
 ## Open verification items
@@ -451,5 +452,25 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   the driver); delivery statistics reset on each reporter start (the driver snapshots them before the
   restart); events produced while no reporter runs are still lost (Stage 1.5.3); 2 runs per version only.
 
+## Stage 3.1 verification (2026-12-19)
+- **Stage 2 closure:** four of five Stage 2 criteria closed on recorded evidence (authentication, invalid
+  input, deduplication, outage delivery); 30-day retention is not implemented and carried forward, together
+  with the integration checks EXP-2.4 did not cover (ROADMAP Stage 2). No Stage 2 test was repeated.
+- Previous work: Stage 2.4 and its approval were already committed and pushed (`9ac3c41`, `6213e7c`);
+  nothing else was pending.
+- `server/src/state.ts`: deterministic state engine (D-029), derived on read from stored events; transition
+  table and ten ambiguous cases in ARCHITECTURE ("State engine"). No endpoint, table, migration or dependency
+  added; reporter unchanged.
+- `server/test/state.test.ts`: 81 tests (transitions, edge cases, concurrent sessions, recovery from a real
+  PostgreSQL history). Six injected faults all caught (EXP-3.1).
+- `npm test`: server 206/206 (85 s). Reporter suite not re-run: no reporter file changed (576/576 in Stage 2.4).
+- Bugs: none found in product code; one test expectation was corrected (the
+  `unchanged` count), and one fault-injection pattern had to be re-applied to the compiled code.
+- Security review not run (excluded for this session since Stage 1.6.1).
+- External review: approved, P-017 accepted as D-029.
+- **Limitations:** Lost contact not derivable until heartbeats; a lost `session_end` leaves a session in its
+  last status; a lost `prompt_submit` hides one turn's activity; approval outcome unknown; ordering relies on
+  reporter clocks; whole-session reads (no bound yet); not exercised live.
+
 ## Next step
-No further stage is approved.
+Stage 3.2 (agent status API) approved; in progress.

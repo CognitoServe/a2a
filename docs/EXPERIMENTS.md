@@ -975,3 +975,19 @@ synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, n
 - **Not covered:** interactive or desktop-app sessions (Stage 1.6 pending item), permission prompts, tool
   failures and `StopFailure` (not provoked), graceful (signal) shutdowns, events lost while no reporter runs
   (known Stage 1.5.3 limitation, not exercised here).
+
+## EXP-3.1 — State engine verification
+- **Environment:** Windows 11, Node.js v24.5.0, PostgreSQL 18.1 throwaway cluster, 2026-12-19. No Claude Code
+  session was run: the engine only reads stored normalized events, and the live capture path is unchanged
+  since EXP-2.4.
+- **Tests [Verified]:** `server/test/state.test.ts`, 81 tests: one per approved status sequence, the full
+  transition table (6 states × 9 event types), 300 random arrival orders of a 13-event session, 300 random
+  sequences never yielding Lost contact, duplicates, same-millisecond events, late tool events, late events
+  after Ended, resume, missing `session_start`, missing `Stop`/`SessionEnd` 30 days later, 40 interleaved
+  concurrent sessions, and recovery: events posted to the real ingestion endpoint in shuffled batches with
+  redelivery, then derived by a fresh pool from PostgreSQL, equal to the in-memory result.
+- **Fault injection [Verified]:** six mutations of the compiled engine, each caught: tool failure → Failed
+  (32 failures), Stop → Ended (17), no deduplication (1), no ordering (4), `session_end` ignored (11), late
+  tool events reviving a finished turn (9).
+- **Assumption [Partly verified]:** `observed_at` order matches lifecycle order within a turn (EXP-1.6.1:
+  10/10 hybrid sessions); a slow asynchronous `prompt_submit` after its `Stop` was not observed or tested live.

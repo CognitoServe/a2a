@@ -446,6 +446,55 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
 - **Not implemented:** retention cleanup, per-reporter credentials, TLS, rate limiting,
   database health reporting, state engine, dashboard, teams.
 
+## State engine (Stage 3.1, D-029)
+`server/src/state.ts`. Derives each session's status from its stored normalized events; nothing derived is
+stored. Statuses: Working, Needs approval, Your turn, Failed, Lost contact, Ended (`docs/PRODUCT.md`).
+
+- **Determinism:** a session's status is a pure function of the *set* of its events. Events are grouped by
+  `session_ref`, deduplicated by `event_id` and folded in one total order: `observed_at`, then lifecycle rank
+  for the same millisecond (`session_start` < `prompt_submit` < `tool_use_start` < `permission_request` <
+  `tool_use_end` = `tool_use_failure` < `agent_stop` = `agent_turn_failure` < `session_end`), then `event_id`.
+  Delivery order, batching and redelivery do not change the result.
+- **Recovery:** `loadSessionStates(pool, refs?)` recomputes from the `events` table, so a restarted server
+  derives the same states as before.
+- **Output per session:** `status`, `status_since`, `last_event_at`, `events`, `unchanged` (events that did not
+  change the status), `duplicates`, `start_missing`. No raw or sensitive fields exist to expose.
+- Not exposed by any endpoint yet (dashboard is Stage 4).
+
+| From \ event | session_start | prompt_submit | tool start/end/failure | permission_request | agent_stop | agent_turn_failure | session_end |
+|---|---|---|---|---|---|---|---|
+| (first event) | Your turn | Working | Working | Needs approval | Your turn | Failed | Ended |
+| Working | – | – | – | Needs approval | Your turn | Failed | Ended |
+| Needs approval | – | Working | Working | – | Your turn | Failed | Ended |
+| Your turn | – | Working | – | – | – | Failed | Ended |
+| Failed | – | Working | – | – | Your turn | – | Ended |
+| Ended | Your turn | – | – | – | – | – | – |
+
+`–` = unchanged. Lost contact is never derived from events.
+
+**Ambiguous transitions (decided as follows; each is tested):**
+1. **Tool events after the turn ended** (Your turn or Failed) are treated as late events of the finished turn
+   (asynchronous hooks) and ignored. Consequence: if a turn's `prompt_submit` is lost, that turn shows
+   Your turn until its end event; only `prompt_submit` restarts work.
+2. **Tool failure** (`tool_use_failure`) is one failed call inside a turn: Working, never Failed.
+3. **`agent_stop`** means "Your turn", never success; there is no completed status.
+4. **Failed → `agent_stop`** gives Your turn (a later turn whose `prompt_submit` was lost). Your turn →
+   `agent_turn_failure` gives Failed.
+5. **Needs approval** is left by any later tool event, `prompt_submit` or turn end. The approval outcome is
+   not recorded (Stage 1.3), so approved and denied cannot be told apart. `permission_request` is not sent
+   in every case on 2.1.168 (EXP-1.3), so Needs approval can be missed.
+6. **Ended** is set only by `session_end`. Later events of that session are ignored except `session_start`
+   (resume), which gives Your turn. Ended is never inferred from silence, a timeout or a missing event;
+   a session whose `session_end` was lost stays in its last status indefinitely.
+7. **`session_start` inside a live session** (clear, compaction, resume) changes nothing.
+8. **Missing `session_start`:** a status is still derived from the other events and `start_missing` is set.
+9. **Lost contact** awaits reporter heartbeats (not implemented); until then a silent session keeps its last
+   status.
+10. **Clock dependence:** ordering uses `observed_at`, taken by each hook process at start-up. In the hybrid
+    configuration asynchronous non-terminal events were received before the synchronous `Stop` in 10/10
+    sessions (EXP-1.6.1), and late ones are handled by rule 1, but a slow asynchronous `prompt_submit`
+    observed after its turn's `agent_stop` would show Working until the next event (unverified, not observed).
+
 ## Failure isolation principles
 - The agent must behave identically whether A2A is healthy, broken, slow or absent.
 - Hook adapters do minimal work and hand off; network I/O never happens inside the agent's hook path.
@@ -471,7 +520,7 @@ From the EXP-0.2.2 security review (details in `docs/EXPERIMENTS.md`):
 - Codex hook mechanism: not yet investigated.
 
 ## Open questions
-- Event-to-status mapping per provider.
+- Event-to-status mapping per provider (Claude Code: D-029; Codex: open).
 - How potential overlapping file modifications are detected without transmitting sensitive data.
 - Whether the adapter-to-queue handoff should be in-process (hook command) or via a local long-running service.
 - How to avoid event loss when async hook work outlasts the session (EXP-0.2.6).

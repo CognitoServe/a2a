@@ -68,7 +68,7 @@ A `Stop` event does **not** establish successful task completion; it only means 
 ("Your turn").
 
 The mapping from Claude Code and Codex events to these statuses is *Open* and must be established
-experimentally. Verified so far: Claude Code `SessionStart` delivery, synchronous and asynchronous (EXP-0.2.1, EXP-0.2.2).
+experimentally. A Claude Code mapping is accepted as D-029 (`docs/ARCHITECTURE.md`, "State engine"). Verified so far: Claude Code `SessionStart` delivery, synchronous and asynchronous (EXP-0.2.1, EXP-0.2.2).
 
 ## Privacy
 - Secrets are removed locally, before transmission (feature 4).

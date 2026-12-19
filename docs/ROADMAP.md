@@ -57,11 +57,18 @@ Stage acceptance criteria:
 - Added latency per hook invocation below a measured, approved threshold (*TBD*).
 
 ## Stage 2 — Event ingestion (F8, F10)
-- Server accepts authenticated reporter submissions; unauthenticated requests are rejected (test).
-- Invalid or oversized events are rejected without crashing the server (test).
-- Deduplication: replaying the same batch creates no duplicate events (test).
-- Events queued during a server outage are delivered after recovery (test).
-- Event history is retained for 30 days by default and purged after (test with controlled clock).
+- [x] Server accepts authenticated reporter submissions; unauthenticated requests are rejected (Stage 2.1 tests).
+- [x] Invalid or oversized events are rejected without crashing the server (Stage 2.1 tests).
+- [x] Deduplication: replaying the same batch creates no duplicate events (Stage 2.2 tests; EXP-2.4 live, 0
+      duplicates in 216 events).
+- [x] Events queued during a server outage are delivered after recovery (Stage 2.3 tests; EXP-2.4 live:
+      server, database and reporter outages; loopback development only).
+- [ ] Event history is retained for 30 days by default and purged after (test with controlled clock).
+      **Not implemented; carried forward.**
+- **Carried forward from EXP-2.4 (not yet verified live):** desktop and interactive sessions, permission
+      prompts, tool failures and `StopFailure` through the full pipeline, graceful (signal) shutdowns, events
+      produced while no reporter runs (known loss, Stage 1.5.3). Re-run `server/test/live/e2e-live.ts` only
+      when the capture or delivery path changes.
 - [x] 2.1 Server package, health check, authenticated batch validation endpoint without persistence
       (approved).
 - [x] 2.2 PostgreSQL persistence, versioned migrations, transactional batches and deduplication
@@ -78,6 +85,8 @@ Stage acceptance criteria:
 - `Stop` maps to "Your turn" and is never treated as task success (test).
 - Missing heartbeats produce "Lost contact" after a *TBD* timeout (test).
 - Out-of-order and missing events produce a defined, documented state (tests).
+- [x] 3.1 Deterministic state engine derived from stored events (approved; EXP-3.1, D-029). Covers all statuses except Lost contact, `Stop` → Your turn, out-of-order and missing
+      events. Lost contact waits for heartbeats (timeout *TBD*).
 
 ## Stage 4 — Live dashboard (F12–F15)
 - Live agent list orders agents requiring attention first (test).
