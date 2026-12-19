@@ -1014,3 +1014,26 @@ synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, n
 - `npm test`: server 231/231 (101 s).
 - **Approval correction (D-030):** `needs_attention` false for Your turn; new test checks Your turn, Working
   and Ended are never flagged, Needs approval and Failed always are, and flagged sessions come first.
+
+## EXP-4.1 — Dashboard foundation verification
+- **Environment:** Windows 11, Node.js v24.5.0, the `dashboard/` package (P-019), Chromium-based in-app
+  browser at 1440×900, 2026-12-19. Synthetic fixtures only; no server, database or agent involved.
+- **Tests [Verified]:** `npm test`: 21 tests in 2 files. Contract (5): fixture events valid under the shared
+  validator; `responses.json` equals the server derivation; every derivable status covered; fixture API
+  filters and pages like `sessionPage` for 14 filter combinations × 3 page sizes; details and timelines equal
+  the server's. UI (16): sidebar, counters and cards in API order; card fields and elapsed time; no
+  person/repository/branch/task text; status filter via select and counters; filtered-empty state and clear;
+  provider filter reaching the API; selection opening details with all fields and full timeline; timeline
+  paging to 63 events; Your turn explained as not success; loading, empty, disconnected and error states;
+  preview-state switch clearing selection; fixed time shift; duration formatting.
+- **Fault injection [Verified]:** six mutations, each caught: status filter ignored (2 failures), selection
+  broken (4), counters zero (2), provider not sent (1), no "Load more" (1), fixture status filter ignored (1).
+- **Browser check [Verified]:** list, counters, details panel, timeline paging and disconnected state render
+  as intended; no console errors; every request went to the local dev server (no other host).
+- **Bugs found and fixed [Verified]:** (1) the fixture API shifted timestamps on every call, so a card and the
+  details panel opened 9 s later showed different elapsed times; the shift is now fixed at creation
+  (regression test fails on the old code). (2) Counter labels wrapped at 1440 px with the panel open
+  (now truncated). (3) Counter buttons took their description as accessible name (now `aria-describedby`).
+- `npm run build` and `npm run typecheck`: clean. `npm audit`: 0 vulnerabilities.
+- **Not verified:** other browsers, narrow windows (desktop-first; minimum width 1100 px), screen readers
+  beyond the accessibility tree, behaviour against the real server.

@@ -1,0 +1,211 @@
+/**
+ * Dashboard tests (Stage 4.1): rendering, filtering, session selection and the loading, empty, disconnected
+ * and error states, over the synthetic fixtures with a fixed clock.
+ */
+
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import { App } from './App.tsx';
+import type { SessionStatus, StatusApi } from './api/types.ts';
+import { REFERENCE_TIME } from './fixtures/events.ts';
+import { createFixtureApi, type FixtureData, type Scenario } from './fixtures/fixture-api.ts';
+import responses from './fixtures/responses.json';
+import { formatDuration, shortRef, STATUS_LABEL } from './format.ts';
+
+const data = responses as FixtureData;
+const NOW = Date.parse(REFERENCE_TIME);
+const now = () => NOW;
+const factory = (scenario: Scenario) => createFixtureApi({ scenario, now });
+const count = (status: SessionStatus) => data.sessions.filter((s) => s.status === status).length;
+
+function renderApp(options: { scenario?: Scenario; createApi?: (scenario: Scenario) => StatusApi } = {}) {
+  return render(<App createApi={options.createApi ?? factory} initialScenario={options.scenario ?? 'fixtures'} now={now} tickMs={0} />);
+}
+
+const cards = () => within(screen.getByRole('region', { name: 'Sessions list' })).queryAllByRole('button', { name: /^Session / });
+
+afterEach(cleanup);
+
+describe('rendering', () => {
+  it('shows the sidebar, the overview counters and every session card in API order', async () => {
+    renderApp();
+    expect(screen.getByRole('navigation', { name: 'Main' })).toHaveProperty('textContent', 'Sessions');
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    for (const status of ['needs_approval', 'failed', 'lost_contact', 'your_turn', 'working', 'ended'] as const) {
+      expect(screen.getByTestId(`count-${status}`).textContent).toBe(String(count(status)));
+    }
+    expect(screen.getByTestId('count-lost_contact').textContent).toBe('0');
+    expect(cards().map((c) => c.getAttribute('aria-label'))).toEqual(data.sessions.map((s) => `Session ${shortRef(s.session_ref)}`));
+    expect(screen.getByText(`${data.sessions.length} sessions`)).toBeTruthy();
+  });
+
+  it('shows each card’s status, elapsed time in status, provider and event count', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    for (const [i, session] of data.sessions.entries()) {
+      const card = cards()[i] as HTMLElement;
+      expect(card.textContent).toContain(STATUS_LABEL[session.status]);
+      expect(card.textContent).toContain(`for ${formatDuration(NOW - Date.parse(session.status_since))}`);
+      expect(card.textContent).toContain('Claude Code');
+      expect(card.textContent).toContain(`${session.event_count} events`);
+      expect(card.textContent?.includes('Start not observed')).toBe(session.start_missing);
+    }
+  });
+
+  it('shows only API fields: no person, repository, branch or task', async () => {
+    const { container } = renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    fireEvent.click(cards()[0] as HTMLElement);
+    await screen.findByRole('list', { name: 'Event timeline' });
+    const text = (container.textContent ?? '').toLowerCase();
+    for (const term of ['person', 'repository', 'branch', 'task:', 'prompt text', 'tool name', 'user name']) {
+      expect(text.includes(term), term).toBe(false);
+    }
+  });
+});
+
+describe('filtering', () => {
+  it('filters by status with the select and with the counters, and clears', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'working' } });
+    expect(cards()).toHaveLength(count('working'));
+    expect(cards().every((c) => c.textContent?.includes('Working'))).toBe(true);
+    expect(screen.getByText(`${count('working')} sessions`)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Needs approval/ }));
+    expect(cards()).toHaveLength(count('needs_approval'));
+    expect((screen.getByLabelText('Status') as HTMLSelectElement).value).toBe('needs_approval');
+    // Counters keep showing every status while a status filter is active.
+    expect(screen.getByTestId('count-ended').textContent).toBe(String(count('ended')));
+
+    fireEvent.click(screen.getByRole('button', { name: /Needs approval/ }));
+    expect(cards()).toHaveLength(data.sessions.length);
+  });
+
+  it('shows the filtered-empty state for a status with no sessions', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'lost_contact' } });
+    expect(cards()).toHaveLength(0);
+    expect(screen.getByText('No sessions match these filters')).toBeTruthy();
+    fireEvent.click(within(screen.getByRole('region', { name: 'Sessions list' })).getByRole('button', { name: 'Clear filters' }));
+    expect(cards()).toHaveLength(data.sessions.length);
+  });
+
+  it('filters by provider through the API', async () => {
+    const requested: (string | undefined)[] = [];
+    const createApi = (scenario: Scenario): StatusApi => {
+      const api = factory(scenario);
+      return { ...api, listSessions: (query) => (requested.push(query.provider), api.listSessions(query)) };
+    };
+    renderApp({ createApi });
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'claude-code' } });
+    await waitFor(() => expect(requested.at(-1)).toBe('claude-code'));
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    expect(requested[0]).toBeUndefined();
+  });
+});
+
+describe('session selection', () => {
+  it('opens the details panel with the session fields and its timeline', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const session = data.sessions.find((s) => s.start_missing) ?? data.sessions[0];
+    if (session === undefined) throw new Error('no fixture');
+    const index = data.sessions.indexOf(session);
+    fireEvent.click(cards()[index] as HTMLElement);
+    expect(cards()[index]?.getAttribute('aria-pressed')).toBe('true');
+    const panel = screen.getByRole('complementary', { name: 'Session details' });
+    const timeline = await within(panel).findByRole('list', { name: 'Event timeline' });
+    expect(panel.textContent).toContain(session.session_ref);
+    expect(panel.textContent).toContain('Not observed');
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(data.timelines[session.session_ref]?.length ?? -1);
+    fireEvent.click(within(panel).getByRole('button', { name: 'Close details' }));
+    expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull();
+  });
+
+  it('pages a long timeline with "Load more events"', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const index = data.sessions.findIndex((s) => s.event_count > 40);
+    const total = data.sessions[index]?.event_count ?? 0;
+    fireEvent.click(cards()[index] as HTMLElement);
+    const panel = screen.getByRole('complementary', { name: 'Session details' });
+    const timeline = await within(panel).findByRole('list', { name: 'Event timeline' });
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(20);
+    while (within(panel).queryByRole('button', { name: 'Load more events' }) !== null) {
+      fireEvent.click(within(panel).getByRole('button', { name: 'Load more events' }));
+      await waitFor(() => expect(within(panel).queryByRole('button', { name: 'Loading…' })).toBeNull());
+    }
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(total);
+    expect(panel.textContent).toContain(`Showing ${total} of ${total} events`);
+  });
+
+  it('shows Your turn as finished responding, never as success', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    fireEvent.click(cards()[data.sessions.findIndex((s) => s.status === 'your_turn')] as HTMLElement);
+    const panel = screen.getByRole('complementary', { name: 'Session details' });
+    await within(panel).findByRole('list', { name: 'Event timeline' });
+    expect(panel.textContent).toContain('This does not mean the task succeeded.');
+    expect((panel.textContent ?? '').toLowerCase()).not.toMatch(/succeeded\b(?!\.)|completed|success(?!ful)/);
+  });
+});
+
+describe('states', () => {
+  it('shows a loading state and unknown counters while loading', () => {
+    renderApp({ scenario: 'loading' });
+    expect(screen.getByText('Loading sessions…')).toBeTruthy();
+    expect(screen.getByTestId('count-working').textContent).toBe('–');
+  });
+
+  it('shows an empty state when no session exists', async () => {
+    renderApp({ scenario: 'empty' });
+    expect(await screen.findByText('No sessions yet')).toBeTruthy();
+    expect(screen.getByTestId('count-working').textContent).toBe('0');
+  });
+
+  it('shows a disconnected state without stale data', async () => {
+    renderApp({ scenario: 'disconnected' });
+    expect((await screen.findByRole('alert')).textContent).toContain('Cannot reach the A2A server');
+    expect(cards()).toHaveLength(0);
+    expect(screen.getByTestId('count-working').textContent).toBe('–');
+  });
+
+  it('shows an error state with the fixed error code', async () => {
+    renderApp({ scenario: 'error' });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('The server cannot read session data right now.');
+    expect(alert.textContent).toContain('storage_unavailable');
+  });
+
+  it('switches preview state from the sidebar and clears the selection', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    fireEvent.click(cards()[0] as HTMLElement);
+    fireEvent.change(screen.getByLabelText('Preview state'), { target: { value: 'disconnected' } });
+    expect((await screen.findByRole('alert')).textContent).toContain('Cannot reach the A2A server');
+    expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull();
+  });
+});
+
+describe('fixture API', () => {
+  it('fixes the time shift at creation, so every call agrees on the same instants', async () => {
+    let clock = NOW;
+    const api = createFixtureApi({ now: () => clock });
+    const listed = await api.listSessions({});
+    clock += 9_000;
+    const first = listed.ok ? listed.data.sessions[0] : undefined;
+    const detail = await api.getSession(first?.session_ref ?? '');
+    expect(detail.ok && detail.data.session).toEqual(first);
+  });
+});
+
+describe('formatting', () => {
+  it('formats elapsed time compactly and never negative', () => {
+    expect([0, 45_000, 245_000, 3_720_000, 97_200_000, -5_000].map(formatDuration)).toEqual(['0s', '45s', '4m 05s', '1h 02m', '1d 3h', '0s']);
+  });
+});

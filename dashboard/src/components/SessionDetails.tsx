@@ -1,0 +1,92 @@
+import type { SessionStatus, StatusApi } from '../api/types.ts';
+import { useSessionDetail } from '../data.ts';
+import { elapsedSince, EVENT_LABEL, formatClock, PROVIDER_LABEL, STATUS_DESCRIPTION, STATUS_LABEL, STATUS_TONE } from '../format.ts';
+import { FailureNotice, Notice } from './Notice.tsx';
+import { StatusDot, StatusLabel } from './StatusDot.tsx';
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <div className="grid grid-cols-[8rem_1fr] gap-3 py-1.5 text-sm">
+      <dt className="text-zinc-500">{label}</dt>
+      <dd className="text-zinc-200">{children}</dd>
+    </div>
+  );
+}
+
+export function SessionDetails({ api, sessionRef, now, onClose }: { api: StatusApi; sessionRef: string; now: number; onClose: () => void }) {
+  const { value, loadMore, loadingMore } = useSessionDetail(api, sessionRef);
+  return (
+    <aside aria-label="Session details" className="flex w-[26rem] shrink-0 flex-col border-l border-zinc-800 bg-zinc-950">
+      <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
+        <h2 className="text-sm font-semibold text-zinc-100">Session details</h2>
+        <button type="button" onClick={onClose} className="rounded px-2 py-0.5 text-sm text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200" aria-label="Close details">
+          Close
+        </button>
+      </div>
+      <div className="flex-1 overflow-y-auto px-5 py-4">
+        {value.state === 'loading' && <Notice title="Loading session…" />}
+        {value.state === 'failed' && <FailureNotice failure={value.failure} />}
+        {value.state === 'ready' && (
+          <>
+            <StatusLabel status={value.value.session.status} />
+            <p className="mt-1 text-sm text-zinc-500">{STATUS_DESCRIPTION[value.value.session.status]}</p>
+            <dl className="mt-4 divide-y divide-zinc-800/70 border-y border-zinc-800/70">
+              <Field label="Session reference">
+                <span className="font-mono text-xs break-all text-zinc-300">{value.value.session.session_ref}</span>
+              </Field>
+              <Field label="Provider">{PROVIDER_LABEL[value.value.session.provider]}</Field>
+              <Field label="In status since">
+                <span className="tabular-nums">
+                  {formatClock(value.value.session.status_since)} <span className="text-zinc-500">({elapsedSince(value.value.session.status_since, now)})</span>
+                </span>
+              </Field>
+              <Field label="Last event">
+                <span className="tabular-nums">
+                  {formatClock(value.value.session.last_event_at)} <span className="text-zinc-500">({elapsedSince(value.value.session.last_event_at, now)} ago)</span>
+                </span>
+              </Field>
+              <Field label="Events">{value.value.session.event_count}</Field>
+              <Field label="Session start">{value.value.session.start_missing ? 'Not observed' : 'Observed'}</Field>
+            </dl>
+            <h3 className="mt-6 text-xs font-medium tracking-wide text-zinc-500 uppercase">Event timeline</h3>
+            <ol aria-label="Event timeline" className="mt-2">
+              {value.value.events.map((event, i) => {
+                const previous: SessionStatus | undefined = value.value.events[i - 1]?.status_after;
+                const changed = previous !== event.status_after;
+                return (
+                  <li key={event.event_id} className="grid grid-cols-[4.5rem_1fr_auto] items-baseline gap-3 border-b border-zinc-900 py-1.5 text-sm">
+                    <time dateTime={event.observed_at} className="font-mono text-xs text-zinc-500 tabular-nums">
+                      {formatClock(event.observed_at)}
+                    </time>
+                    <span className="text-zinc-300">{EVENT_LABEL[event.event_type]}</span>
+                    {changed ? (
+                      <span className={`inline-flex items-center gap-1.5 text-xs ${STATUS_TONE[event.status_after].text}`}>
+                        <StatusDot status={event.status_after} />
+                        {STATUS_LABEL[event.status_after]}
+                      </span>
+                    ) : (
+                      <span />
+                    )}
+                  </li>
+                );
+              })}
+            </ol>
+            {value.value.nextCursor !== null && (
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => void loadMore()}
+                className="mt-3 w-full rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:border-zinc-500 disabled:text-zinc-600"
+              >
+                {loadingMore ? 'Loading…' : 'Load more events'}
+              </button>
+            )}
+            <p className="mt-3 text-xs text-zinc-600">
+              Showing {value.value.events.length} of {value.value.session.event_count} events
+            </p>
+          </>
+        )}
+      </div>
+    </aside>
+  );
+}

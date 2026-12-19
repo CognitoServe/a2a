@@ -513,6 +513,26 @@ Proposed technology choices are never recorded as Accepted.
   token grants read access to every session (development only; roles are Stage 7).
 - **Status:** Accepted with the correction above (externally approved with Stage 3.2; formerly P-018).
 
+## D-031 — Dashboard foundation (Stage 4.1)
+- **Context:** Stage 4.1 requires a desktop-first React, TypeScript, Vite and Tailwind dashboard over
+  synthetic fixtures matching the real API contract, without backend connection, authentication or controls.
+- **Proposal:** a separate `dashboard/` package (`docs/ARCHITECTURE.md`, "Dashboard"); exact-pinned
+  dependencies: runtime `react`, `react-dom` 19.3.1; development `vite` 8.4.4, `@vitejs/plugin-react` 6.3.1,
+  `tailwindcss` and `@tailwindcss/vite` 4.3.5, `typescript` 7.1.2, `vitest` 5.1.2, `@testing-library/react`
+  16.3.3 and `@testing-library/dom` 10.4.2, `jsdom` 29.1.1 (31.x requires Node 24.15; this machine has
+  24.5), `@types/react` 19.3.4, `@types/react-dom` 19.3.0; `npm audit`: 0 vulnerabilities. Fixtures derived
+  by the server's own code and guarded by a contract test. Status filter applied client-side over all loaded
+  sessions so the counters stay complete; provider filter sent to the API. Dev and preview servers bound to
+  127.0.0.1.
+- **Alternatives considered:** hand-written fixture JSON (drifts from the contract silently); importing the
+  server engine into the browser bundle (server code uses `Buffer` and `pg` types); a separate counts
+  endpoint (not in the approved API); a router library (one page only); a component or icon library
+  (unneeded for this scope).
+- **Trade-offs:** loading every session caps at 1,000 and will need a server-side count or paging strategy
+  in Stage 4; the contract test needs the server package installed; the preview-state selector is a
+  development aid that must be removed or hidden when the backend is connected.
+- **Status:** Accepted (externally approved with Stage 4.1; formerly P-019).
+
 ---
 
 ## Proposed (not approved)

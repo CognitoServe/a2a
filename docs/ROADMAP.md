@@ -97,6 +97,10 @@ Stage acceptance criteria:
 - Filters by person, repository, agent and status return correct results (tests).
 - A status change appears within the latency target (*TBD*). Dashboard performs no agent actions (review).
 
+- [x] 4.1 Dashboard foundation over synthetic fixtures matching the status API: sidebar, status counters,
+      session cards, filters, details panel with timeline, loading/empty/disconnected/error states
+      (approved; EXP-4.1, D-031).
+
 ## Stage 5 — Codex integration (F2)
 - Codex sessions produce the same normalized events and statuses as Claude Code (tests with recorded fixtures).
 - Codex adapter passes the same privacy and failure-isolation suites as Claude Code.

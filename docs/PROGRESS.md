@@ -34,6 +34,7 @@ Last updated: 2026-12-19
 | Stage 2.4 end-to-end testing | **Approved and complete** (EXP-2.4; 36 live sessions on 2.1.168 and 2.1.353, all passed; no product bug found; server 125/125, reporter 576/576 tests) |
 | Stage 3.1 agent state engine | **Approved and complete** (EXP-3.1; D-029; server 206/206 tests; 6/6 injected faults caught) |
 | Stage 3.2 agent status API | **Approved and complete** (EXP-3.2; D-030 with correction: Your turn is not an attention status; server 232/232 tests; 1 bug fixed) |
+| Stage 4.1 dashboard foundation | **Approved and complete** (EXP-4.1; D-031; dashboard 21/21 tests; 3 bugs fixed; fixtures only, not connected) |
 | Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stages 2.1–2.2): health check and authenticated batch ingestion on loopback, stored in PostgreSQL in one transaction per batch with versioned migrations and idempotent deduplication. Reporter-to-server delivery (Stage 2.3): background sender in the reporter process, loopback HTTP with the development token. No permanent hook registration or retention cleanup |
 
 ## Open verification items
@@ -491,5 +492,21 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   status, so `needs_attention` is now false for it. Logic in `server/src/sessions.ts`, one test updated and one
   added (`sessions.test.ts`, 26 tests); server 232/232.
 
+## Stage 4.1 verification (2026-12-19)
+- Stage 3.2 with the approval correction committed as `2fdc98a` (not pushed: pushing needs explicit
+  authorization).
+- New `dashboard/` package (P-019): React, TypeScript, Vite, Tailwind; fixture-backed status API client;
+  sidebar, counters, cards, filters, details panel and timeline; loading, empty, disconnected and error
+  states. Startup instructions in `dashboard/README.md`. `.claude/launch.json` added for the desktop app's
+  preview pane (not a Claude Code settings file).
+- Tests: dashboard 21/21 (contract 5, UI 16); 6/6 injected faults caught; browser check passed (EXP-4.1).
+  Server and reporter unchanged since their last runs (server 232/232).
+- **Bugs fixed:** per-call fixture time shift (regression test), counter label wrapping, counter accessible
+  names.
+- Security review not run (excluded for this session since Stage 1.6.1).
+- External review: approved, P-019 accepted as D-031.
+- **Limitations:** not connected; at most 1,000 sessions loaded; status filter applied client-side; preview
+  selector is development-only; desktop widths only.
+
 ## Next step
-Stage 4.1 (dashboard foundation) approved; in progress.
+Stage 4.2 (live dashboard integration) approved; in progress.

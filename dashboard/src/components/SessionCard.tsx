@@ -1,0 +1,33 @@
+import type { SessionView } from '../api/types.ts';
+import { elapsedSince, PROVIDER_LABEL, shortRef, STATUS_TONE } from '../format.ts';
+import { StatusLabel } from './StatusDot.tsx';
+
+export function SessionCard({ session, now, selected, onSelect }: { session: SessionView; now: number; selected: boolean; onSelect: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-pressed={selected}
+      aria-label={`Session ${shortRef(session.session_ref)}`}
+      onClick={onSelect}
+      className={`w-full rounded-md border border-l-2 bg-zinc-900 px-4 py-3 text-left ${STATUS_TONE[session.status].accent} ${
+        selected ? 'border-zinc-400' : 'border-zinc-800 hover:border-zinc-700'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-3">
+        <StatusLabel status={session.status} />
+        <span className="text-xs text-zinc-400 tabular-nums" title="Time in the current status">
+          for {elapsedSince(session.status_since, now)}
+        </span>
+      </div>
+      <div className="mt-2 flex items-center justify-between gap-3">
+        <span className="font-mono text-sm text-zinc-200">{shortRef(session.session_ref)}</span>
+        <span className="text-xs text-zinc-400">{PROVIDER_LABEL[session.provider]}</span>
+      </div>
+      <div className="mt-1.5 flex items-center gap-3 text-xs text-zinc-500">
+        <span className="tabular-nums">Last event {elapsedSince(session.last_event_at, now)} ago</span>
+        <span className="tabular-nums">{session.event_count} events</span>
+        {session.start_missing && <span className="rounded border border-zinc-700 px-1.5 py-px text-zinc-400">Start not observed</span>}
+      </div>
+    </button>
+  );
+}

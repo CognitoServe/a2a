@@ -526,6 +526,27 @@ is derived on every request from the stored events by the state engine (D-029); 
   (index `events_session_observed_idx`). Adequate for development volumes only; retention (carried forward)
   and Stage 4 must bound it.
 
+## Dashboard (Stage 4.1, D-031)
+`dashboard/`: React 19, TypeScript, Vite 8, Tailwind CSS 4; tests with Vitest, Testing Library and jsdom.
+Startup instructions in `dashboard/README.md`.
+
+- **Not connected yet:** data comes from `createFixtureApi` (`src/fixtures/fixture-api.ts`), an in-memory
+  implementation of the `StatusApi` interface (`src/api/types.ts`, the Stage 3.2 contract). No network
+  request, authentication or agent control exists.
+- **Fixture fidelity:** synthetic events (`src/fixtures/events.ts`, seeded, no captured data) are turned into
+  `responses.json` by the server's own `deriveSessionStates`, `sessionTimeline`, `sessionPage` and
+  `eventPage`. `contract.test.ts` re-derives and compares, and checks that the fixture API filters and pages
+  exactly like the server. Fixture cursors are index-based (opaque to clients, like the server's).
+- **Views:** sidebar (one page: Sessions; data-source note; preview-state selector), six status counters in
+  attention order (select to filter), provider and status filters, session cards (status, time in status,
+  shortened `session_ref`, provider, last event, event count, "Start not observed"), details panel (all
+  session fields, status meaning, timeline with status changes, "Load more events").
+- **Data loading:** all sessions for the selected provider are loaded (API pages of 200, at most 1,000); the
+  provider filter goes to the API, the status filter is applied locally so the counters stay complete.
+- **States:** loading, empty, filtered-empty, disconnected ("status is unknown, not idle"; no stale data), API
+  error with its fixed code; the details panel has its own loading and error states.
+- Only API fields are shown; person, repository, branch and task are not collected and not displayed.
+
 ## Failure isolation principles
 - The agent must behave identically whether A2A is healthy, broken, slow or absent.
 - Hook adapters do minimal work and hand off; network I/O never happens inside the agent's hook path.
