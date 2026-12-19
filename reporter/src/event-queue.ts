@@ -5,7 +5,8 @@
  *   <root>/queue/               owner-only directory (same protection as the key store)
  *   <root>/queue/records/       <observed_at>_<event_id>.json — one published record per event
  *   <root>/queue/tmp/           records being written (never read)
- *   <root>/queue/quarantine/    corrupt, foreign or duplicate records, moved aside (never deleted here)
+ *   <root>/queue/quarantine/    corrupt, foreign or duplicate records, and events the server permanently
+ *                               rejected (`setAside`), moved aside (never deleted here)
  *
  * Writes are atomic: a record is written to `tmp/` (exclusive create, fsync) and then published with a hard
  * link, which fails if the name already exists, so concurrent writers never overwrite each other and a
@@ -91,6 +92,12 @@ export interface EventQueue {
     | Failure;
   /** Deletes the records of the given event IDs. Unknown IDs are ignored; repeating is harmless. */
   acknowledge(eventIds: readonly string[]): { readonly ok: true; readonly removed: number } | Failure;
+  /**
+   * Moves the records of the given event IDs, unchanged, to quarantine as `<record name>.<uuid>.rejected`
+   * (Stage 2.3: events the server permanently rejected). They are no longer read or delivered, still count
+   * towards `maxEvents`, and are never deleted here. Unknown IDs are ignored.
+   */
+  setAside(eventIds: readonly string[]): { readonly ok: true; readonly moved: number } | Failure;
   status():
     | { readonly ok: true; readonly queued: number; readonly quarantined: number; readonly temporary: number }
     | Failure;
@@ -276,6 +283,44 @@ function createQueue(paths: QueuePaths, maxEvents: number): EventQueue {
           }
         }
         return failed > 0 ? fail('delete_failed') : { ok: true, removed };
+      } catch {
+        return fail('internal_error');
+      }
+    },
+
+    setAside(eventIds) {
+      try {
+        if (
+          !Array.isArray(eventIds) ||
+          eventIds.length > MAX_BATCH_SIZE ||
+          !eventIds.every((id) => typeof id === 'string' && EVENT_ID.test(id))
+        ) {
+          return fail('invalid_argument');
+        }
+        const wanted = new Set(eventIds);
+        let names: string[];
+        try {
+          names = readdirSync(paths.records);
+        } catch {
+          return fail('write_failed');
+        }
+        let moved = 0;
+        let failed = 0;
+        for (const name of names) {
+          const id = RECORD_NAME.exec(name)?.[2];
+          if (id === undefined || !wanted.has(id)) {
+            continue;
+          }
+          try {
+            renameSync(join(paths.records, name), join(paths.quarantine, `${name}.${randomUUID()}.rejected`));
+            moved += 1;
+          } catch (error) {
+            if (codeOfError(error) !== 'ENOENT') {
+              failed += 1;
+            }
+          }
+        }
+        return failed > 0 ? fail('write_failed') : { ok: true, moved };
       } catch {
         return fail('internal_error');
       }

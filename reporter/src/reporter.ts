@@ -1,5 +1,5 @@
 /**
- * Persistent local reporter process (Stage 1.5.1).
+ * Persistent local reporter process (Stage 1.5.1; delivery to the server added in Stage 2.3).
  *
  * At start-up, in this order, failing closed at every step: load the session key once; open the durable queue
  * once; open the owner-only reporter directory and its counters; listen on the root's named pipe (a second
@@ -10,6 +10,11 @@
  * existing modules, and the event is persisted in the queue. Rejections are counted per fixed reason (R8);
  * counters are bounded integers, never input, and are saved to `counters.json` at most once per
  * `countersFlushMs` and at shutdown. Nothing is logged; results carry fixed codes only.
+ *
+ * With `delivery` configured, a background sender (`sender.ts`) delivers queued events to the server once the
+ * reporter is ready, and is woken after each newly queued event. Its statistics (counts only) are saved to
+ * `delivery.json` in the reporter directory at most once per `countersFlushMs` and at shutdown; they cover
+ * the current run only.
  */
 
 import { randomBytes, randomUUID, type KeyObject } from 'node:crypto';
@@ -52,6 +57,7 @@ import { defaultKeyStoreRoot, loadOrCreateSessionKey, protectionFor, type KeySto
 import type { StorageProtection } from './key-store-windows.js';
 import { parseHookInput } from './input.js';
 import { normalizeClaudeCodeHookInput } from './providers/claude-code-hook.js';
+import { createSender, isValidToken, parseServerUrl, type DeliveryStats, type Sender } from './sender.js';
 
 export { REJECTION_REASONS, type Counters, type RejectionReason } from './ipc.js';
 
@@ -81,12 +87,34 @@ export interface ReporterOptions {
   /** A connection must complete its request within this time. */
   readonly requestTimeoutMs?: number;
   readonly countersFlushMs?: number;
+  /** Deliver queued events to the server (Stage 2.3). Without it, events only accumulate in the queue. */
+  readonly delivery?: DeliveryOptions;
 }
+
+export interface DeliveryOptions {
+  /** `http://` with a loopback host only (`parseServerUrl`). */
+  readonly serverUrl: string;
+  /** The server's development token. Kept in memory only. */
+  readonly token: string;
+  readonly batchSize?: number;
+  readonly requestTimeoutMs?: number;
+  readonly pollIntervalMs?: number;
+  readonly baseDelayMs?: number;
+  readonly maxDelayMs?: number;
+}
+
+export const DELIVERY_FILE_NAME = 'delivery.json';
+const DELIVERY_VERSION = 1;
 
 export interface Reporter {
   readonly pipePath: string;
   counters(): Counters;
-  /** Stops accepting connections, lets open ones finish (up to 1 s), saves counters, removes the secret. */
+  /** Delivery statistics of this run, or `undefined` when delivery is not configured. */
+  deliveryStats(): DeliveryStats | undefined;
+  /**
+   * Stops delivery (a running request gets up to 1 s), stops accepting connections, lets open ones finish
+   * (up to 1 s), saves counters and delivery statistics, removes the secret.
+   */
   close(): Promise<void>;
 }
 
@@ -127,6 +155,11 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     ) {
       return fail('invalid_argument');
     }
+    const delivery = options.delivery;
+    const target = delivery === undefined ? undefined : parseServerUrl(delivery.serverUrl);
+    if (delivery !== undefined && (target === undefined || !isValidToken(delivery.token))) {
+      return fail('invalid_argument');
+    }
 
     const keyResult = loadOrCreateSessionKey({ root, platform });
     if (!keyResult.ok) {
@@ -148,6 +181,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
 
     const pipeName = pipeNameFor(root);
     const secret = randomBytes(SECRET_BYTES);
+    let sender: Sender | undefined;
     service = createService({
       key: keyResult.key,
       queue: queueResult.queue,
@@ -157,6 +191,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       countersFlushMs,
       saveCounters: (counters) => writeAtomically(directory, COUNTERS_FILE_NAME, serializeCounters(counters)),
       removeSecret: () => removeFile(secretPath),
+      onEnqueued: () => sender?.notify(),
     });
 
     // Holding the pipe makes this the only reporter for the root, so its files can be written from here on.
@@ -188,7 +223,47 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       return fail('storage_failed');
     }
     service.markReady(loaded);
-    return { ok: true, reporter: { pipePath: pipePathFor(root), counters: service.counters, close: service.close } };
+
+    let saveTimer: NodeJS.Timeout | undefined;
+    const saveDelivery = () => {
+      clearTimeout(saveTimer);
+      saveTimer = undefined;
+      if (sender !== undefined) {
+        writeAtomically(directory, DELIVERY_FILE_NAME, `${JSON.stringify({ delivery_version: DELIVERY_VERSION, ...sender.stats() })}\n`);
+      }
+    };
+    if (delivery !== undefined && target !== undefined) {
+      try {
+        sender = createSender({
+          queue: queueResult.queue,
+          target,
+          token: delivery.token,
+          ...pick(delivery, ['batchSize', 'requestTimeoutMs', 'pollIntervalMs', 'baseDelayMs', 'maxDelayMs']),
+          onStats: () => {
+            saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
+          },
+        });
+      } catch {
+        await service.close();
+        return fail('invalid_argument');
+      }
+      saveDelivery();
+      sender.start();
+    }
+    const running = service;
+    let closing: Promise<void> | undefined;
+    const close = () => {
+      closing ??= (async () => {
+        await sender?.stop();
+        await running.close();
+        saveDelivery();
+      })().catch(() => undefined);
+      return closing;
+    };
+    return {
+      ok: true,
+      reporter: { pipePath: pipePathFor(root), counters: service.counters, deliveryStats: () => sender?.stats(), close },
+    };
   } catch {
     await service?.close();
     return fail('internal_error');
@@ -204,6 +279,8 @@ interface ServiceOptions {
   readonly countersFlushMs: number;
   readonly saveCounters: (counters: Counters) => boolean;
   readonly removeSecret: () => void;
+  /** Called after a new event was stored in the queue. */
+  readonly onEnqueued: () => void;
 }
 
 function createService(options: ServiceOptions) {
@@ -384,6 +461,9 @@ function createService(options: ServiceOptions) {
       }
       increment(stored.duplicate ? 'duplicate' : 'accepted');
       finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: stored.duplicate });
+      if (!stored.duplicate) {
+        options.onEnqueued();
+      }
     }
   }
 
@@ -620,6 +700,17 @@ function lstatOrMissing(path: string): Stats | 'missing' | 'inaccessible' {
   } catch (error) {
     return codeOfError(error) === 'ENOENT' ? 'missing' : 'inaccessible';
   }
+}
+
+/** The defined values of `keys` in `source` (optional properties stay absent rather than `undefined`). */
+function pick<T extends object, K extends keyof T>(source: T, keys: readonly K[]): Partial<Pick<T, K>> {
+  const result: Partial<Pick<T, K>> = {};
+  for (const key of keys) {
+    if (source[key] !== undefined) {
+      result[key] = source[key];
+    }
+  }
+  return result;
 }
 
 function saturatingIncrement(value: number): number {

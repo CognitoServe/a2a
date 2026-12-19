@@ -1,13 +1,35 @@
 /**
  * Reporter process entry point: `node dist/src/reporter-main.js [--root <absolute path>]`.
  * `--root` exists for isolated tests; the default is `%USERPROFILE%\.a2a`.
- * Writes only fixed status lines to stderr (never paths, input or secrets) and nothing to stdout.
- * Exit code 0 after a graceful stop (Ctrl+C / Ctrl+Break / SIGTERM), 1 if start-up fails, 2 for bad arguments.
+ * Delivery to the server (Stage 2.3, development only) is enabled by `A2A_DEV_TOKEN` (the server's
+ * development token) and goes to `A2A_SERVER_URL` (default `http://127.0.0.1:8787`; loopback `http://` only).
+ * The token is removed from this process's environment before anything else runs, so child processes (the
+ * PowerShell access-control checks) never inherit it.
+ * Writes only fixed status lines to stderr (never paths, input, URLs or secrets) and nothing to stdout.
+ * Exit code 0 after a graceful stop (Ctrl+C / Ctrl+Break / SIGTERM), 1 if start-up fails, 2 for bad arguments
+ * or delivery settings.
  */
 
 import { isAbsolute } from 'node:path';
 
-import { startReporter } from './reporter.js';
+import { startReporter, type DeliveryOptions } from './reporter.js';
+import { DEFAULT_SERVER_URL, isValidToken, parseServerUrl } from './sender.js';
+
+const token = process.env['A2A_DEV_TOKEN'];
+const serverUrl = process.env['A2A_SERVER_URL'] ?? DEFAULT_SERVER_URL;
+delete process.env['A2A_DEV_TOKEN'];
+let delivery: DeliveryOptions | undefined;
+if (token !== undefined && token !== '') {
+  if (!isValidToken(token)) {
+    process.stderr.write('a2a-reporter: invalid delivery settings (invalid_dev_token)\n');
+    process.exit(2);
+  }
+  if (parseServerUrl(serverUrl) === undefined) {
+    process.stderr.write('a2a-reporter: invalid delivery settings (invalid_server_url)\n');
+    process.exit(2);
+  }
+  delivery = { serverUrl, token };
+}
 
 const args = process.argv.slice(2);
 let root: string | undefined;
@@ -18,7 +40,7 @@ if (args.length === 2 && args[0] === '--root' && args[1] !== undefined && isAbso
   process.exit(2);
 }
 
-const started = await startReporter(root === undefined ? {} : { root });
+const started = await startReporter({ ...(root === undefined ? {} : { root }), ...(delivery === undefined ? {} : { delivery }) });
 if (!started.ok) {
   const { code, cause } = started.error;
   process.stderr.write(`a2a-reporter: start-up failed (${code}${cause === undefined ? '' : `: ${cause}`})\n`);

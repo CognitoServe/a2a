@@ -448,3 +448,45 @@ Proposed technology choices are never recorded as Accepted.
   every event.
 - **Decision:** Proposed: all nine events as synchronous command hooks.
 - **Status:** **Not approved** (external review of Stage 1.6). Strategies are compared in Stage 1.6.1.
+
+## P-016 — Reporter-to-server delivery (Stage 2.3)
+- **Context:** Stage 2.3 requires a background sender in the reporter process: bounded batches, the
+  development token, deletion only of acknowledged events after validating the response, retention after
+  failures, exponential backoff with jitter, no overlapping cycles, permanent rejections neither retried
+  forever nor deleted, sanitized statistics, loopback development connections only.
+- **Decision:** Proposed:
+  - **Transport:** `node:http`, one connection per request (`agent: false`, `connection: close`), a 10 s hard
+    deadline per request, responses over 1 MiB refused. Destination `http://` with `127.0.0.1`, `[::1]` or
+    `localhost` (mapped to 127.0.0.1) only; no TLS, credentials in the URL, path or query.
+  - **Configuration:** `A2A_DEV_TOKEN` (enables delivery; same format as the server's) and `A2A_SERVER_URL`
+    (default `http://127.0.0.1:8787`); invalid values stop start-up with exit 2 and a fixed code. The token is
+    deleted from the process environment before anything else runs and kept only in memory.
+  - **Cycle:** read up to 100 events (configurable 1–1,000), send exactly their six fields, validate the
+    response strictly (`stored: true`, exact keys, one result per event in order with matching `event_id`,
+    consistent counts). Then delete the `accepted` and `duplicate` events and set the `rejected` ones aside;
+    anything else (network error, timeout, non-200, invalid response) changes nothing in the queue.
+  - **Permanent rejections:** the records are moved unchanged into the queue's quarantine as
+    `<record>.<uuid>.rejected` (new `EventQueue.setAside`), counted, and never resent or deleted automatically.
+  - **Scheduling:** one cycle at a time (callers join the running one); after a delivery, the next cycle runs at
+    once to drain the queue; when idle, a poll every 5 s and a wake-up after each newly queued event; after a
+    failure, exponential backoff with equal jitter (1 s base, doubling, 60 s cap; between half and all of the
+    delay), reset by a successful cycle. On close, a running request gets 1 s, then is aborted (its events
+    stay queued).
+  - **Statistics:** counts only (batches, accepted, duplicate, rejected, failures per fixed reason,
+    consecutive failures), in memory and in `<root>\reporter\delivery.json`, saved at most once per second
+    and at shutdown; reset on each start.
+- **Reasoning:** Deleting only what a fully validated, committed response names makes every deletion
+  provably safe; at-least-once delivery plus server-side deduplication (D-027) turns every uncertain case
+  (lost response, crash, timeout) into a harmless resend. Quarantining rejected events stops retry loops
+  without losing evidence. Literal loopback addresses and no connection reuse keep the token on the machine
+  and the code small.
+- **Alternatives:** `fetch` (built in, but no response size limit before buffering and less control over the
+  connection); deleting rejected events (silent loss); retrying rejected events with a cap (still loops for
+  events that can never succeed); persisting cumulative statistics across restarts (needs a versioned format
+  and recovery rules); full jitter (allows immediate retries).
+- **Trade-offs:** An authentication failure, a server bug answering 4xx/5xx, or an invalid response retries
+  the same batch forever with capped backoff (events kept; counted). Quarantined rejections accumulate and
+  count towards the queue bound until removed by hand. An event set aside because of a server-side rule can
+  only be recovered manually. Statistics do not survive restarts. No TLS and no per-reporter credentials, so
+  this is for loopback development only.
+- **Status:** Proposed.

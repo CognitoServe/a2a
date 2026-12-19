@@ -293,6 +293,39 @@ describe('event queue on Windows', { skip: !WINDOWS }, () => {
     });
   });
 
+  describe('setting aside permanently rejected events (Stage 2.3)', () => {
+    it('moves only the given records, unchanged, to quarantine; they are no longer read', () => {
+      const root = freshRoot();
+      const queue = open(root);
+      const events = [eventAt(1), eventAt(2), eventAt(3)];
+      enqueueAll(queue, events);
+      const target = events[1];
+      assert.ok(target !== undefined);
+      const original = readFileSync(join(recordsDir(root), recordName(target)));
+      assert.deepEqual(queue.setAside([target.event_id, randomUUID()]), { ok: true, moved: 1 });
+      assert.deepEqual(batch(queue).events, [events[0], events[2]]);
+      const aside = readdirSync(quarantineDir(root));
+      assert.equal(aside.length, 1);
+      assert.match(aside[0] ?? '', new RegExp(`^${recordName(target).replace('.', '\\.')}\\.[0-9a-f-]{36}\\.rejected$`));
+      assert.deepEqual(readFileSync(join(quarantineDir(root), aside[0] ?? '')), original, 'content kept for recovery');
+      const status = queue.status();
+      assert.ok(status.ok);
+      assert.deepEqual([status.queued, status.quarantined], [2, 1]);
+      assert.deepEqual(queue.setAside([target.event_id]), { ok: true, moved: 0 }, 'repeating is harmless');
+    });
+
+    it('refuses invalid IDs and moves nothing', () => {
+      const root = freshRoot();
+      const queue = open(root);
+      enqueueAll(queue, [eventAt(0)]);
+      for (const ids of [['../x'], '*', Array.from({ length: MAX_BATCH_SIZE + 1 }, () => randomUUID())]) {
+        assert.equal(codeOf(queue.setAside(ids as string[])), 'invalid_argument');
+      }
+      assert.equal(batch(queue).events.length, 1);
+      assert.deepEqual(readdirSync(quarantineDir(root)), []);
+    });
+  });
+
   describe('duplicate events', () => {
     it('stores an event only once when it is enqueued twice', () => {
       const root = freshRoot();

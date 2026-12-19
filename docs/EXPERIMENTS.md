@@ -918,3 +918,25 @@ synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, n
 - **Atomicity:** one multi-row `INSERT ... SELECT FROM unnest(...)` is atomic on its own: with `BEGIN` replaced
   by a no-op, a trigger failure on one row still left none of the batch stored (fault injection, 0 failing
   tests).
+
+## EXP-2.3 — Behaviour relied on by reporter-to-server delivery
+- **Environment:** Windows 11, Node.js v24.5.0, PostgreSQL 18.1 throwaway clusters (EXP-2.2), the Stage 2.2
+  server and the reporter's queue and process, 2026-12-19.
+
+### Results [Verified]
+- **URL canonicalization:** the WHATWG `URL` parser turns `http://127.1:8787` into host `127.0.0.1` before any
+  check, so the loopback restriction sees the canonical address. `localhost` is mapped to the literal
+  `127.0.0.1` by the sender, so no name resolution takes part in choosing the destination.
+- **Environment inheritance:** the reporter's PowerShell access-control checks are spawned with
+  `{ ...process.env, ... }` (`key-store-windows.ts`), so any token left in the reporter's environment would be
+  passed to them. `reporter-main` therefore deletes `A2A_DEV_TOKEN` before starting the reporter (code
+  inspection; the child processes' environment was not captured at run time).
+- **Compiling the reporter entry point into the server build:** `reporter-main.ts` is reached by no import,
+  so the server's `tsc` build did not emit it until it was listed in `server/tsconfig.json` `include`.
+- **Slow shutdown checkpoint:** in one run a test cluster's `pg_ctl stop -m fast` took 134 s (fsync of 313
+  files: 127 s), exceeding `pg_ctl`'s 60 s wait; the directory could then not be removed (`EBUSY`). Throwaway
+  clusters are now destroyed with `-m immediate` (no checkpoint).
+- **Crash during an unacknowledged delivery:** with the real reporter process, a proxy holding the server's
+  response for 8 s and four concurrent hook clients sending 25 events each, the server committed the first
+  batch while the reporter was killed; all 100 events were still queued. After a restart they were delivered,
+  each stored exactly once, and the committed batch came back as `duplicate`.

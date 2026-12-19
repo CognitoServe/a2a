@@ -27,6 +27,7 @@
   },
   "include": [
     "src/**/*.ts",
-    "test/**/*.ts"
+    "test/**/*.ts",
+    "../reporter/src/reporter-main.ts"
   ]
 }

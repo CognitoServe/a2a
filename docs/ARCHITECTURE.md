@@ -1,9 +1,10 @@
 # Architecture
 
 Status: **PRELIMINARY.** This describes components and responsibilities. The local reporter uses Node.js,
-TypeScript (strict), `node:test` and npm (D-012). The server uses Node.js, TypeScript (strict), Fastify and
-`node:test` (D-024, Stage 2.1) and stores events in PostgreSQL through `pg` (D-026, D-027, Stage 2.2). No
-reporter-to-server transport is selected yet; the server's deployment is the approved Docker requirement. Technology choices require experimental
+TypeScript (strict), `node:test` and npm (D-012) and delivers events to the server over loopback HTTP (P-016,
+Stage 2.3). The server uses Node.js, TypeScript (strict), Fastify and
+`node:test` (D-024, Stage 2.1) and stores events in PostgreSQL through `pg` (D-026, D-027, Stage 2.2). The
+reporter-to-server transport is loopback HTTP for development only (Stage 2.3); the server's deployment is the approved Docker requirement. Technology choices require experimental
 evidence and approval (see `docs/DECISIONS.md`).
 
 ## Data flow
@@ -44,7 +45,7 @@ payloads never reach disk or network.
 | Team permissions | Teams, invitation links, member removal, admin/member roles, sharing levels (F16–F18). | Enforced server-side on every query, in addition to local enforcement. |
 | Alert engine | Alerts for excessive approval wait, failure or lost contact, potential overlapping file modifications (F19–F21) to Slack or Discord. | Observational only; no actions on agents. |
 
-## Reporter implementation (Stages 1.1–1.5.3)
+## Reporter implementation (Stages 1.1–2.3)
 
 Repository layout (one Git repository; reporter is a self-contained npm package):
 
@@ -62,7 +63,8 @@ reporter/
   src/ipc.ts                   reporter IPC: pipe name, framing, mutual HMAC proofs (Stage 1.5.1)
   src/reporter.ts              persistent reporter process: start-up, request handling, R8 counters
   src/reporter-client.ts       client used by tests (and later by the hook entry point)
-  src/reporter-main.ts         reporter process entry point
+  src/reporter-main.ts         reporter process entry point (delivery settings from the environment)
+  src/sender.ts                background delivery to the server (Stage 2.3)
   src/hook.ts                  hook launcher: the command a hook runs (Stage 1.6)
   src/hook-main.ts             Claude Code hook entry point (Stage 1.5.3)
   src/providers/claude-code.ts Claude Code hook event names → normalized event types
@@ -348,6 +350,27 @@ is hybrid — `Stop`, `StopFailure`, `SessionEnd` synchronous, the rest async (D
   (not started, crashed, starting up, or stopped), the input is oversized or invalid, or the lifetime runs
   out. Nothing is retried or spooled.
 
+### Delivery to the server (Stage 2.3, P-016; development only)
+- **Enabled by** `A2A_DEV_TOKEN` in the reporter's environment (the server's development token); destination
+  `A2A_SERVER_URL`, default `http://127.0.0.1:8787`, restricted to `http://` and `127.0.0.1`, `[::1]` or
+  `localhost` (connected as 127.0.0.1). Invalid settings stop start-up (exit 2, fixed code). The token is
+  removed from the process environment at once and never written anywhere.
+- **Cycle** (`sender.ts`, one at a time): read up to 100 queued events; `POST /v1/events` with only their six
+  fields over `node:http` (one connection per request, 10 s deadline, response at most 1 MiB); accept the
+  response only if it is a committed ingestion response for exactly this batch. Then delete the events
+  reported `accepted` or `duplicate`, and move the `rejected` ones unchanged to `queue\quarantine\` as
+  `<record>.<uuid>.rejected`. After a network error, timeout, non-200 status or invalid response nothing in
+  the queue changes.
+- **Schedule:** started once the reporter is ready; woken after each newly queued event; drains without delay
+  while events remain; polls every 5 s when idle; after a failure waits 1 s · 2^(n−1), capped at 60 s, with
+  equal jitter. On close a running request gets 1 s, then is aborted.
+- **Statistics:** batches, accepted, duplicate, rejected, failures per reason (`network`, `timeout`,
+  `unauthorized`, `server_error`, `client_error`, `invalid_response`, `queue_error`) and consecutive failures,
+  in `<root>\reporter\delivery.json` (saved at most once per second and at shutdown; reset each start).
+- **Guarantee:** at least once. An event leaves the queue only when a validated, committed server response
+  names it; every uncertain case (lost response, crash, timeout, stop) resends it later, and the server
+  answers `duplicate`.
+
 ### Future requirements (defined in Stage 1.2.2; not implemented)
 Recorded from the Stage 1.2 security audit; each needs its own approved step.
 - **R1 — Bounded streaming stdin reader.** The hook entry point reads stdin incrementally and stops as soon
@@ -420,7 +443,7 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
   the pool.
 - **Errors and logging:** every error is `{"error": <fixed code>}`; Fastify's logger is disabled; database
   errors are never logged or returned; the process prints only fixed status lines to stderr.
-- **Not implemented:** retention cleanup, reporter delivery, per-reporter credentials, TLS, rate limiting,
+- **Not implemented:** retention cleanup, per-reporter credentials, TLS, rate limiting,
   database health reporting, state engine, dashboard, teams.
 
 ## Failure isolation principles

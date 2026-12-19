@@ -30,7 +30,8 @@ Last updated: 2026-12-19
 | Stage 1.6.1 hook registration strategy comparison | **Approved and complete** (EXP-1.6.1; 5 sessions × 3 configurations × 2 versions; D-023 hybrid registration; 540/540 tests) |
 | Stage 2.1 server initialization and event ingestion | **Approved and complete** (EXP-2.1; server 65/65, reporter 540/540 tests; D-024, D-025; no persistence) |
 | Stage 2.2 PostgreSQL persistence and deduplication | **Approved and complete** (EXP-2.2; server 103/103, reporter 540/540 tests; D-026, D-027; real isolated PostgreSQL 18.1) |
-| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stages 2.1–2.2): health check and authenticated batch ingestion on loopback, stored in PostgreSQL in one transaction per batch with versioned migrations and idempotent deduplication. No permanent hook registration, reporter-to-server delivery or retention cleanup |
+| Stage 2.3 reporter-to-server communication | **Executed — awaiting external review** (EXP-2.3; server 125/125, reporter 576/576 tests; P-016; loopback development delivery) |
+| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stages 2.1–2.2): health check and authenticated batch ingestion on loopback, stored in PostgreSQL in one transaction per batch with versioned migrations and idempotent deduplication. Reporter-to-server delivery (Stage 2.3): background sender in the reporter process, loopback HTTP with the development token. No permanent hook registration or retention cleanup |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
@@ -379,5 +380,53 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   graceful stop of the real process by console signal is not exercised on Windows (child processes cannot
   be sent SIGINT; `app.close()` is tested in-process); (11) tested on Windows with PostgreSQL 18.1 only.
 
+## Stage 2.3 verification (2026-12-19)
+- Approved Stage 2.2 work inspected (no personal data, secrets or build output) and committed separately:
+  `4238a2b` (P-015 → D-027).
+- New: `reporter/src/sender.ts` (background delivery), `EventQueue.setAside` (permanent rejections to
+  quarantine), delivery in `reporter.ts` (`delivery` option, `delivery.json` statistics) and
+  `reporter-main.ts` (`A2A_DEV_TOKEN`, `A2A_SERVER_URL`). Node.js built-ins only; no new dependency. The server
+  build now also compiles `reporter-main.ts` for process tests.
+- `npm test` (server): 125 tests, 22 suites, 125 pass, 0 fail (74 s); the new `delivery` file has 22 tests,
+  run against the real server, real PostgreSQL and the real queue (and, for two tests, the real reporter
+  process). First run: 20/22 — `reporter-main.js` was missing from the server build (fixed in
+  `tsconfig.json`), and the file's cleanup then failed once because a test cluster's shutdown checkpoint
+  took 134 s on a slow disk (EXP-2.3; clusters are now destroyed with an immediate stop).
+- `npm test` (reporter): 576 tests, 103 suites, 576 pass, 0 fail (~240 s); new: `sender` 34 (URL restriction,
+  token format, backoff bounds and spread, 14 malformed responses), `setAside` 2. First run of `sender`:
+  33/34 — the test expected `http://127.1` to be refused, but the URL parser canonicalizes it to 127.0.0.1
+  (expectation corrected; EXP-2.3).
+- Covered end to end: successful delivery (250 events in batches of 100, 100, 50; rows identical to the queue;
+  only the six fields, the bearer token and no other identifying headers sent); server unavailable (6+
+  failed attempts with growing jittered delays, nothing removed) and recovery; acknowledgement lost after the
+  commit (events kept, then cleared as 30 duplicates, stored once); duplicate replay (10 duplicates + 5
+  accepted; re-queued events cleared as duplicates); partial rejection (conflicting ID and year-0000 event set
+  aside, 5 accepted, the stored version kept, no resend); invalid responses (10 kinds: non-JSON,
+  wrong media type, `stored: false`, truncated results, wrong event ID, oversized, 302, 400, 502,
+  timeout: each counted, nothing removed, then delivered); authentication failure (kept, nothing stored,
+  delivered with the right token); one cycle at a time (10 joined calls, 20 notifications, never two
+  requests at once); concurrent capture (300 events queued while delivering, all stored once); database
+  outage (503, kept) and recovery; reporter process crash during an unacknowledged delivery with four
+  concurrent hook clients, then restart (100 events stored exactly once, committed batch returned as
+  duplicates, statistics and output free of token, URL and port); invalid delivery settings refused at
+  start-up with fixed codes. After every scenario each event was queued, set aside or stored, and every event
+  removed from the queue was in PostgreSQL.
+- Fault injection into the compiled sender (each restored): rejected events deleted → 1 failing test;
+  rejected events left queued → 1; response not validated → 5 (the other 5 invalid-response cases fail
+  before validation); batch acknowledged on network failure → 1; no single-flight → 1; no backoff → 1; 401
+  not treated as a failure → 1; no drain after delivery → 1. The last three first hung instead of failing
+  because two tests did not stop the sender when an assertion failed; fixed with `finally`.
+- No `a2a-*` temporary directories or `postgres` processes remained; user settings unchanged.
+- Security review not run (excluded for this session since Stage 1.6.1).
+- **Limitations and unresolved risks:** (1) development only: plain HTTP to loopback, one shared static
+  token, no per-reporter identity; (2) a persistent 401, 4xx/5xx or invalid response retries the same batch
+  forever with capped backoff (counted; events kept); (3) rejected events accumulate in quarantine, count
+  towards the queue bound and can only be recovered by hand; (4) delivery statistics reset on each start
+  and are saved at most once per second (a crash loses up to 1 s); (5) the token's removal from the
+  environment before PowerShell children start is verified by code inspection only; (6) delivery is not yet
+  wired to permanent hooks or any supervisor (the reporter must be started by hand with the token); (7)
+  events lost before reaching the queue (no reporter running, Stage 1.5.3) are unaffected by delivery; (8)
+  Windows only; tested with PostgreSQL 18.1 and Node.js 24.5.
+
 ## Next step
-Stage 2.3 (reporter-to-server communication) approved; in progress.
+External review of Stage 2.3 and P-016. No further stage is approved.

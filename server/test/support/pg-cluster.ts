@@ -30,7 +30,7 @@ export interface TestCluster {
   start(): Promise<void>;
   /** `fast` is a clean shutdown; `immediate` aborts without a checkpoint, like a crash (recovery from WAL). */
   stop(mode?: 'fast' | 'immediate'): Promise<void>;
-  /** Stops the cluster and deletes its directory. */
+  /** Stops the cluster immediately (no checkpoint) and deletes its directory. */
   destroy(): Promise<void>;
 }
 
@@ -137,7 +137,8 @@ export async function createCluster(): Promise<TestCluster> {
     },
     async destroy() {
       try {
-        await cluster.stop();
+        // The data is discarded, so no shutdown checkpoint is needed (it took over 60 s on a slow disk, EXP-2.3).
+        await cluster.stop('immediate');
       } finally {
         live.delete(root);
         await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
