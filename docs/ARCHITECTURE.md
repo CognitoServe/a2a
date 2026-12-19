@@ -1,8 +1,9 @@
 # Architecture
 
 Status: **PRELIMINARY.** This describes components and responsibilities. The local reporter uses Node.js,
-TypeScript (strict), `node:test` and npm (D-012). No server framework, language, database or transport is
-selected; the server's deployment is the approved Docker requirement. Technology choices require experimental
+TypeScript (strict), `node:test` and npm (D-012). The server uses Node.js, TypeScript (strict), Fastify and
+`node:test` (D-024, Stage 2.1). No database or reporter-to-server transport is selected yet; the server's
+deployment is the approved Docker requirement. Technology choices require experimental
 evidence and approval (see `docs/DECISIONS.md`).
 
 ## Data flow
@@ -373,6 +374,34 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
   with large responses would be lost.
 - **R7 — Dependency auditing before every release:** `npm ci --ignore-scripts` from the committed lockfile,
   `npm audit` with zero unresolved vulnerabilities, and review of any new or changed dependency.
+
+## Server ingestion (Stage 2.1, D-024, D-025)
+`server/` is a separate package (`node dist/server/src/main.js`). It compiles in the reporter's
+`src/event.ts` and `src/validate.ts` (`server/src/schema.ts`), so both sides validate events with the same code.
+
+| Endpoint | Auth | Responses |
+|---|---|---|
+| `GET /health` | none | 200 `{"status":"ok"}` |
+| `POST /v1/events` | `Authorization: Bearer <A2A_DEV_TOKEN>` | 200 ingestion response; 400 `malformed_request` / `malformed_batch` / `empty_batch` / `batch_too_large`; 401 `unauthorized`; 413 `payload_too_large`; 415 `unsupported_media_type` |
+| anything else | – | 404 `not_found` |
+
+- **Request:** `application/json` body `{"events": [<normalized event>, ...]}` with exactly that key, 1–1,000
+  events (the reporter queue's batch maximum), at most 1 MiB. Prototype-poisoning keys are refused.
+- **Ingestion response (HTTP 200 for any well-formed batch):**
+  `{"stored": false, "accepted": n, "rejected": m, "results": [{"index": i, "status": "accepted", "event_id": "…"} | {"index": i, "status": "rejected", "errors": [{"code": "…", "field"?: "…"}]}]}`.
+  `accepted` means *passed validation only*: nothing is persisted, so `stored` is always `false` and a
+  client must not treat the response as a delivery acknowledgement. Rejection codes are the validator's
+  fixed codes (field names are schema field names only) plus `duplicate_event_id` within one batch.
+  Rejected events are identified by index; their content is never echoed.
+- **Authentication (temporary, development only):** one shared token from `A2A_DEV_TOKEN` (32–512 printable
+  ASCII characters; start-up refused without it). Checked in `onRequest`, before the body is read, by a
+  constant-time comparison of SHA-256 digests; the scheme is case-insensitive.
+- **Binding:** `127.0.0.1:8787` by default; only loopback hosts (`127.0.0.1`, `::1`, `localhost`) are accepted,
+  because there is no TLS yet.
+- **Errors and logging:** every error is `{"error": <fixed code>}`; Fastify's logger is disabled; the process
+  prints only `a2a-server: listening on <addr>` / `start-up failed (<code>)` / `stopped` to stderr.
+- **Not implemented:** persistence, cross-batch deduplication, reporter delivery, per-reporter credentials,
+  TLS, rate limiting, state engine, dashboard, teams.
 
 ## Failure isolation principles
 - The agent must behave identically whether A2A is healthy, broken, slow or absent.

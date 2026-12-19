@@ -62,6 +62,8 @@ Stage acceptance criteria:
 - Deduplication: replaying the same batch creates no duplicate events (test).
 - Events queued during a server outage are delivered after recovery (test).
 - Event history is retained for 30 days by default and purged after (test with controlled clock).
+- [x] 2.1 Server package, health check, authenticated batch validation endpoint without persistence
+      (approved).
 
 ## Stage 3 — State engine (F9)
 - Each approved status (Working, Needs approval, Your turn, Failed, Lost contact, Ended) is derived correctly from recorded event sequences (test per status).

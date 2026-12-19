@@ -1,0 +1,25 @@
+{
+  "name": "a2a-server",
+  "version": "0.1.0",
+  "description": "A2A self-hosted server: authenticated ingestion of normalized agent lifecycle events.",
+  "private": true,
+  "license": "UNLICENSED",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "build": "npm run clean && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "start": "node dist/server/src/main.js",
+    "test": "npm run build && node --test \"dist/server/test/**/*.test.js\""
+  },
+  "dependencies": {
+    "fastify": "5.12.10"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "7.1.2"
+  }
+}

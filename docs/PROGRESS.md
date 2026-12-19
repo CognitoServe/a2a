@@ -28,8 +28,8 @@ Last updated: 2026-12-19
 | Stage 1.5.3 lightweight hook entry point | **Approved and complete** with conditions (EXP-1.5.3; 533/533 tests; D-022; conditions R1 and R3 addressed in Stage 1.6) |
 | Stage 1.6 live Claude Code reporter integration | **Conditionally approved** (EXP-1.6; 540/540 tests; 19 live `-p` sessions; desktop sessions pending; P-012 not approved) |
 | Stage 1.6.1 hook registration strategy comparison | **Approved and complete** (EXP-1.6.1; 5 sessions × 3 configurations × 2 versions; D-023 hybrid registration; 540/540 tests) |
-| Stage 2.1 server initialization and event ingestion | **In progress** |
-| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). No permanent hook registration, remote networking or server components |
+| Stage 2.1 server initialization and event ingestion | **Approved and complete** (EXP-2.1; server 65/65, reporter 540/540 tests; D-024, D-025; no persistence) |
+| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stage 2.1): health check and authenticated batch validation endpoint on loopback, no persistence. No permanent hook registration or reporter-to-server delivery |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
@@ -299,5 +299,32 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - `npm test`: 540 tests, 98 suites, 540 pass, 0 fail (~195 s). User settings unchanged; no temp workspaces,
   processes, pipes or `%USERPROFILE%\.a2a` left. Security review not run (excluded for this session).
 
+## Stage 2.1 verification (2026-12-19)
+- Approved reporter work (Stages 1.5.3–1.6.1) inspected (no personal data, secrets or dependency changes) and
+  committed separately: `9ac1de8` (P-013 → D-023).
+- New `server/` package: `GET /health`, `POST /v1/events` (ARCHITECTURE "Server ingestion"). Fastify 5.12.10
+  exact; `npm audit` 0 vulnerabilities. Reporter code unchanged; its `event.ts`/`validate.ts` compiled in.
+- `npm test` (server): 65 tests, 9 suites, 65 pass, 0 fail. First run 65/66: a test assumed `app.log.level`
+  exists with the logger disabled (it does not, EXP-2.1); replaced by a process-level no-output test.
+  Covered: health; valid batches (all nine event types, exactly 1,000 events, reporter-normalized events);
+  11 invalid-schema cases with fixed codes and neighbouring valid events accepted; duplicate event IDs;
+  8 malformed batches; invalid JSON, empty body, prototype poisoning, wrong media types; 404s; body over
+  1 MiB (413), exactly 1 MiB accepted, configurable limits; 8 unauthorized variants plus query-string token;
+  auth before body; leakage across 11 hostile requests (no token, secret, path, field name or parser text in
+  any response body or header); configuration (13 refusals, loopback default); real server process on
+  127.0.0.1 with no output beyond its listening line and fixed start-up failure codes.
+- Fault injection (each restored): no auth → 11 failing; auth after body parsing → 1; error message echoed →
+  5; logger enabled → 1; text/plain accepted → 1; batch size unchecked → 2; prototype poisoning allowed → 1.
+- `npm test` (reporter): 540 tests, 98 suites, 540 pass, 0 fail. No server processes or listeners left.
+- Security review not run (excluded for this session).
+- External review: approved (P-014 → D-025).
+- **Unresolved integration risks:** (1) the reporter has no sender yet; it must not delete queued events on an
+  `accepted` result while `stored` is `false`; (2) one static shared token, no per-reporter identity,
+  rotation or revocation, no TLS (loopback only); (3) no deduplication across batches or persistence, so
+  idempotency and the "no duplicates on replay" criterion are untested; (4) duplicate JSON keys inside an
+  event are collapsed before validation; (5) the server build depends on `reporter/src` (Docker context);
+  (6) `observed_at` is not checked against the server clock; (7) no rate or connection limits beyond the
+  10 s request timeout; (8) Fastify adds 50 third-party packages.
+
 ## Next step
-Stage 2.1 (server initialization and event ingestion) is approved and in progress.
+Stage 2.2 (PostgreSQL persistence and deduplication) approved; in progress.

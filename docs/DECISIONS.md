@@ -348,6 +348,38 @@ Proposed technology choices are never recorded as Accepted.
 - **Status:** Accepted (externally approved with Stage 1.6.1; formerly P-013). Not yet applied: no hook is
   registered permanently.
 
+## D-024 — Server stack: Node.js, TypeScript strict, Fastify, node:test (Stage 2.1)
+- **Context:** The Stage 2.1 task specified the server technology.
+- **Decision:** A separate `server/` npm package: Node.js (>= 24), TypeScript strict (7.1.2, same settings as the
+  reporter), Fastify 5.12.10 (exact version) and `node:test` with Fastify's `inject` for integration tests.
+- **Trade-offs:** Fastify is the first runtime dependency (50 packages in its tree; `npm audit`: 0
+  vulnerabilities at installation, 2026-12-19). The reporter keeps no runtime dependencies.
+- **Status:** Accepted (specified by the approved Stage 2.1 task).
+
+## D-025 — Server ingestion design (Stage 2.1)
+- **Context:** Stage 2.1 requires a separate server package with batch ingestion, shared validation,
+  bounded input, temporary token authentication and no persistence.
+- **Decision:**
+  - **Shared schema by compilation, not by package:** the server's TypeScript build includes the reporter's
+    `event.ts` and `validate.ts` (both dependency-free) through relative imports (`rootDir: ".."`), instead of
+    copying them or introducing a workspace or a third package.
+  - **Response contract:** HTTP 200 with per-event `accepted`/`rejected` results and `"stored": false` for any
+    well-formed batch; envelope errors as 4xx with fixed codes; rejected events referenced by index only.
+  - **Limits:** 1 MiB body, 1,000 events per batch (the reporter's batch maximum), 10 s request timeout.
+  - **Development authentication:** one static bearer token from the environment, required for start-up,
+    checked before the body is read; loopback binding only until TLS exists.
+- **Reasoning:** One validator for both sides without moving approved reporter code. Index-only rejections and
+  fixed codes keep input out of responses. `stored: false` prevents a client from deleting queued events on a
+  response that does not mean durability. Checking the token first avoids parsing unauthenticated bodies.
+- **Alternatives:** A shared third package or npm workspaces (more structure now; may be preferable once the
+  server needs more shared code); 202 Accepted (suggests later processing); echoing event IDs of rejected
+  events (input-derived); binding to all interfaces by default (token in clear text on the network).
+- **Trade-offs:** Server builds depend on the `reporter/src` directory layout (the Docker build context must
+  include it). Duplicate JSON keys inside an event are collapsed by `JSON.parse` (last wins) before
+  validation, unlike the reporter's hook-input parser. 200 for an all-rejected batch requires clients to read
+  the results.
+- **Status:** Accepted (externally approved with Stage 2.1; formerly P-014).
+
 ---
 
 ## Proposed (not approved)

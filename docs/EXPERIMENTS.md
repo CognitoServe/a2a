@@ -869,3 +869,20 @@ entries, processes, `a2a-` pipes or `%USERPROFILE%\.a2a` remained; global settin
 ### Not tested
 Desktop-app and interactive sessions; multi-tool or long sessions; other models; a slow or hung reporter (the
 synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, not measured live).
+
+---
+
+## EXP-2.1 — Fastify behaviour relied on by the ingestion server
+- **Environment:** Fastify 5.12.10, Node.js v24.5.0, Windows 11, 2026-12-19; `inject` and a real loopback
+  listener (`server/test/`).
+
+### Results [Verified]
+- A route-level `onRequest` hook that replies stops the request before the body is read: unauthenticated
+  requests with a 2 MiB body, invalid JSON or `text/plain` all got 401 (not 413/400/415).
+- Fastify parses `text/plain` bodies into strings by default; after `removeContentTypeParser('text/plain')` they
+  get 415 (`FST_ERR_CTP_INVALID_MEDIA_TYPE`). Body over `bodyLimit` → `FST_ERR_CTP_BODY_TOO_LARGE`.
+- With `onProtoPoisoning` / `onConstructorPoisoning` `'error'`, `__proto__` and `constructor.prototype` keys
+  are refused as 400; no prototype pollution observed.
+- With `logger: false`, `app.log` has no `level` property (a no-op logger); the real server process printed only
+  its listening line while serving valid, unauthorized, malformed, unknown-route and oversized requests.
+- Fastify adds no `x-powered-by` header.
