@@ -1,5 +1,5 @@
 import type { SessionStatus, StatusApi } from '../api/types.ts';
-import { useSessionDetail } from '../data.ts';
+import { useSessionDetail, type Failure } from '../data.ts';
 import { elapsedSince, EVENT_LABEL, formatClock, PROVIDER_LABEL, STATUS_DESCRIPTION, STATUS_LABEL, STATUS_TONE } from '../format.ts';
 import { FailureNotice, Notice } from './Notice.tsx';
 import { StatusDot, StatusLabel } from './StatusDot.tsx';
@@ -13,8 +13,25 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
   );
 }
 
-export function SessionDetails({ api, sessionRef, now, onClose }: { api: StatusApi; sessionRef: string; now: number; onClose: () => void }) {
-  const { value, loadMore, loadingMore } = useSessionDetail(api, sessionRef);
+/** `listFailure`: the session list's latest refresh failed; the panel then shows it too instead of older data. */
+export function SessionDetails({
+  api,
+  sessionRef,
+  now,
+  refreshMs,
+  listFailure,
+  onClose,
+}: {
+  api: StatusApi;
+  sessionRef: string;
+  now: number;
+  refreshMs: number;
+  listFailure: Failure | undefined;
+  onClose: () => void;
+}) {
+  const detail = useSessionDetail(api, sessionRef, refreshMs);
+  const value: typeof detail.value = listFailure === undefined ? detail.value : { state: 'failed', failure: listFailure };
+  const loadMore = detail.loadMore;
   return (
     <aside aria-label="Session details" className="flex w-[26rem] shrink-0 flex-col border-l border-zinc-800 bg-zinc-950">
       <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
@@ -71,14 +88,9 @@ export function SessionDetails({ api, sessionRef, now, onClose }: { api: StatusA
                 );
               })}
             </ol>
-            {value.value.nextCursor !== null && (
-              <button
-                type="button"
-                disabled={loadingMore}
-                onClick={() => void loadMore()}
-                className="mt-3 w-full rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:border-zinc-500 disabled:text-zinc-600"
-              >
-                {loadingMore ? 'Loading…' : 'Load more events'}
+            {value.value.hasMore && (
+              <button type="button" onClick={loadMore} className="mt-3 w-full rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:border-zinc-500">
+                Load more events
               </button>
             )}
             <p className="mt-3 text-xs text-zinc-600">

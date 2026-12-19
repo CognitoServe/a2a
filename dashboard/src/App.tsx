@@ -7,29 +7,27 @@ import { Overview } from './components/Overview.tsx';
 import { SessionCard } from './components/SessionCard.tsx';
 import { SessionDetails } from './components/SessionDetails.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
-import { useNow, useSessions } from './data.ts';
+import { MAX_SESSIONS, REFRESH_MS, useNow, useSessions } from './data.ts';
 import { STATUS_ORDER } from './format.ts';
-import type { Scenario } from './fixtures/fixture-api.ts';
 
 export interface AppProps {
-  /** Builds the API for a preview scenario (fixtures only in Stage 4.1). */
-  readonly createApi: (scenario: Scenario) => StatusApi;
-  readonly initialScenario?: Scenario;
+  readonly api: StatusApi;
   readonly now?: () => number;
   /** How often elapsed times refresh, in ms; 0 disables (tests). */
   readonly tickMs?: number;
+  /** How often data refreshes, in ms; 0 disables. */
+  readonly refreshMs?: number;
 }
 
-export function App({ createApi, initialScenario = 'fixtures', now = Date.now, tickMs = 1000 }: AppProps) {
-  const [scenario, setScenario] = useState<Scenario>(initialScenario);
+export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS }: AppProps) {
   const [provider, setProvider] = useState<Provider | undefined>();
   const [status, setStatus] = useState<SessionStatus | undefined>();
   const [selected, setSelected] = useState<string | undefined>();
-  const api = useMemo(() => createApi(scenario), [createApi, scenario]);
-  const sessions = useSessions(api, provider);
+  const sessions = useSessions(api, provider, refreshMs);
   const time = useNow(now, tickMs);
 
   const all = sessions.state === 'ready' ? sessions.value.sessions : undefined;
+  const truncated = sessions.state === 'ready' && sessions.value.truncated;
   const counts = useMemo(() => {
     if (all === undefined) return undefined;
     const result = Object.fromEntries(STATUS_ORDER.map((s) => [s, 0])) as Record<SessionStatus, number>;
@@ -38,14 +36,9 @@ export function App({ createApi, initialScenario = 'fixtures', now = Date.now, t
   }, [all]);
   const shown = all?.filter((s) => status === undefined || s.status === status);
 
-  const changeScenario = (next: Scenario) => {
-    setScenario(next);
-    setSelected(undefined);
-  };
-
   return (
     <div className="flex h-screen min-w-[1100px] overflow-hidden">
-      <Sidebar scenario={scenario} onScenario={changeScenario} />
+      <Sidebar sessions={sessions} />
       <main id="sessions" className="flex min-w-0 flex-1 flex-col">
         <header className="border-b border-zinc-800 px-6 py-4">
           <h1 className="text-lg font-semibold text-zinc-100">Sessions</h1>
@@ -54,7 +47,12 @@ export function App({ createApi, initialScenario = 'fixtures', now = Date.now, t
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
             <Overview counts={counts} selected={status} onSelect={setStatus} />
-            <Filters provider={provider} status={status} shown={shown?.length} onProvider={setProvider} onStatus={setStatus} />
+            <Filters provider={provider} status={status} shown={shown?.length} truncated={truncated} onProvider={setProvider} onStatus={setStatus} />
+            {truncated && (
+              <div role="note" className="rounded-md border border-amber-900/60 bg-amber-950/20 px-4 py-2 text-sm text-amber-200">
+                Results truncated: only the first {MAX_SESSIONS.toLocaleString('en-GB')} sessions are loaded, so counters and the list are incomplete.
+              </div>
+            )}
             <section aria-label="Sessions list">
               {sessions.state === 'loading' && <Notice title="Loading sessions…" />}
               {sessions.state === 'failed' && <FailureNotice failure={sessions.failure} />}
@@ -75,10 +73,9 @@ export function App({ createApi, initialScenario = 'fixtures', now = Date.now, t
                   ))}
                 </ul>
               )}
-              {sessions.state === 'ready' && sessions.value.truncated && <p className="mt-3 text-xs text-zinc-500">Showing the first 1,000 sessions.</p>}
             </section>
           </div>
-          {selected !== undefined && <SessionDetails key={`${scenario}:${selected}`} api={api} sessionRef={selected} now={time} onClose={() => setSelected(undefined)} />}
+          {selected !== undefined && <SessionDetails key={selected} api={api} sessionRef={selected} now={time} refreshMs={refreshMs} listFailure={sessions.state === 'failed' ? sessions.failure : undefined} onClose={() => setSelected(undefined)} />}
         </div>
       </main>
     </div>

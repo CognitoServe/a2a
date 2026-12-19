@@ -537,6 +537,27 @@ Proposed technology choices are never recorded as Accepted.
 
 ## Proposed (not approved)
 
+## P-020 — Live dashboard through a local token-holding proxy (Stage 4.2)
+- **Context:** Stage 4.2 connects the dashboard to the server, refreshes every 2 s, handles disconnection,
+  authentication errors and reconnection, indicates truncation, and must keep the development token out of
+  the frontend bundle, URLs, browser storage and logs by using a local server-side proxy.
+- **Proposal:** a small Node proxy in the dashboard package (`docs/ARCHITECTURE.md`, "Dashboard proxy and
+  live data") that serves the built dashboard and adds the token to an allow-list of read-only API routes,
+  with Host and Origin checks against DNS rebinding and cross-site reads; the browser calls same-origin
+  `/api/...` only. Polling with sequential 2 s refreshes; on failure the data is cleared rather than shown
+  stale. A development stack script and `claude --settings` for temporary hooks. One new development
+  dependency, `@types/node` 24.19.5 (same version as the server), for type-checking the proxy.
+- **Alternatives considered:** Vite's dev-server proxy only (development mode only; less control over
+  headers, hosts and logging); serving the dashboard from the A2A server itself (mixes the ingestion server
+  with UI serving and its token handling); a token typed into the browser (stored in browser memory or
+  storage, which the stage forbids); keeping stale data visible during an outage (could show Working for an
+  agent that is no longer observed).
+- **Trade-offs:** anyone who can reach 127.0.0.1:8788 on this machine can read every session (development
+  only; real authentication is Stage 7); polling every 2 s re-derives all sessions on the server each time
+  (development volumes only); one failed refresh briefly clears the view; `claude --settings` hooks verified
+  in `-p` mode only, not interactively.
+- **Status:** Proposed.
+
 ## P-001 — Experimental probes use Node.js built-ins only
 - **Context:** Node.js v24.5.0 is installed; `jq` is not. EXP-0.2.1 used a Node built-in-only probe.
 - **Decision:** Proposed: continue using Node.js built-ins for Stage 0 experiment scripts.

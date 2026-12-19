@@ -1,13 +1,14 @@
 /**
- * Dashboard tests (Stage 4.1): rendering, filtering, session selection and the loading, empty, disconnected
- * and error states, over the synthetic fixtures with a fixed clock.
+ * Dashboard tests (Stages 4.1, 4.2): rendering, filtering, session selection, the loading, empty,
+ * disconnected and error states, refreshing, reconnection, authorization errors and truncation, over the
+ * synthetic fixtures with a fixed clock.
  */
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 
 import { App } from './App.tsx';
-import type { SessionStatus, StatusApi } from './api/types.ts';
+import type { ApiResult, SessionList, SessionStatus, SessionView, StatusApi } from './api/types.ts';
 import { REFERENCE_TIME } from './fixtures/events.ts';
 import { createFixtureApi, type FixtureData, type Scenario } from './fixtures/fixture-api.ts';
 import responses from './fixtures/responses.json';
@@ -19,8 +20,8 @@ const now = () => NOW;
 const factory = (scenario: Scenario) => createFixtureApi({ scenario, now });
 const count = (status: SessionStatus) => data.sessions.filter((s) => s.status === status).length;
 
-function renderApp(options: { scenario?: Scenario; createApi?: (scenario: Scenario) => StatusApi } = {}) {
-  return render(<App createApi={options.createApi ?? factory} initialScenario={options.scenario ?? 'fixtures'} now={now} tickMs={0} />);
+function renderApp(options: { scenario?: Scenario; api?: StatusApi; refreshMs?: number } = {}) {
+  return render(<App api={options.api ?? factory(options.scenario ?? 'fixtures')} now={now} tickMs={0} refreshMs={options.refreshMs ?? 0} />);
 }
 
 const cards = () => within(screen.getByRole('region', { name: 'Sessions list' })).queryAllByRole('button', { name: /^Session / });
@@ -96,11 +97,9 @@ describe('filtering', () => {
 
   it('filters by provider through the API', async () => {
     const requested: (string | undefined)[] = [];
-    const createApi = (scenario: Scenario): StatusApi => {
-      const api = factory(scenario);
-      return { ...api, listSessions: (query) => (requested.push(query.provider), api.listSessions(query)) };
-    };
-    renderApp({ createApi });
+    const base = factory('fixtures');
+    const api: StatusApi = { ...base, listSessions: (query) => (requested.push(query.provider), base.listSessions(query)) };
+    renderApp({ api });
     await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
     fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'claude-code' } });
     await waitFor(() => expect(requested.at(-1)).toBe('claude-code'));
@@ -181,14 +180,110 @@ describe('states', () => {
     expect(alert.textContent).toContain('The server cannot read session data right now.');
     expect(alert.textContent).toContain('storage_unavailable');
   });
+});
 
-  it('switches preview state from the sidebar and clears the selection', async () => {
-    renderApp();
+/** An API whose behaviour the test switches while the app is polling. */
+function switchable() {
+  /** `list-down`: only the session list fails, as when the panel has not refreshed yet. */
+  let mode: 'ok' | 'down' | 'list-down' | 'unauthorized' = 'ok';
+  let extra: SessionView[] = [];
+  const base = factory('fixtures');
+  const calls = { list: 0 };
+  const api: StatusApi = {
+    async listSessions(query) {
+      calls.list += 1;
+      if (mode === 'down' || mode === 'list-down') return { ok: false, kind: 'disconnected', reason: 'server' };
+      if (mode === 'unauthorized') return { ok: false, kind: 'error', status: 401, code: 'unauthorized' };
+      const result = await base.listSessions(query);
+      return result.ok ? ({ ok: true, data: { ...result.data, sessions: [...extra, ...result.data.sessions] } } satisfies ApiResult<SessionList>) : result;
+    },
+    getSession: (ref) => (mode === 'down' ? Promise.resolve({ ok: false, kind: 'disconnected', reason: 'server' }) : base.getSession(ref)),
+    listEvents: (ref, cursor) => (mode === 'down' ? Promise.resolve({ ok: false, kind: 'disconnected', reason: 'server' }) : base.listEvents(ref, cursor)),
+  };
+  return {
+    api,
+    calls,
+    set: (next: typeof mode) => (mode = next),
+    add: (session: SessionView) => (extra = [session, ...extra]),
+  };
+}
+
+describe('live refresh', () => {
+  it('refreshes sessions periodically and shows new ones', async () => {
+    const live = switchable();
+    renderApp({ api: live.api, refreshMs: 20 });
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const first = data.sessions[0] as SessionView;
+    live.add({ ...first, session_ref: 'b'.repeat(64), status: 'failed', needs_attention: true });
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length + 1));
+    expect(screen.getByTestId('count-failed').textContent).toBe(String(count('failed') + 1));
+    expect(within(screen.getByRole('status', { name: 'Connection' })).getByText('Connected')).toBeTruthy();
+  });
+
+  it('shows disconnection without stale data, keeps retrying and recovers', async () => {
+    const live = switchable();
+    renderApp({ api: live.api, refreshMs: 20 });
     await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
     fireEvent.click(cards()[0] as HTMLElement);
-    fireEvent.change(screen.getByLabelText('Preview state'), { target: { value: 'disconnected' } });
-    expect((await screen.findByRole('alert')).textContent).toContain('Cannot reach the A2A server');
-    expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull();
+    const panelBefore = screen.getByRole('complementary', { name: 'Session details' });
+    await within(panelBefore).findByRole('list', { name: 'Event timeline' });
+    // Regression: the details panel kept showing older data until its own refresh failed.
+    live.set('list-down');
+    expect((await screen.findAllByRole('alert'))[0]?.textContent).toContain('Cannot reach the A2A server');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(within(panelBefore).queryByRole('list', { name: 'Event timeline' })).toBeNull();
+    live.set('down');
+    expect(cards()).toHaveLength(0);
+    expect(screen.getByTestId('count-working').textContent).toBe('–');
+    expect(within(screen.getByRole('status', { name: 'Connection' })).getByText('Disconnected')).toBeTruthy();
+    const before = live.calls.list;
+    await waitFor(() => expect(live.calls.list).toBeGreaterThan(before + 2));
+    live.set('ok');
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const panel = screen.getByRole('complementary', { name: 'Session details' });
+    await within(panel).findByRole('list', { name: 'Event timeline' });
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  it('reports a rejected token as an authorization error, not a disconnection', async () => {
+    const live = switchable();
+    live.set('unauthorized');
+    renderApp({ api: live.api, refreshMs: 20 });
+    const alert = await screen.findByRole('alert');
+    expect(alert.textContent).toContain('The server rejected the dashboard’s credentials.');
+    expect(alert.textContent).toContain('A2A_DEV_TOKEN');
+    expect(within(screen.getByRole('status', { name: 'Connection' })).getByText('Not authorized')).toBeTruthy();
+    live.set('ok');
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+  });
+
+  it('keeps the selected session and its loaded timeline pages while refreshing', async () => {
+    renderApp({ refreshMs: 20 });
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const index = data.sessions.findIndex((s) => s.event_count > 40);
+    fireEvent.click(cards()[index] as HTMLElement);
+    const panel = screen.getByRole('complementary', { name: 'Session details' });
+    const timeline = await within(panel).findByRole('list', { name: 'Event timeline' });
+    fireEvent.click(within(panel).getByRole('button', { name: 'Load more events' }));
+    await waitFor(() => expect(within(timeline).getAllByRole('listitem')).toHaveLength(40));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(within(timeline).getAllByRole('listitem')).toHaveLength(40);
+    expect(cards()[index]?.getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('indicates truncated results', async () => {
+    const many: SessionView[] = Array.from({ length: 1001 }, (_, i) => ({ ...(data.sessions[0] as SessionView), session_ref: i.toString(16).padStart(64, '0') }));
+    const api = createFixtureApi({ now, data: { ...data, sessions: many } });
+    renderApp({ api });
+    await waitFor(() => expect(cards()).toHaveLength(1000));
+    expect(screen.getByRole('note').textContent).toContain('Results truncated: only the first 1,000 sessions are loaded');
+    expect(screen.getByText('1000+ sessions (truncated)')).toBeTruthy();
+  });
+
+  it('shows no truncation notice for complete results', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    expect(screen.queryByRole('note')).toBeNull();
   });
 });
 

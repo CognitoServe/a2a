@@ -13,9 +13,10 @@ export function Notice({ title, detail, tone = 'neutral', children }: { title: s
 }
 
 export function FailureNotice({ failure }: { failure: Failure }) {
-  return failure.kind === 'disconnected' ? (
-    <Notice tone="problem" title="Cannot reach the A2A server" detail="No status is shown. Agent sessions are unaffected; their status is unknown, not idle." />
-  ) : (
-    <Notice tone="problem" title={ERROR_MESSAGE[failure.code]} detail={`Error code: ${failure.code}`} />
-  );
+  if (failure.kind === 'disconnected') {
+    const what = failure.reason === 'proxy' ? 'the dashboard proxy' : 'the A2A server';
+    return <Notice tone="problem" title={`Cannot reach ${what}`} detail="No status is shown: it is unknown, not idle. Agents are unaffected. Retrying every 2 seconds." />;
+  }
+  const hint = failure.code === 'unauthorized' ? ' Check that the proxy and the server use the same A2A_DEV_TOKEN.' : ' Retrying every 2 seconds.';
+  return <Notice tone="problem" title={ERROR_MESSAGE[failure.code]} detail={`Error code: ${failure.code}.${hint}`} />;
 }

@@ -79,9 +79,10 @@ export interface SessionQuery {
 export type ApiResult<T> =
   | { readonly ok: true; readonly data: T }
   | { readonly ok: false; readonly kind: 'error'; readonly status: number; readonly code: ApiErrorCode }
-  | { readonly ok: false; readonly kind: 'disconnected' };
+  /** `proxy`: the dashboard proxy did not answer; `server`: the proxy could not reach the A2A server. */
+  | { readonly ok: false; readonly kind: 'disconnected'; readonly reason?: 'proxy' | 'server' };
 
-/** The status API as the dashboard uses it. Stage 4.1 has only the fixture implementation. */
+/** The status API as the dashboard uses it: `createHttpApi` (through the local proxy) or, in tests, `createFixtureApi`. */
 export interface StatusApi {
   listSessions(query: SessionQuery): Promise<ApiResult<SessionList>>;
   getSession(sessionRef: string): Promise<ApiResult<SessionDetail>>;

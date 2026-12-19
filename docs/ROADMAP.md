@@ -101,6 +101,10 @@ Stage acceptance criteria:
       session cards, filters, details panel with timeline, loading/empty/disconnected/error states
       (approved; EXP-4.1, D-031).
 
+- [ ] 4.2 Live dashboard integration: local token-holding proxy, 2 s refresh, disconnection, authorization
+      errors and reconnection, truncation notice, local development stack (executed; awaiting external
+      review; EXP-4.2, P-020).
+
 ## Stage 5 — Codex integration (F2)
 - Codex sessions produce the same normalized events and statuses as Claude Code (tests with recorded fixtures).
 - Codex adapter passes the same privacy and failure-isolation suites as Claude Code.

@@ -1037,3 +1037,39 @@ synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, n
 - `npm run build` and `npm run typecheck`: clean. `npm audit`: 0 vulnerabilities.
 - **Not verified:** other browsers, narrow windows (desktop-first; minimum width 1100 px), screen readers
   beyond the accessibility tree, behaviour against the real server.
+
+## EXP-4.2 — Live dashboard integration
+- **Environment:** Windows 11, Node.js v24.5.0, PostgreSQL 18.1 throwaway clusters, Claude Code 2.1.168 and
+  2.1.353 (`-p`, haiku), in-app Chromium browser, 2026-12-19.
+- **Assumptions verified:** `claude --settings <file>` exists in 2.1.168 and 2.1.353, and hooks registered
+  in such a file fire for that invocation (all six expected event types stored for 4/4 real sessions); Node
+  24.5 runs the TypeScript proxy directly (type stripping, no warning). *Unverified:* `--settings` hooks in
+  interactive sessions.
+- **Unit tests [Verified]:** dashboard 45 tests in 4 files: proxy 15 (token added; browser headers dropped;
+  upstream headers dropped; 401/400/404/503 passed through; HEAD; 5 methods and 10 paths refused without an
+  upstream call; 5 foreign `Host` values refused; 4 cross-origin forms refused; overlong query; refused
+  connection, non-JSON and oversized answers mapped to fixed 502s; CSP; 9 traversal/dotfile paths; entry
+  point settings errors without values; loopback URL rules), HTTP client 5, UI 21 (adds refresh, disconnection
+  and recovery, unauthorized, retained timeline pages, truncation), contract 5. Fault injection on the proxy:
+  host check, origin check, traversal check and size cap removed, each caught.
+- **Live driver [Verified]** (`server/test/live/dashboard-live.ts`, production server, reporter, hook
+  launcher and proxy processes; all checks through the proxy): 3 runs (no Claude Code; 2.1.168; 2.1.353), all
+  passed: empty list; synthetic hook sessions shown as Needs approval, Working after a tool failure, and Failed,
+  in attention order; details and timeline; 2 concurrent real sessions per version shown as Ended with all six
+  event types; server killed: proxy 502 `server_unreachable`, hook events during the outage exited 0 and were
+  shown 1.3–3.8 s after restart; PostgreSQL stopped: 503 `storage_unavailable`, recovered in 0.1–0.4 s; proxy
+  with a wrong token: 401 `unauthorized`; foreign `Host`: 421. Leakage: 0 hits for 14–16 terms (token,
+  database password, session IDs, file content, marker, synthetic prompt and path, home, user name) in 15–24
+  proxy answers, the page, process output, reporter files and the 3 bundle files; no environment read or
+  browser storage use in the bundle. User settings unchanged; workspace removed.
+- **Manual check [Verified]:** `dev-stack.js` started in a terminal; a real session with the printed
+  `claude --settings` command appeared live and was shown Ended with its timeline; page under CSP with no
+  console errors; browser storage and cookies empty; only same-origin `/assets` and `/api/v1/sessions...`
+  requests; server process killed: list and panel showed "Cannot reach the A2A server"; Ctrl+C stopped every
+  process and removed the workspace and cluster (0 leftovers).
+- **Bugs found and fixed [Verified]:** (1) after a server outage the details panel kept showing older data
+  for up to one refresh while the list already showed the outage; it now follows the list's failure
+  (regression test fails on the old code). (2) The live driver's bundle check flagged the variable *name*
+  `A2A_DEV_TOKEN` in a UI hint; the check now looks for the token value, environment reads and browser
+  storage instead (driver defect, not a product bug).
+- Server `npm test` 232/232 (189 s, slow disk).

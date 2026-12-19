@@ -526,6 +526,27 @@ is derived on every request from the stored events by the state engine (D-029); 
   (index `events_session_observed_idx`). Adequate for development volumes only; retention (carried forward)
   and Stage 4 must bound it.
 
+## Dashboard proxy and live data (Stage 4.2, P-020 proposed)
+- **Proxy** (`dashboard/proxy/`, Node built-ins only, run with Node's type stripping): serves `dist/` and
+  forwards `GET`/`HEAD` `/api/v1/sessions`, `/api/v1/sessions/<64 hex>` and `.../events` to the server's
+  `/v1/...` with the query unchanged, adding `Authorization: Bearer <A2A_DEV_TOKEN>`. Nothing else from the
+  browser request is forwarded (no cookies, no `Authorization`); upstream headers are dropped; answers must be
+  JSON and at most 2 MiB. Binds 127.0.0.1; refuses a `Host` other than its own loopback name and port (421,
+  DNS rebinding) and API requests from another origin (`Origin`, `Sec-Fetch-Site`; 403). Fixed errors:
+  502 `server_unreachable` (connection refused or 5 s timeout), 502 `bad_gateway`, 404, 405, 400. Static
+  files: no dotfiles, no path outside `dist/`; HTML carries a CSP (`default-src 'self'`, `connect-src 'self'`,
+  `frame-ancestors 'none'`). Token read once from the environment, then deleted from it; never logged.
+- **Client** (`src/api/http-api.ts`): same-origin `fetch` with `credentials: 'omit'`, `cache: 'no-store'`;
+  network failure = disconnected (proxy), 502 `server_unreachable` = disconnected (server), other errors by
+  fixed code; malformed answers are errors, never rendered.
+- **Refresh:** sessions, and the selected session with its loaded timeline pages, every 2 s; the next
+  refresh starts after the previous one ends. A failed refresh clears the data (status unknown, not stale)
+  and retrying continues, so the view recovers by itself. Sidebar shows Connected / Disconnected / Not
+  authorized / Server error with the last update time.
+- **Truncation:** more than 1,000 sessions shows a notice and "1000+ sessions (truncated)".
+- **Local stack** (`server/scripts/dev-stack.ts`, `docs/DEVELOPMENT.md`): throwaway cluster, server,
+  reporter and proxy with a random token; hooks applied per invocation with `claude --settings <file>`.
+
 ## Dashboard (Stage 4.1, D-031)
 `dashboard/`: React 19, TypeScript, Vite 8, Tailwind CSS 4; tests with Vitest, Testing Library and jsdom.
 Startup instructions in `dashboard/README.md`.

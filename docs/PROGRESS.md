@@ -35,6 +35,7 @@ Last updated: 2026-12-19
 | Stage 3.1 agent state engine | **Approved and complete** (EXP-3.1; D-029; server 206/206 tests; 6/6 injected faults caught) |
 | Stage 3.2 agent status API | **Approved and complete** (EXP-3.2; D-030 with correction: Your turn is not an attention status; server 232/232 tests; 1 bug fixed) |
 | Stage 4.1 dashboard foundation | **Approved and complete** (EXP-4.1; D-031; dashboard 21/21 tests; 3 bugs fixed; fixtures only, not connected) |
+| Stage 4.2 live dashboard integration | **Executed — awaiting external review** (EXP-4.2; P-020; dashboard 45/45, server 232/232, reporter 576/576 tests; 3 live runs passed; 1 bug fixed) |
 | Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stages 2.1–2.2): health check and authenticated batch ingestion on loopback, stored in PostgreSQL in one transaction per batch with versioned migrations and idempotent deduplication. Reporter-to-server delivery (Stage 2.3): background sender in the reporter process, loopback HTTP with the development token. No permanent hook registration or retention cleanup |
 
 ## Open verification items
@@ -508,5 +509,21 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **Limitations:** not connected; at most 1,000 sessions loaded; status filter applied client-side; preview
   selector is development-only; desktop widths only.
 
+## Stage 4.2 verification (2026-12-19)
+- Stage 4.1 approval recorded (P-019 → D-031) and committed with the Stage 4.1 code as `c07e666`.
+- Dashboard connected to the real API through a local token-holding proxy (`dashboard/proxy/`, P-020); 2 s
+  refresh of sessions and of the selected session's timeline; disconnected / not authorized / server error
+  states with automatic recovery; truncation notice. Fixtures remain for tests only; the preview-state
+  selector was removed.
+- Local stack: `server/scripts/dev-stack.ts`, instructions in `docs/DEVELOPMENT.md`; hooks only per
+  invocation via `claude --settings` (nothing registered permanently).
+- Live driver `server/test/live/dashboard-live.ts`: 3 runs passed (EXP-4.2), real PostgreSQL, production
+  reporter and hook launcher, Claude Code 2.1.168 and 2.1.353.
+- Tests: dashboard 45/45, server 232/232, reporter 576/576 (420 s, slow disk).
+- **Bug fixed:** details panel showed older data during an outage until its own refresh (regression test).
+- Security review not run (excluded for this session since Stage 1.6.1).
+- **Limitations:** any local process or user can read sessions through 127.0.0.1:8788 (development only);
+  every refresh re-derives all sessions; `--settings` hooks unverified in interactive mode; Windows only.
+
 ## Next step
-Stage 4.2 (live dashboard integration) approved; in progress.
+External review of Stage 4.2 and P-020. No further stage is approved.

@@ -7,12 +7,14 @@ export function Filters({
   provider,
   status,
   shown,
+  truncated,
   onProvider,
   onStatus,
 }: {
   provider: Provider | undefined;
   status: SessionStatus | undefined;
   shown: number | undefined;
+  truncated: boolean;
   onProvider: (provider: Provider | undefined) => void;
   onStatus: (status: SessionStatus | undefined) => void;
 }) {
@@ -45,7 +47,7 @@ export function Filters({
           Clear filters
         </button>
       )}
-      <span className="ml-auto text-zinc-500 tabular-nums">{shown === undefined ? '' : `${shown} ${shown === 1 ? 'session' : 'sessions'}`}</span>
+      <span className="ml-auto text-zinc-500 tabular-nums">{shown === undefined ? '' : `${shown}${truncated ? '+' : ''} ${shown === 1 && !truncated ? 'session' : 'sessions'}${truncated ? ' (truncated)' : ''}`}</span>
     </div>
   );
 }
