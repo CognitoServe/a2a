@@ -661,3 +661,73 @@ atomic commit, and `lstat`/`nlink` checks. Each check is exercised by the Stage 
 ### Conclusion
 Records are published with `link` from a private temporary file; the ACL check of several paths uses one
 PowerShell call. Behaviour on other file systems (FAT, network shares) was not tested.
+
+---
+
+## EXP-1.5.1 — Named pipe access control for the reporter IPC
+- **Objective:** Before relying on a Windows named pipe, determine its default access, whether it can be
+  restricted to the current user from Node.js without a native module, and whether the restriction holds.
+- **Environment:** Windows 11, Node.js v24.5.0 (`net` server on `\\.\pipe\...`), Windows PowerShell 5.1
+  (.NET `NamedPipeClientStream`, `PipeSecurity`), standard (non-elevated) user, 2026-12-19. Scratch scripts
+  only; user SID masked as `<user>`.
+
+### Results [Verified]
+- **Default DACL is not owner-only:** `O:<user>D:(A;;FR;;;WD)(A;;FR;;;AN)(A;;FA;;;SY)(A;;FA;;;BA)(A;;FA;;;<user>)`
+  — Everyone and Anonymous read, SYSTEM and Administrators full control. No `P` flag.
+- **Simulated other user:** a restricted token whose restricting SIDs are Everyone, Users, Authenticated
+  Users and INTERACTIVE (the groups any other local interactive user holds), without the user's SID or logon
+  SID, impersonated in PowerShell: against the default DACL it **opened the pipe for reading** (`In`);
+  `InOut` and `Out` were denied.
+- **Restriction from outside Node:** a client connection opened with `ReadData, ReadPermissions,
+  ChangePermissions` can replace the DACL (`SetAccessControl`); the result read over a new connection was
+  `O:<user>D:P(A;;0x1f019f;;;<user>)`. (.NET requires a data right in addition to the permission rights.)
+- **Applies to all instances:** after 12 sequential and 20 parallel connections (new instances created by
+  libuv), the DACL read back was unchanged; the simulated other user was then denied `InOut`, `In` and `Out`.
+- **Enforced on connect:** with a DACL granting only SYSTEM, a Node.js client got `EPERM`.
+- **Exclusive name:** a second `net` server on the same pipe name failed with `EADDRINUSE` (libuv creates
+  the first instance exclusively), so one reporter per root is enforced by the OS.
+- **Implementation findings (Stage 1.5.1 tests):** connections made while the event loop is blocked
+  (`spawnSync`) are delivered only afterwards, so the DACL check runs asynchronously; a pipe name can still
+  be taken (`EADDRINUSE`) for ~100 ms after its server has closed, so `listen` retries briefly.
+
+### Not tested
+A real second local account (would require creating an account), elevated (administrator-token) reporters
+and clients, remote (`\\server\pipe`) access, and low-integrity clients.
+
+---
+
+## EXP-1.5.2 — Remote access to the reporter pipe and effective permissions
+- **Objective:** Determine whether the Stage 1.5.1 pipe is reachable over SMB, whether a Deny NETWORK entry
+  stops it, and how to verify that without a second machine.
+- **Environment:** as EXP-1.5.1, 2026-12-19; Server (`LanmanServer`) and Workstation services running; a
+  Microsoft account (`CloudAP` authentication). Scratch scripts only.
+
+### Results [Verified]
+- **SMB loopback reaches the pipe:** a Node.js client connected through `\\127.0.0.1\pipe\…`, `\\localhost\…`
+  and `\\<host>\…` under the default DACL, under the owner-only DACL, and under owner-only + Deny NETWORK.
+- **Loopback is not a remote test:** a PowerShell pipe server impersonating its client saw the same token
+  for the local and the SMB loopback path: `network=False`, `interactive=True`, `auth=CloudAP`. Same-machine
+  SMB reuses the caller's interactive logon, so loopback cannot show whether remote logons are refused.
+- **Effective rights** (Windows AuthZ, `AuthzAccessCheck` with `MAXIMUM_ALLOWED`, on the pipe's actual
+  security descriptor, for synthetic principals: this user / another user × local (INTERACTIVE) / remote
+  (NETWORK) groups):
+
+  | DACL | user, local | user, NETWORK | other, local | other, NETWORK |
+  |---|---|---|---|---|
+  | Node.js default | `0x1f01ff` | `0x1f01ff` | `0x120089` (read) | `0x120089` |
+  | owner-only (Stage 1.5.1) | `0x1f019f` | `0x1f019f` | `0` | `0` |
+  | + Deny NETWORK | `0x1f019f` | `0x60000` | `0` | `0` |
+  | + Deny NETWORK + OWNER RIGHTS read-permissions (Stage 1.5.2) | `0x1f019f` | `0` | `0` | `0` |
+
+  The owner-only DACL gave a remote logon of the user full access. Deny NETWORK alone still left the owner's
+  implicit READ_CONTROL and WRITE_DAC (`0x60000`), with which the DACL could be rewritten; an OWNER RIGHTS
+  (`S-1-3-4`) entry removes them. SDDL as written by .NET:
+  `D:P(D;;0x1f019f;;;NU)(A;;0x120000;;;OW)(A;;0x1f019f;;;<user>)`. New pipe instances are still created
+  (concurrency tests pass).
+- **Default-DACL window:** `restrictPipe` took 393–420 ms in 5 runs (PowerShell start-up dominates); before
+  Stage 1.5.2 the window also included a synchronous ACL check (~0.35–0.7 s).
+
+### Not tested
+A connection from another host (none available): the protection relies on network logons carrying the
+NETWORK SID [Documented, not verified here]. Local processes whose tokens carry NETWORK (possibly OpenSSH
+sessions) would also be refused [Unverified].

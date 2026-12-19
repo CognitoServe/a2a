@@ -120,7 +120,7 @@ interface ChildLine {
   outcome: string;
 }
 
-function runChild(args: string[]): { done: Promise<ChildLine[]>; kill: () => void } {
+function runChild(args: string[]): { done: Promise<ChildLine[]>; started: Promise<void>; kill: () => void } {
   const child = spawn(process.execPath, [CHILD, ...args], {
     env: { ...process.env, A2A_QUEUE_CHILD: '1' },
     stdio: ['ignore', 'pipe', 'ignore'],
@@ -128,6 +128,11 @@ function runChild(args: string[]): { done: Promise<ChildLine[]>; kill: () => voi
   });
   let stdout = '';
   child.stdout.on('data', (chunk: Buffer) => (stdout += chunk.toString('utf8')));
+  /** Resolves at the child's first output (its first enqueue result) or when it exits. */
+  const started = new Promise<void>((resolve) => {
+    child.stdout.once('data', () => resolve());
+    child.on('close', () => resolve());
+  });
   const done = new Promise<ChildLine[]>((resolve) =>
     child.on('close', () =>
       resolve(
@@ -141,7 +146,7 @@ function runChild(args: string[]): { done: Promise<ChildLine[]>; kill: () => voi
       ),
     ),
   );
-  return { done, kill: () => child.kill() };
+  return { done, started, kill: () => child.kill() };
 }
 
 function withSpawnSync(replacement: unknown, fn: () => void): void {
@@ -468,10 +473,12 @@ describe('event queue on Windows', { skip: !WINDOWS }, () => {
   describe('process interruption during writes', () => {
     it('never leaves a partial or corrupt record when a writer is killed', async () => {
       let reported = 0;
-      for (const delay of [100, 250, 400, 600, 800]) {
+      // Delays count from the writer's first write, so start-up time under load cannot make it a no-op.
+      for (const delay of [0, 5, 50, 150, 400]) {
         const root = freshRoot();
         open(root);
         const writer = runChild([root, 'loop', '-', '-']);
+        await writer.started;
         await new Promise((resolve) => setTimeout(resolve, delay));
         writer.kill();
         const lines = await writer.done;

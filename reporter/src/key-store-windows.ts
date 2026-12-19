@@ -1,5 +1,5 @@
 /**
- * Windows access protection for the session key store.
+ * Windows access protection for A2A's local storage and IPC (key store, event queue, reporter pipe).
  *
  * Windows ignores POSIX modes (`mkdir(..., { mode: 0o700 })` keeps the inherited ACL), so the key directory
  * gets an explicit DACL: owner = current user, inheritance removed, one Allow entry for the current user.
@@ -10,7 +10,7 @@
  * Nothing here sees key material. Failures return `false` / `'failed'` and never carry messages.
  */
 
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { isAbsolute, join } from 'node:path';
 
 /** Platform-specific protection of A2A's local storage (key store, event queue). */
@@ -27,6 +27,15 @@ export interface StorageProtection {
    * directories inside it) are owned by, and accessible only to, the current user. One check for all.
    */
   verifyAll(directory: string, contents: readonly string[]): 'ok' | 'insecure' | 'failed';
+  /**
+   * Replaces the DACL of a named pipe this process is serving with a Deny entry for NETWORK (remote logons)
+   * followed by one Allow entry for the current user (inheritance removed), then reads it back over a second
+   * connection; `true` only if it is exactly that (`isRestrictedPipeSddl`). The pipe's default DACL grants
+   * Everyone and Anonymous read access (EXP-1.5.1), and the user's own Allow entry also matches the user's
+   * remote (SMB) logons (EXP-1.5.2), so neither is relied on.
+   * Asynchronous, so that the server keeps handling (and can tell apart) the check's own two connections.
+   */
+  restrictPipe(pipeName: string): Promise<boolean>;
 }
 
 const POWERSHELL_TIMEOUT_MS = 15_000;
@@ -54,7 +63,39 @@ const INSPECT_SCRIPT = [
   '[Console]::Out.Write((ConvertTo-Json -InputObject @{ user = $user; dir = $dir; paths = $paths } -Compress))',
 ].join('; ');
 
+// Two client connections: one replaces the DACL, a second one reads the result independently.
+const RESTRICT_PIPE_SCRIPT = [
+  "$ErrorActionPreference = 'Stop'",
+  'Add-Type -AssemblyName System.Core',
+  '$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User',
+  "function Open-A2APipe($rights) { $p = New-Object System.IO.Pipes.NamedPipeClientStream('.', $env:A2A_PIPE_NAME, [System.IO.Pipes.PipeAccessRights]$rights, 'None', 'Identification', 'None'); $p.Connect(5000); return $p }",
+  "$p = Open-A2APipe 'ReadData, ReadPermissions, ChangePermissions'",
+  '$sd = New-Object System.IO.Pipes.PipeSecurity',
+  '$sd.SetAccessRuleProtection($true, $false)',
+  "$network = New-Object System.Security.Principal.SecurityIdentifier('S-1-5-2')",
+  "$sd.AddAccessRule((New-Object System.IO.Pipes.PipeAccessRule($network, 'FullControl', 'Deny')))",
+  "$sd.AddAccessRule((New-Object System.IO.Pipes.PipeAccessRule($user, 'FullControl', 'Allow')))",
+  // An OWNER RIGHTS entry replaces the owner's implicit READ_CONTROL and WRITE_DAC, which Windows would
+  // otherwise grant even to the owner's NETWORK logons despite the Deny entry (EXP-1.5.2).
+  "$ownerRights = New-Object System.Security.Principal.SecurityIdentifier('S-1-3-4')",
+  "$sd.AddAccessRule((New-Object System.IO.Pipes.PipeAccessRule($ownerRights, 'ReadPermissions', 'Allow')))",
+  'try { $p.SetAccessControl($sd) } finally { $p.Dispose() }',
+  "$q = Open-A2APipe 'ReadData, ReadPermissions'",
+  "try { $sddl = $q.GetAccessControl().GetSecurityDescriptorSddlForm('Owner, Group, Access') } finally { $q.Dispose() }",
+  '[Console]::Out.Write((@{ user = $user.Value; dir = $sddl } | ConvertTo-Json -Compress))',
+].join('; ');
+
+const PIPE_NAME = /^a2a-reporter-[0-9a-f]{32}$/;
+
 export const windowsProtection: StorageProtection = {
+  async restrictPipe(pipeName) {
+    if (!PIPE_NAME.test(pipeName)) {
+      return false;
+    }
+    const report = parseReport(await runPowerShellAsync(RESTRICT_PIPE_SCRIPT, { A2A_PIPE_NAME: pipeName }));
+    return report !== undefined && isRestrictedPipeSddl(report.dir, report.user);
+  },
+
   restrictDirectory(directory) {
     const report = parseReport(runPowerShell(RESTRICT_SCRIPT, { A2A_KEY_STORE_DIR: directory }));
     return report !== undefined && isOwnerOnlySddl(report.dir, report.user, true);
@@ -113,6 +154,40 @@ function parseReport(output: string | undefined): AclReport | undefined {
 }
 
 /** Returns stdout of a successful run, or `undefined` on any failure. Never throws. */
+/** As `runPowerShell`, without blocking the event loop. Never rejects. */
+function runPowerShellAsync(script: string, variables: Record<string, string>): Promise<string | undefined> {
+  return new Promise((resolve) => {
+    try {
+      const systemRoot = process.env['SystemRoot'];
+      if (systemRoot === undefined || !isAbsolute(systemRoot)) {
+        resolve(undefined);
+        return;
+      }
+      const executable = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+      const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
+        env: { ...process.env, ...variables },
+        stdio: ['ignore', 'pipe', 'ignore'],
+        timeout: POWERSHELL_TIMEOUT_MS,
+        windowsHide: true,
+      });
+      let output = '';
+      let overflow = false;
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', (chunk: string) => {
+        output += chunk;
+        if (output.length > MAX_OUTPUT_BYTES) {
+          overflow = true;
+          child.kill();
+        }
+      });
+      child.on('error', () => resolve(undefined));
+      child.on('close', (code) => resolve(code === 0 && !overflow ? output : undefined));
+    } catch {
+      resolve(undefined);
+    }
+  });
+}
+
 function runPowerShell(script: string, variables: Record<string, string>): string | undefined {
   try {
     const systemRoot = process.env['SystemRoot'];
@@ -147,6 +222,22 @@ function isUserSid(value: string): boolean {
  * or null DACL (`NO_ACCESS_CONTROL`) and object-specific or conditional entries are rejected. With
  * `requireProtected`, the DACL must not inherit from its parent (`P` flag).
  */
+/**
+ * `true` only if the pipe is owned by `userSid` and its DACL is exactly: protected; Deny NETWORK full control;
+ * Allow OWNER RIGHTS read-permissions; Allow `userSid` full control. Windows evaluates entries in order, so a
+ * token holding the NETWORK SID gets nothing, and because an OWNER RIGHTS entry exists the owner's implicit
+ * READ_CONTROL / WRITE_DAC are not granted outside the entries (EXP-1.5.2: effective rights checked by AuthZ).
+ */
+export function isRestrictedPipeSddl(sddl: string, userSid: string): boolean {
+  const match = /^O:([^:()]+)G:([^:()]+)(D:.*)$/.exec(sddl);
+  return (
+    isUserSid(userSid) &&
+    match !== null &&
+    match[1] === userSid &&
+    match[3] === `D:P(D;;0x1f019f;;;NU)(A;;0x120000;;;OW)(A;;0x1f019f;;;${userSid})`
+  );
+}
+
 export function isOwnerOnlySddl(sddl: string, userSid: string, requireProtected: boolean): boolean {
   const match = SDDL.exec(sddl);
   if (match === null) {

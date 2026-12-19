@@ -37,6 +37,11 @@ Steps:
       (approved).
 - [x] 1.4.2 Durable local event queue: atomic one-file-per-event records, batch read, explicit
       acknowledgement, quarantine, bounded storage (approved).
+- [x] 1.5.1 Persistent local reporter process: key and queue loaded once, owner-restricted named pipe,
+      mutual authentication, R8 counters (approved with documented limitations).
+- [x] 1.5.2 IPC security remediation: Deny NETWORK and OWNER RIGHTS pipe DACL, restriction right after
+      listen, client argument validation (approved with documented limitations).
+- [ ] 1.5.3 Lightweight hook entry point (in progress).
 
 Stage acceptance criteria:
 - One command installs the reporter; one command uninstalls it and leaves no hooks, files or settings behind (verified on a clean machine).

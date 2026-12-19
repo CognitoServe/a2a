@@ -279,6 +279,36 @@ Proposed technology choices are never recorded as Accepted.
   manually and count towards the bound.
 - **Status:** Accepted (externally approved with Stage 1.4.2; formerly P-009).
 
+## D-021 — Persistent reporter process with an owner-restricted named pipe (Stage 1.5.1)
+- **Context:** Loading the key and opening the queue in every hook process costs ~0.7 s of PowerShell ACL
+  checks per hook (Stages 1.4.1, 1.4.2). A long-lived process can do this once.
+- **Decision:** one reporter process per A2A root that loads the key and opens the queue once and
+  accepts event metadata over `\\.\pipe\a2a-reporter-<hash of root>`. Immediately after listening, the
+  pipe's default DACL is replaced with Deny NETWORK, an OWNER RIGHTS read-permissions entry and one Allow
+  entry for the current user, and verified exactly (EXP-1.5.1, EXP-1.5.2; amended by Stage 1.5.2); start-up
+  fails closed otherwise, and connections made before ready are closed. Each connection is mutually authenticated with a per-run secret kept in the owner-only
+  `<root>\reporter\` directory (HMAC over both nonces, distinct server and client labels), and the client
+  sends data only after the server's proof. Requests carry exactly `hook_event_name` and `session_id`
+  (bounded 1 KiB frames, one request per connection) and are normalized and stored by the existing modules.
+  Rejections are counted per fixed reason and saved to `counters.json` (R8, reporter side).
+- **Reasoning:** Named pipes are local-only and ACL-controlled; Node.js cannot set a pipe's security
+  descriptor, but a client connection with `ChangePermissions` can, and the result is checkable. The DACL
+  stops other users; the secret additionally stops a process that occupies the pipe name (possible after a
+  crash, since the name is predictable) from receiving session IDs, and costs no PowerShell call per hook.
+  Sending only the two allow-listed fields keeps raw payloads out of IPC. Exclusive pipe creation gives
+  single-instance operation without a lock file.
+- **Alternatives:** TCP on localhost (reachable by every local user; needs its own authentication);
+  per-hook key and queue access (~0.7 s per hook); relying on the default pipe DACL (Everyone read);
+  a random pipe name per run (squatting before start still possible, discovery file needed anyway); a
+  native addon to set the security descriptor at creation (dependency); DACL only, without the secret
+  (no protection against a name squatter).
+- **Trade-offs:** The DACL is replaced a moment after the pipe is created; until then the default DACL
+  applies, but no secret exists and requests are refused. Start-up takes ~2.2 s (3.9 s on first run). A crashed reporter must
+  be restarted by something (no supervisor yet), and its pipe name can be occupied by another user's
+  process while it is down (denial of service; no data is disclosed). Counters can lose ~1 s on a crash.
+  Administrators and SYSTEM can still read the secret file. Windows only.
+- **Status:** Accepted (externally approved with Stages 1.5.1 and 1.5.2; formerly P-010).
+
 ---
 
 ## Proposed (not approved)

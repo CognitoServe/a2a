@@ -23,7 +23,10 @@ Last updated: 2026-12-19
 | Stage 1.3 Claude Code event normalization | **Approved and complete** (EXP-1.3; 342/342 tests; D-018) |
 | Stage 1.4.1 persistent session key storage | **Approved and complete** (EXP-1.4.1; 407/407 tests; D-019; Windows only) |
 | Stage 1.4.2 durable local event queue | **Approved and complete** (EXP-1.4.2; 471/471 tests; D-020; Windows only) |
-| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage and durable local event queue (Windows). No networking, background workers or hook registration |
+| Stage 1.5.1 persistent local reporter process | **Approved and complete** with documented limitations (EXP-1.5.1; 502/502 tests; D-021; Windows only; security review PASS WITH CONDITIONS) |
+| Stage 1.5.2 IPC security remediation (F1–F3) | **Approved and complete** with documented limitations (EXP-1.5.2; 507/507 tests; D-021 amended; security review PASS WITH CONDITIONS: remote-host test outstanding) |
+| Stage 1.5.3 lightweight hook entry point | **In progress** |
+| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue and a persistent reporter process with owner-restricted named-pipe IPC (Windows). No hook registration, remote networking or server components |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
@@ -56,6 +59,31 @@ Last updated: 2026-12-19
   deleted just before a power loss may be lost or reappear; ordering by `observed_at` only; durable drop
   accounting (R8) not implemented; quarantined records are never cleaned up automatically; non-NTFS and
   network file systems untested; ~0.35 s ACL check per open.
+- Reporter process (Stage 1.5.1): Windows only; no supervisor (a crashed reporter stays down until started
+  again); start-up ~2.2 s (3.9 s first run); a pre-start squatter on the predictable pipe name prevents
+  start-up (denial of service, no disclosure); counters may lose ~1 s on a crash; events a hook cannot deliver
+  because no reporter is reachable are not counted (R8 client side); untested: a real second account,
+  elevated processes, remote (SMB) pipe clients, low-integrity clients; graceful stop by console signal not
+  exercised by tests (`close()` is).
+- Security review of Stage 1.5.1: PASS WITH CONDITIONS; conditions F1–F3 remediated in Stage 1.5.2. Info
+  findings F4–F8 remain (F4: the client builds a frame before checking its size).
+- Residual IPC risks after Stage 1.5.2 (its security review: PASS WITH CONDITIONS, no Critical/High/Medium):
+  R1 no connection from another host was attempted — remote refusal rests on the NETWORK SID in network
+  logons [Documented] and on AuthZ effective rights [Verified]; SMB loopback is not a remote test; R2 local
+  processes whose token carries NETWORK (possibly OpenSSH sessions) cannot reach the reporter [Unverified];
+  R3 the exact SDDL match fails closed if .NET ever renders the DACL differently; R4 the default DACL still
+  applies for ~0.4 s at start-up (read-only handles get no data and are closed at ready; denial of service
+  possible); R5 a pre-restriction connection delivered after ready would be served as read-only [Unverified,
+  harmless].
+
+## Issue log
+- **I-001 (open) — Unexplained concurrency test failures under load (Stage 1.5.1, 2026-12-19).** In one full
+  reporter-suite run (307 s instead of the usual ~130 s) "accepts 60 simultaneous in-process requests" (19.9 s)
+  and "accepts events from 8 client processes at once" (50.7 s) failed; the run's failure details were lost
+  when the hung test process (a separate, fixed bug) was stopped. The code then still ran the pipe DACL check
+  with `spawnSync`. Not reproduced since: 0 failures in 3 later full runs and 2 extra reporter-suite runs in
+  Stage 1.5.1 and 3 full runs in Stage 1.5.2. Cause not determined (machine load suspected, unverified).
+  Action: re-run concurrency tests under deliberate load before relying on the throughput figures.
 
 ## Stage 1.1 verification (2026-12-18)
 - `npm test` (clean build with `tsc`, then `node --test`): 105 tests, 9 suites, 105 pass, 0 fail.
@@ -156,5 +184,55 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   → 2; reading deletes records → 6; no duplicate pre-check → 2.
 - Afterwards: no test temp directories, child or PowerShell processes, or `%USERPROFILE%\.a2a` remained.
 
+## Stage 1.5.1 verification (2026-12-19)
+- Git checkpoint for approved Stage 1.4.2: staged content inspected (only a synthetic test token matched
+  secret patterns; no real SID, user name or package ID); committed `a3a6dd6` (Stage 1.4.2 code, tests, docs
+  and approval record, P-009 → D-020). Stage 1.5.1 changes are not committed.
+- EXP-1.5.1 (named pipe access control) recorded in `docs/EXPERIMENTS.md`.
+- `npm test`: 502 tests, 84 suites, 502 pass, 0 fail, 0 skipped (~163 s). `npm run typecheck`: no errors.
+  Per file: `reporter` 31 (new); `event-queue` 64, `key-store` 65, `validate` 100, `claude-code` 25,
+  `claude-code-hook` 121, `input` 54, `session-key` 21, `session-ref` 21 (unchanged counts).
+- Not first-time green: the reporter suite failed while being built — tests above the default connection
+  limit, a late-delivered DACL-check connection counted, a stale `spawnSync` mock that left a reporter
+  running (hang). One code bug was found by re-reading (a failed start-up overwrote saved counters), fixed and
+  covered by a test. In one full run, before the DACL check was made asynchronous, the concurrency tests
+  failed under load (cause not determined; not reproduced in 3 later full and 2 extra reporter-suite runs).
+- One approved test changed: the Stage 1.4.2 writer-kill test failed once under the heavier parallel load
+  (its writers had not started within 800 ms, so its "made progress" precondition failed; integrity
+  assertions passed). It now times kills from each writer's first write; no source change.
+- Security evidence: pipe DACL read independently as `O:<user>G:...D:P(A;;0x1f019f;;;<user>)`; a restricted
+  token holding only the groups another user would hold was refused in every mode (and, as a control, could
+  read a default-DACL pipe); an impostor on the pipe name received only the hello in 4 behaviours; wrong,
+  reflected and foreign proofs → `unauthorized`; raw-payload fields → `malformed_request`; nothing persisted
+  for any rejected request; no session ID, payload secret, key material or IPC secret in stored files (other
+  than the secret file), results or process output.
+- Fault injection into the compiled reporter (each restored; 31/31 afterwards): pipe never restricted → 2
+  failing tests; client sends before verifying the server → 1; server skips client proof → 1; server accepts
+  extra fields → 1; counters not saved at shutdown → 1; failed start overwrites counters → 1; secret written
+  before the pipe is restricted → 1. (Two of these were initially undetected; tests were added.)
+- Crash: reporter killed under load from 4 clients → every acknowledged event stored (stored ≤ acknowledged
+  + 4), pipe gone, clients `unavailable`, restart with a fresh secret and persisted counters.
+- Afterwards: no test or probe temp directories, child or PowerShell processes, `a2a-` pipes or
+  `%USERPROFILE%\.a2a` remained. The scratchpad was found deleted mid-stage (not by these tests); experiment
+  scripts were lost after their results were recorded.
+
+## Stage 1.5.2 verification (2026-12-19)
+- F1: pipe DACL now Deny NETWORK + OWNER RIGHTS read-permissions + user (exact SDDL check). Tests: exact DACL
+  read independently; AuthZ effective rights (user/NETWORK 0, others 0, user/local 0x1f019f) against a
+  default-DACL control; 11 SDDL predicate cases. EXP-1.5.2 recorded. Found during the stage: Deny NETWORK
+  alone left the owner's implicit rights (0x60000) to a remote logon; fixed with OWNER RIGHTS.
+- F2: restriction moved directly after `listen`; connections made before ready are closed at ready. Tests:
+  no counters or secret exist when the check runs; with the check delayed 1.5 s, a hello during start-up got
+  `unavailable`, an idle start-up connection was closed at ready (not by the 10 s timeout), nothing counted.
+- F3: client option validation and no-reject wrappers. Test: 11 bad options × 2 functions and 4 bad metadata
+  values → `invalid_argument`, none rejected.
+- `npm test`: 507 tests, 84 suites, 507 pass, 0 fail (reporter 36, +5); repeated reporter suite 36/36.
+- Fault injection (each restored): no Deny NETWORK/OWNER RIGHTS with the old owner-only check → 2 failing;
+  no OWNER RIGHTS only → 2; counters written before restriction → 1; start-up connections kept → 1; hello
+  served before ready → 1; client root type unchecked → 1.
+- Security review (read-only): PASS WITH CONDITIONS (condition: remote-host test when a second machine is
+  available). No dependencies added. Documentation of this stage was written at the start of Stage 1.5.3
+  (it had been omitted at the end of Stage 1.5.2).
+
 ## Next step
-Stage 1.5.1 (persistent local reporter process) is approved and in progress.
+Stage 1.5.3 (lightweight hook entry point) is approved and in progress.

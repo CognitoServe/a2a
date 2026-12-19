@@ -43,7 +43,7 @@ payloads never reach disk or network.
 | Team permissions | Teams, invitation links, member removal, admin/member roles, sharing levels (F16–F18). | Enforced server-side on every query, in addition to local enforcement. |
 | Alert engine | Alerts for excessive approval wait, failure or lost contact, potential overlapping file modifications (F19–F21) to Slack or Discord. | Observational only; no actions on agents. |
 
-## Reporter implementation (Stages 1.1–1.4.2)
+## Reporter implementation (Stages 1.1–1.5.1)
 
 Repository layout (one Git repository; reporter is a self-contained npm package):
 
@@ -56,8 +56,12 @@ reporter/
   src/session-key.ts           session key generation and import (no storage)
   src/session-ref.ts           session_ref derivation (HMAC-SHA256)
   src/key-store.ts             persistent session key storage (portable logic, Stage 1.4.1)
-  src/key-store-windows.ts     Windows owner-only ACL protection (key store and event queue)
+  src/key-store-windows.ts     Windows owner-only ACL protection (key store, event queue, reporter pipe)
   src/event-queue.ts           durable local event queue (Stage 1.4.2)
+  src/ipc.ts                   reporter IPC: pipe name, framing, mutual HMAC proofs (Stage 1.5.1)
+  src/reporter.ts              persistent reporter process: start-up, request handling, R8 counters
+  src/reporter-client.ts       client used by tests (and later by the hook entry point)
+  src/reporter-main.ts         reporter process entry point
   src/providers/claude-code.ts Claude Code hook event names → normalized event types
   src/providers/claude-code-hook.ts  raw Claude Code hook input → normalized event (allow-list, fail closed)
   test/                        node:test suites, compiled with the sources to dist/
@@ -256,6 +260,62 @@ handle with `enqueue`, `readBatch`, `acknowledge` and `status`, or a code. One f
   `verification_failed`, `storage_unavailable`, `invalid_event`, `queue_full`, `write_failed`,
   `read_failed`, `delete_failed`, `internal_error` — never paths, input values or system messages.
 
+### Persistent reporter process (Stages 1.5.1–1.5.2, D-021)
+`node dist/src/reporter-main.js` (or `startReporter()`) runs one long-lived reporter per A2A root.
+
+```
+<root>\reporter\              owner-only, created atomically like the queue
+<root>\reporter\ipc-secret    per-run 32-byte secret (hex); rewritten at start, removed at graceful stop
+<root>\reporter\counters.json R8 counters, saved atomically
+\\.\pipe\a2a-reporter-<32 hex of SHA-256(root)>   IPC endpoint (name reveals no user or path)
+```
+
+- **Start-up (fail closed at every step):** load the session key once (`key_store_failed`); open the queue
+  once (`queue_failed`); open the reporter directory (`storage_failed`); listen on the pipe — a second
+  reporter for the same root gets `already_running` (exclusive first instance, EXP-1.5.1); **immediately**
+  replace the pipe's DACL and read it back over a second connection (`ipc_insecure`; Stage 1.5.2, F2);
+  remove a crashed run's stale secret; load and save the counters and verify the directory is owner-only
+  (`storage_failed`); write the secret and verify it is owner-only (`storage_failed`); then close every
+  connection made so far, and only then serve requests. Any failure after listening closes the pipe and
+  leaves the saved counters untouched. Measured: 3.9 s on first run, 2.2 s on restart (6–9 PowerShell calls).
+- **Why the DACL is replaced:** a Node.js pipe gets Windows' default pipe DACL, which grants Everyone and
+  Anonymous read access, and a principal without the user's SID could open it for reading (EXP-1.5.1). After
+  replacement that principal is refused in every mode. The change applies to all instances of the pipe.
+  The default DACL applies only while the restricting PowerShell runs (~0.4 s, EXP-1.5.2); requests are
+  refused until ready, and connections made in that window are closed at ready.
+- **Pipe DACL (Stage 1.5.2, F1):** exactly `D:P(D;;0x1f019f;;;NU)(A;;0x120000;;;OW)(A;;0x1f019f;;;<user>)`,
+  owner = user (`isRestrictedPipeSddl`). Deny NETWORK first refuses remote (SMB) logons, including the
+  user's own; the OWNER RIGHTS entry removes the owner's implicit READ_CONTROL/WRITE_DAC, which Windows
+  otherwise grants even to a NETWORK logon of the owner (EXP-1.5.2).
+- **Remote access: verified vs. not verified.** Verified: the DACL read back; effective rights computed by
+  Windows AuthZ for synthetic local and NETWORK principals (this user via NETWORK: none). Not verified: a
+  connection from another host. SMB loopback (`\\127.0.0.1\pipe\...`) carries the caller's interactive
+  token, so it is not a remote test (EXP-1.5.2).
+- **Protocol (`ipc.ts`):** one JSON object per line, at most 1,024 bytes; one request per connection;
+  mutual authentication with the per-run secret: the client sends a nonce, the server proves the secret
+  (HMAC over both nonces, server label), and only then does the client send its request with its own proof
+  (client label). A process that occupies the pipe name (e.g. after a crash) never receives event data.
+- **Requests:** `event` carries exactly `hook_event_name` and `session_id` (no other key is accepted, so raw
+  payloads cannot be sent); it is normalized by `normalizeClaudeCodeHookInput` (session ID turned into
+  `session_ref`, observation time = receipt) and stored with `enqueue`. `status` returns counters and queue
+  size. Responses carry fixed codes only.
+- **Limits:** 64 concurrent connections (configurable, minimum 4); a request must complete within 2 s;
+  connections beyond the limit are dropped and counted.
+- **R8 counters:** `accepted`, `duplicate`, `resets` and `rejected` with fixed reasons (`malformed_request`,
+  `oversized_request`, `unauthorized`, `invalid_metadata`, `unsupported_event`, `queue_full`,
+  `write_failed`, `internal_error`, `unavailable`, `timeout`, `incomplete_request`, `connection_limit`).
+  Saturating integers; saved at most once per second and at graceful stop, so a crash loses at most ~1 s
+  of counts. Unreadable-as-counters files restart from zero with `resets` incremented. Connections that
+  never send a byte (e.g. the start-up DACL check's own) are not counted.
+- **Shutdown:** Ctrl+C / Ctrl+Break / SIGTERM, or `close()`: removes the secret, stops accepting, lets open
+  connections finish (up to 1 s), saves counters. A killed reporter leaves a stale secret, which only
+  makes clients report `unavailable` until the next start rewrites it.
+- **Client (`reporter-client.ts`):** `sendEvent({hookEventName, sessionId})`, `requestStatus()`; they never
+  reject (invalid options or metadata give `invalid_argument`, unexpected errors `internal_error`; Stage
+  1.5.2, F3); bounded
+  in time (1 s default) and size, no retries, fixed codes (`unavailable`, `server_unverified`, rejection
+  reasons, ...). It does not verify the reporter directory's ACL (it trusts the owner-only directory).
+
 ### Future requirements (defined in Stage 1.2.2; not implemented)
 Recorded from the Stage 1.2 security audit; each needs its own approved step.
 - **R1 — Bounded streaming stdin reader.** The hook entry point reads stdin incrementally and stops as soon
@@ -273,6 +333,8 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
   1.4.1 on Windows; macOS and Linux not implemented; uninstall (requirement 8) not implemented.*
 - **R8 — Durable drop accounting (S3).** When the hook entry point cannot enqueue (`queue_full`,
   `write_failed`, ...), it must record the failure without sensitive data so lost events can be counted.
+  *Reporter side implemented in Stage 1.5.1 (counters for every rejection the reporter sees). Events a
+  hook cannot deliver because no reporter is reachable are not counted yet.*
 - **R6 — Measure real hook payload sizes** (per event type, including large `PostToolUse` tool responses)
   before the 1 MiB limit is confirmed; oversized payloads are currently dropped, so `tool_use_end` events
   with large responses would be lost.
