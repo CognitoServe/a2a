@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-18
+Last updated: 2026-12-19
 
 | Item | State |
 |---|---|
@@ -22,7 +22,8 @@ Last updated: 2026-12-18
 | Stage 1.2.2 security audit remediation | **Approved and complete** (286/286 tests; D-017; future requirements R1–R7) |
 | Stage 1.3 Claude Code event normalization | **Approved and complete** (EXP-1.3; 342/342 tests; D-018) |
 | Stage 1.4.1 persistent session key storage | **Approved and complete** (EXP-1.4.1; 407/407 tests; D-019; Windows only) |
-| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage (Windows). No event storage, networking or hook registration |
+| Stage 1.4.2 durable local event queue | **Approved and complete** (EXP-1.4.2; 471/471 tests; D-020; Windows only) |
+| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage and durable local event queue (Windows). No networking, background workers or hook registration |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
@@ -51,6 +52,10 @@ Last updated: 2026-12-18
 - Future requirements R1–R7 (`docs/ARCHITECTURE.md`): bounded streaming stdin reader, process lifetime limit,
   no stdout, clearing key buffers, persistent key storage, real payload sizes, release dependency audits.
   R4 and R5 implemented for the Windows key store (Stage 1.4.1); the others are not implemented.
+- Event queue (Stage 1.4.2): at-least-once delivery; no directory `fsync` on Windows, so a record published or
+  deleted just before a power loss may be lost or reappear; ordering by `observed_at` only; durable drop
+  accounting (R8) not implemented; quarantined records are never cleaned up automatically; non-NTFS and
+  network file systems untested; ~0.35 s ACL check per open.
 
 ## Stage 1.1 verification (2026-12-18)
 - `npm test` (clean build with `tsc`, then `node --test`): 105 tests, 9 suites, 105 pass, 0 fail.
@@ -133,5 +138,23 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Afterwards: no test temp directories, orphaned PowerShell processes or `%USERPROFILE%\.a2a` remained;
   experiment scratch files deleted.
 
+## Stage 1.4.2 verification (2026-12-18)
+- Git checkpoint for approved Stage 1.4.1: staged content inspected (only synthetic SIDs in tests matched;
+  no real SID, package ID or user path; `dist/`, `node_modules/` ignored); committed `1acb218` (Stage 1.4.1
+  code, tests, docs and approval record, P-008 → D-019). Stage 1.4.2 changes are not committed.
+- EXP-1.4.2 recorded in `docs/EXPERIMENTS.md`.
+- `npm test`: 471 tests, 71 suites, 471 pass, 0 fail, 0 skipped (~110 s). `npm run typecheck`: no errors.
+  The new `event-queue` suite passed 64/64 on its first run; `key-store` 65/65 after the `verifyAll`
+  extension of the Windows protection; other suites unchanged.
+- Concurrency: 8 writer processes × 25 events → 200 records, none lost, duplicated or quarantined; 8
+  processes enqueuing the same event → 1 stored, 1 `new`, 7 `dup`; 4 writers against `maxEvents` 20 → every
+  accepted event stored, every other attempt `queue_full`, overshoot below 4.
+- Interruption: writers killed at 100–800 ms → no partial or corrupt record, every reported write present,
+  stale temporary files removed on reopen.
+- Fault injection into the compiled queue (each restored): publish by rename → 2 failing tests; no storage
+  limit → 3; checksum ignored → 1; bad records deleted instead of quarantined → 4; acknowledge ignoring IDs
+  → 2; reading deletes records → 6; no duplicate pre-check → 2.
+- Afterwards: no test temp directories, child or PowerShell processes, or `%USERPROFILE%\.a2a` remained.
+
 ## Next step
-Stage 1.4.2 (durable local event queue) is approved and in progress.
+Stage 1.5.1 (persistent local reporter process) is approved and in progress.

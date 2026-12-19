@@ -254,6 +254,31 @@ Proposed technology choices are never recorded as Accepted.
   directories from a killed first run are ignored but not removed.
 - **Status:** Accepted (externally approved with Stage 1.4.1; formerly P-008).
 
+## D-020 — Durable local event queue: one file per event (Stage 1.4.2)
+- **Context:** Normalized events must survive restarts until a later stage sends them, without a database
+  or dependencies (D-012), and with concurrent hook processes as writers.
+- **Decision:** a directory queue under `<root>\queue\` with one JSON record per event named
+  `<observed_at>_<event_id>.json`; atomic publish by hard link from a private temporary file; reads in name
+  order without deletion; deletion only by explicit acknowledgement; bad records quarantined, not deleted;
+  a count bound (`maxEvents`, default 10,000) that rejects new events with `queue_full` instead of evicting;
+  owner-only protection reusing the key store's Windows ACL mechanism (extended with `verifyAll` to check
+  several paths in one call). Delivery is at least once; ordering is by observation time then event ID.
+- **Reasoning:** One file per event needs no locking, no log compaction and no recovery pass: a record either
+  exists completely or not at all, and concurrent writers never touch the same file. Hard links give an
+  atomic create-if-absent for files (verified under contention); rename does not, because it replaces files.
+  A count bound is enough to bound bytes because records have a fixed maximum size. Rejecting instead of
+  evicting never loses an already-accepted event.
+- **Alternatives:** One append-only log file (needs cross-process locking or risks interleaved writes, plus
+  compaction for acknowledgements); SQLite via `node:sqlite` (stability in Node 24 not checked here; a database file with
+  its own locking and durability semantics — revisit if volumes grow); an embedded key-value package
+  (dependency); evicting the oldest events on overflow (silent loss of accepted events).
+- **Trade-offs:** Each enqueue lists the records directory (O(n) names) for the duplicate check and the
+  bound; each batch read reads up to `limit` records plus any bad ones before them. Opening costs one
+  PowerShell ACL check (~0.35 s). No directory `fsync` on Windows, so durability across power loss is not
+  guaranteed and acknowledgements may be undone (at-least-once). Quarantined records accumulate until removed
+  manually and count towards the bound.
+- **Status:** Accepted (externally approved with Stage 1.4.2; formerly P-009).
+
 ---
 
 ## Proposed (not approved)

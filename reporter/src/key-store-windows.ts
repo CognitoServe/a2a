@@ -13,7 +13,7 @@
 import { spawnSync } from 'node:child_process';
 import { isAbsolute, join } from 'node:path';
 
-/** Platform-specific protection of the key store; see `key-store.ts`. */
+/** Platform-specific protection of A2A's local storage (key store, event queue). */
 export interface StorageProtection {
   /**
    * Restricts a newly created, still-empty directory (and what is later created in it) to the current user,
@@ -22,6 +22,11 @@ export interface StorageProtection {
   restrictDirectory(directory: string): boolean;
   /** `'ok'` only if `directory` and `file` are owned by, and accessible only to, the current user. */
   verify(directory: string, file: string): 'ok' | 'insecure' | 'failed';
+  /**
+   * `'ok'` only if `directory` (which must not inherit access) and every path in `contents` (files or
+   * directories inside it) are owned by, and accessible only to, the current user. One check for all.
+   */
+  verifyAll(directory: string, contents: readonly string[]): 'ok' | 'insecure' | 'failed';
 }
 
 const POWERSHELL_TIMEOUT_MS = 15_000;
@@ -40,12 +45,13 @@ const RESTRICT_SCRIPT = [
   '[Console]::Out.Write((@{ user = $user.Value; dir = $dir } | ConvertTo-Json -Compress))',
 ].join('; ');
 
+// Paths are separated by '|', which Windows does not allow in file names.
 const INSPECT_SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   '$user = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value',
   '$dir = (Get-Acl -LiteralPath $env:A2A_KEY_STORE_DIR).Sddl',
-  '$file = (Get-Acl -LiteralPath $env:A2A_KEY_STORE_FILE).Sddl',
-  '[Console]::Out.Write((@{ user = $user; dir = $dir; file = $file } | ConvertTo-Json -Compress))',
+  "$paths = @($env:A2A_KEY_STORE_PATHS -split '\\|' | ForEach-Object { (Get-Acl -LiteralPath $_).Sddl })",
+  '[Console]::Out.Write((ConvertTo-Json -InputObject @{ user = $user; dir = $dir; paths = $paths } -Compress))',
 ].join('; ');
 
 export const windowsProtection: StorageProtection = {
@@ -54,13 +60,20 @@ export const windowsProtection: StorageProtection = {
     return report !== undefined && isOwnerOnlySddl(report.dir, report.user, true);
   },
   verify(directory, file) {
-    const report = parseReport(
-      runPowerShell(INSPECT_SCRIPT, { A2A_KEY_STORE_DIR: directory, A2A_KEY_STORE_FILE: file }),
-    );
-    if (report?.file === undefined) {
+    return windowsProtection.verifyAll(directory, [file]);
+  },
+  verifyAll(directory, contents) {
+    if (contents.length === 0 || contents.some((path) => path.includes('|'))) {
       return 'failed';
     }
-    return isOwnerOnlySddl(report.dir, report.user, true) && isOwnerOnlySddl(report.file, report.user, false)
+    const report = parseReport(
+      runPowerShell(INSPECT_SCRIPT, { A2A_KEY_STORE_DIR: directory, A2A_KEY_STORE_PATHS: contents.join('|') }),
+    );
+    if (report?.paths?.length !== contents.length) {
+      return 'failed';
+    }
+    const { user, paths } = report;
+    return isOwnerOnlySddl(report.dir, user, true) && paths.every((sddl) => isOwnerOnlySddl(sddl, user, false))
       ? 'ok'
       : 'insecure';
   },
@@ -69,7 +82,7 @@ export const windowsProtection: StorageProtection = {
 interface AclReport {
   readonly user: string;
   readonly dir: string;
-  readonly file?: string;
+  readonly paths?: readonly string[];
 }
 
 /** Parses the JSON a script printed; `undefined` unless it has the expected shape. */
@@ -86,14 +99,17 @@ function parseReport(output: string | undefined): AclReport | undefined {
   if (typeof parsed !== 'object' || parsed === null) {
     return undefined;
   }
-  const { user, dir, file } = parsed as Record<string, unknown>;
+  const { user, dir, paths } = parsed as Record<string, unknown>;
   if (typeof user !== 'string' || !isUserSid(user) || typeof dir !== 'string') {
     return undefined;
   }
-  if (file !== undefined && typeof file !== 'string') {
+  if (paths === undefined) {
+    return { user, dir };
+  }
+  if (!Array.isArray(paths) || !paths.every((sddl): sddl is string => typeof sddl === 'string')) {
     return undefined;
   }
-  return file === undefined ? { user, dir } : { user, dir, file };
+  return { user, dir, paths };
 }
 
 /** Returns stdout of a successful run, or `undefined` on any failure. Never throws. */

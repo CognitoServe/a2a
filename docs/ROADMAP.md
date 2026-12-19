@@ -35,6 +35,8 @@ Steps:
       agent turn failure events (approved).
 - [x] 1.4.1 Persistent session key storage (Windows): atomic creation, owner-only ACL, fail-closed loading
       (approved).
+- [x] 1.4.2 Durable local event queue: atomic one-file-per-event records, batch read, explicit
+      acknowledgement, quarantine, bounded storage (approved).
 
 Stage acceptance criteria:
 - One command installs the reporter; one command uninstalls it and leaves no hooks, files or settings behind (verified on a clean machine).

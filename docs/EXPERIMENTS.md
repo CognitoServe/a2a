@@ -642,3 +642,22 @@ untested.
 ### Conclusion
 The key store uses `%USERPROFILE%\.a2a`, explicit protected DACLs checked as SDDL, directory rename for
 atomic commit, and `lstat`/`nlink` checks. Each check is exercised by the Stage 1.4.1 tests.
+
+---
+
+## EXP-1.4.2 — Atomic record publication for the event queue
+- **Objective:** Verify the publish primitive and a PowerShell output detail before implementing the queue.
+- **Environment:** Windows 11, NTFS, Node.js v24.5.0, Windows PowerShell 5.1, 2026-12-18; scratchpad only.
+
+### Results [Verified]
+- **Hard-link publish is exclusive under contention:** in 5 rounds, 12 processes released together each
+  wrote their own temporary file and linked it to the same final name. Every round had exactly one winner;
+  the other 55 attempts failed with `EEXIST`. After the temporary names were removed the final file had one
+  link. (EXP-1.4.1: `link` onto an existing file fails with `EEXIST`; `rename` of a file is not used because
+  it replaces existing files on Windows.)
+- **PowerShell JSON:** `ConvertTo-Json -InputObject @{ others = @('x') } -Compress` keeps a one-element array
+  (`{"others":["x"]}`), so a multi-path ACL report parses uniformly.
+
+### Conclusion
+Records are published with `link` from a private temporary file; the ACL check of several paths uses one
+PowerShell call. Behaviour on other file systems (FAT, network shares) was not tested.

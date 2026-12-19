@@ -43,7 +43,7 @@ payloads never reach disk or network.
 | Team permissions | Teams, invitation links, member removal, admin/member roles, sharing levels (F16–F18). | Enforced server-side on every query, in addition to local enforcement. |
 | Alert engine | Alerts for excessive approval wait, failure or lost contact, potential overlapping file modifications (F19–F21) to Slack or Discord. | Observational only; no actions on agents. |
 
-## Reporter implementation (Stages 1.1–1.4.1)
+## Reporter implementation (Stages 1.1–1.4.2)
 
 Repository layout (one Git repository; reporter is a self-contained npm package):
 
@@ -56,7 +56,8 @@ reporter/
   src/session-key.ts           session key generation and import (no storage)
   src/session-ref.ts           session_ref derivation (HMAC-SHA256)
   src/key-store.ts             persistent session key storage (portable logic, Stage 1.4.1)
-  src/key-store-windows.ts     Windows owner-only ACL protection for the key store
+  src/key-store-windows.ts     Windows owner-only ACL protection (key store and event queue)
+  src/event-queue.ts           durable local event queue (Stage 1.4.2)
   src/providers/claude-code.ts Claude Code hook event names → normalized event types
   src/providers/claude-code-hook.ts  raw Claude Code hook input → normalized event (allow-list, fail closed)
   test/                        node:test suites, compiled with the sources to dist/
@@ -204,6 +205,57 @@ adapter lowercases it first, so every spelling of one UUID gives one reference. 
   macOS or Linux implementation (mode `0700`/`0600`, owner and mode checks) plugs in without changing the
   storage logic.
 
+### Local event queue (Stage 1.4.2, D-020)
+`openEventQueue({ root?, platform?, maxEvents?, staleTemporaryMs? })` never throws and returns a queue
+handle with `enqueue`, `readBatch`, `acknowledge` and `status`, or a code. One file per event:
+
+```
+<root>\queue\                owner-only (protected DACL, as the key store), created atomically by rename
+<root>\queue\records\       <observed_at>_<event_id>.json   published records
+<root>\queue\tmp\           records being written; never read
+<root>\queue\quarantine\    corrupt, foreign or duplicate records moved aside; never deleted by A2A
+```
+
+- **Accepted input:** only objects that pass `validateEvent`; anything else (extra fields, raw hook payloads,
+  keys, strings) is rejected with `invalid_event` and nothing is written. A record holds the six schema
+  fields in schema order, `record_version` 1 and a SHA-256 checksum of the event serialization (~330 bytes;
+  1 KiB maximum).
+- **Atomic write:** exclusive create in `tmp\`, write, `fsync`, then publish with a hard link to the final
+  name; the link fails if the name exists, so no writer overwrites another and no reader sees a partial
+  record. The temporary name is then removed; stale temporary files (default > 60 s) are removed on open.
+- **Concurrency:** writers in separate processes share nothing but the directory; no locks.
+- **Duplicates:** an `event_id` already present in `records\` (any observation time) makes `enqueue` a
+  no-op returning `duplicate: true`; two writers racing with the same record name are resolved by the link
+  (one stores, the other gets `duplicate: true`). A duplicate that still slips in (same ID, different time,
+  in a race) is delivered once by `readBatch` (the earliest), the other copy is quarantined, and
+  `acknowledge` removes every record of that ID.
+- **Reading:** `readBatch(limit)` (1–1000) returns validated, frozen events and deletes nothing. Each record
+  is re-validated (name pattern, regular file, size, UTF-8, JSON shape, schema, checksum, name matching
+  content). Bad records are moved to `quarantine\` and counted (`quarantined`); records that cannot be read
+  at the moment are skipped and counted (`unreadable`) and left in place. Neither blocks healthy records.
+- **Acknowledgement:** `acknowledge(ids)` (lowercase UUIDv4, at most 1000) deletes exactly those records;
+  unknown or repeated IDs are ignored. Partial failure returns `delete_failed`; repeating is safe.
+- **Ordering guarantee:** batches are ordered by `observed_at` (the reporter's wall clock at normalization),
+  then by `event_id`. This is not arrival order and not a total order across processes: events from
+  concurrent hook processes interleave by timestamp, clock adjustments can reorder them, and equal
+  timestamps are ordered arbitrarily (by ID). Consumers must not infer causality from queue order alone.
+- **Overflow policy:** when records + quarantined records + temporary files reach `maxEvents` (default
+  10,000, i.e. about 3.3 MB of records; configurable 1–1,000,000), `enqueue` rejects the new event with
+  `queue_full`. Existing events are never evicted. The limit is checked before writing, so concurrent writers
+  can overshoot by at most (number of writers − 1). A rejected event is reported to the caller, never
+  dropped silently; recording such rejections durably (S3) is the hook entry point's job, not yet built.
+- **Durability limitations:** a published record has been `fsync`ed, but Windows offers no directory
+  `fsync`, so after a power loss or OS crash a record published just before may be missing, and an
+  acknowledged deletion may be undone — delivery is therefore **at least once**; consumers must deduplicate
+  by `event_id`. A process killed mid-write leaves at most a temporary file, never a partial record
+  (verified by kill tests). Disk-full and I/O errors return `write_failed`; the event is not stored.
+- **Access:** on open, the queue directory and its three subdirectories must be real directories (no
+  junctions or links) and owner-only (one PowerShell `Get-Acl` check for all four, ~0.35 s); otherwise
+  `insecure_storage` / `verification_failed`. Later operations on the open handle do not re-check.
+- **Codes:** `unsupported_platform`, `invalid_location`, `invalid_argument`, `insecure_storage`,
+  `verification_failed`, `storage_unavailable`, `invalid_event`, `queue_full`, `write_failed`,
+  `read_failed`, `delete_failed`, `internal_error` — never paths, input values or system messages.
+
 ### Future requirements (defined in Stage 1.2.2; not implemented)
 Recorded from the Stage 1.2 security audit; each needs its own approved step.
 - **R1 — Bounded streaming stdin reader.** The hook entry point reads stdin incrementally and stops as soon
@@ -219,6 +271,8 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
   *Implemented in Stage 1.4.1 for the key store.*
 - **R5 — Secure persistent key storage** meeting key storage requirements 1–9 above. *Implemented in Stage
   1.4.1 on Windows; macOS and Linux not implemented; uninstall (requirement 8) not implemented.*
+- **R8 — Durable drop accounting (S3).** When the hook entry point cannot enqueue (`queue_full`,
+  `write_failed`, ...), it must record the failure without sensitive data so lost events can be counted.
 - **R6 — Measure real hook payload sizes** (per event type, including large `PostToolUse` tool responses)
   before the 1 MiB limit is confirmed; oversized payloads are currently dropped, so `tool_use_end` events
   with large responses would be lost.
