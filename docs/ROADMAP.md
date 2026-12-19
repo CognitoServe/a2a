@@ -64,6 +64,9 @@ Stage acceptance criteria:
 - Event history is retained for 30 days by default and purged after (test with controlled clock).
 - [x] 2.1 Server package, health check, authenticated batch validation endpoint without persistence
       (approved).
+- [x] 2.2 PostgreSQL persistence, versioned migrations, transactional batches and deduplication
+      (approved). Covers the deduplication criterion above for the server side; outage
+      delivery and retention remain.
 
 ## Stage 3 — State engine (F9)
 - Each approved status (Working, Needs approval, Your turn, Failed, Lost contact, Ended) is derived correctly from recorded event sequences (test per status).

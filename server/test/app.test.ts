@@ -1,36 +1,46 @@
+/**
+ * HTTP contract tests for the server (Stages 2.1 and 2.2), using Fastify's `inject` against a real, isolated
+ * PostgreSQL database (`support/pg-cluster.ts`). Persistence behaviour is tested in `store.test.ts` and
+ * `availability.test.ts`.
+ */
+
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
-import { describe, it } from 'node:test';
+import { after, before, describe, it } from 'node:test';
 
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 
 import { normalizeClaudeCodeHookInput } from '../../reporter/src/providers/claude-code-hook.js';
 import { generateSessionKeyMaterial, importSessionKey } from '../../reporter/src/session-key.js';
 import { buildApp, MAX_BATCH_EVENTS, MAX_BODY_BYTES, type IngestionResponse } from '../src/app.js';
+import { createPool } from '../src/db.js';
+import { migrate } from '../src/migrate.js';
+import { event, newToken, post as postTo } from './support/fixtures.js';
+import { createCluster, type TestCluster } from './support/pg-cluster.js';
 
-const TOKEN = `dev-${randomBytes(24).toString('hex')}`;
+const TOKEN = newToken();
 const AUTH = { authorization: `Bearer ${TOKEN}` };
-const app = (): FastifyInstance => buildApp({ devToken: TOKEN });
 
-function event(overrides: Record<string, unknown> = {}): Record<string, unknown> {
-  return {
-    schema_version: 1,
-    event_id: randomUUID(),
-    provider: 'claude-code',
-    session_ref: randomBytes(32).toString('hex'),
-    event_type: 'tool_use_start',
-    observed_at: '2026-12-19T10:00:00.000Z',
-    ...overrides,
-  };
-}
+let cluster: TestCluster;
+let databaseUrl: string;
+let shared: FastifyInstance;
+const app = (): FastifyInstance => shared;
+
+before(async () => {
+  cluster = await createCluster();
+  databaseUrl = await cluster.createDatabase();
+  const pool = createPool(databaseUrl);
+  assert.deepEqual(await migrate(pool), { ok: true, applied: [1] });
+  shared = buildApp({ devToken: TOKEN, pool });
+});
+
+after(async () => {
+  await shared?.close();
+  await cluster?.destroy();
+});
 
 async function post(body: unknown, headers: Record<string, string> = AUTH, instance = app()): Promise<LightMyRequestResponse> {
-  return instance.inject({
-    method: 'POST',
-    url: '/v1/events',
-    headers: { 'content-type': 'application/json', ...headers },
-    payload: typeof body === 'string' || Buffer.isBuffer(body) ? body : JSON.stringify(body),
-  });
+  return postTo(instance, body, headers);
 }
 
 /** Every error response is exactly `{ error: <code> }`. */
@@ -50,14 +60,15 @@ describe('GET /health', () => {
 });
 
 describe('POST /v1/events: valid requests', () => {
-  it('accepts a valid batch, reporting each event as validated but not stored', async () => {
+  it('stores a valid batch and acknowledges each event as accepted only after commit', async () => {
     const events = [event({ event_type: 'session_start' }), event(), event({ event_type: 'session_end' })];
     const response = await post({ events });
     assert.equal(response.statusCode, 200);
     const body = response.json<IngestionResponse>();
     assert.deepEqual(body, {
-      stored: false,
+      stored: true,
       accepted: 3,
+      duplicates: 0,
       rejected: 0,
       results: events.map((e, index) => ({ index, status: 'accepted', event_id: e['event_id'] })),
     });
@@ -107,7 +118,7 @@ describe('POST /v1/events: invalid event schemas', () => {
       const response = await post({ events: [good[0], candidate, good[1]] });
       assert.equal(response.statusCode, 200);
       const body = response.json<IngestionResponse>();
-      assert.equal(body.stored, false);
+      assert.equal(body.stored, true);
       assert.equal(body.accepted, 2);
       assert.equal(body.rejected, 1);
       assert.deepEqual(body.results[1], { index: 1, status: 'rejected', errors });
@@ -115,16 +126,29 @@ describe('POST /v1/events: invalid event schemas', () => {
     });
   }
 
-  it('rejects a repeated event_id within one batch', async () => {
+  it('treats an identical repeat within one batch as a duplicate and a different one as a conflict', async () => {
     const repeated = event();
-    const body = (await post({ events: [repeated, { ...repeated }] })).json<IngestionResponse>();
-    assert.deepEqual(body.results[1], { index: 1, status: 'rejected', errors: [{ code: 'duplicate_event_id' }] });
-    assert.equal(body.accepted, 1);
+    const body = (await post({ events: [repeated, { ...repeated }, { ...repeated, event_type: 'agent_stop' }] })).json<IngestionResponse>();
+    assert.deepEqual(body.results, [
+      { index: 0, status: 'accepted', event_id: repeated['event_id'] },
+      { index: 1, status: 'duplicate', event_id: repeated['event_id'] },
+      { index: 2, status: 'rejected', errors: [{ code: 'conflicting_event_id' }] },
+    ]);
+    assert.deepEqual([body.accepted, body.duplicates, body.rejected], [1, 1, 1]);
+  });
+
+  it('rejects an observed_at in year 0000, which PostgreSQL cannot store, without failing the batch', async () => {
+    const good = event();
+    const body = (await post({ events: [event({ observed_at: '0000-06-01T00:00:00.000Z' }), good] })).json<IngestionResponse>();
+    assert.deepEqual(body.results, [
+      { index: 0, status: 'rejected', errors: [{ code: 'invalid_value', field: 'observed_at' }] },
+      { index: 1, status: 'accepted', event_id: good['event_id'] },
+    ]);
   });
 
   it('reports a batch of only invalid events as rejected, not as an error', async () => {
     const body = (await post({ events: [{}, 1] })).json<IngestionResponse>();
-    assert.deepEqual([body.accepted, body.rejected], [0, 2]);
+    assert.deepEqual([body.stored, body.accepted, body.duplicates, body.rejected], [true, 0, 0, 2]);
   });
 });
 
@@ -181,9 +205,13 @@ describe('POST /v1/events: oversized requests', () => {
   });
 
   it('honours a smaller configured body limit and batch size', async () => {
-    const small = buildApp({ devToken: TOKEN, maxBodyBytes: 1024, maxBatchEvents: 2 });
-    assertError(await post({ events: Array.from({ length: 10 }, () => event()) }, AUTH, small), 413, 'payload_too_large');
-    assertError(await post({ events: [event(), event(), event()] }, AUTH, small), 400, 'batch_too_large');
+    const small = buildApp({ devToken: TOKEN, pool: createPool(databaseUrl), maxBodyBytes: 1024, maxBatchEvents: 2 });
+    try {
+      assertError(await post({ events: Array.from({ length: 10 }, () => event()) }, AUTH, small), 413, 'payload_too_large');
+      assertError(await post({ events: [event(), event(), event()] }, AUTH, small), 400, 'batch_too_large');
+    } finally {
+      await small.close();
+    }
   });
 });
 

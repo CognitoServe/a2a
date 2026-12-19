@@ -1,0 +1,105 @@
+/**
+ * Transactional event storage with idempotent retries (Stage 2.2).
+ *
+ * `storeEvents` writes one batch of validated events, each with a distinct `event_id`, in a single transaction:
+ * - `new`: inserted by this transaction;
+ * - `duplicate`: already stored with identical content (a delivery retry; nothing changes);
+ * - `conflict`: already stored with different content (the stored row is kept; the new one is refused).
+ * The outcome is returned only after `COMMIT` succeeded; any failure rolls the whole batch back and throws, so
+ * nothing is acknowledged that is not durably stored.
+ *
+ * Concurrency: `INSERT ... ON CONFLICT DO NOTHING` waits for a concurrent uncommitted insert of the same
+ * `event_id` and then sees its outcome (EXP-2.2); rows are inserted in `event_id` order so overlapping batches
+ * lock in the same order. A deadlock or serialization failure is retried a bounded number of times.
+ */
+
+import pg from 'pg';
+
+import type { NormalizedEvent } from './schema.js';
+
+export type StoreOutcome = 'new' | 'duplicate' | 'conflict';
+
+const MAX_ATTEMPTS = 3;
+const RETRYABLE: ReadonlySet<string> = new Set(['40P01', '40001']);
+
+const INPUT = 'unnest($1::uuid[], $2::smallint[], $3::text[], $4::text[], $5::text[], $6::timestamptz[])';
+
+const INSERT = `INSERT INTO events (event_id, schema_version, provider, session_ref, event_type, observed_at)
+SELECT * FROM ${INPUT} ORDER BY 1
+ON CONFLICT (event_id) DO NOTHING
+RETURNING event_id::text`;
+
+const COMPARE = `SELECT i.event_id::text AS event_id,
+  (e.schema_version, e.provider, e.session_ref, e.event_type, e.observed_at)
+    IS NOT DISTINCT FROM (i.schema_version, i.provider, i.session_ref, i.event_type, i.observed_at) AS identical
+FROM ${INPUT} AS i (event_id, schema_version, provider, session_ref, event_type, observed_at)
+JOIN events e ON e.event_id = i.event_id`;
+
+/**
+ * The shared validator accepts any `toISOString` year from 0000 to 9999, but PostgreSQL rejects year 0000
+ * (1 BC; SQLSTATE 22008, EXP-2.2). Such an event must be rejected before the transaction, or it would make the
+ * whole batch fail on every retry.
+ */
+export function isStorable(event: NormalizedEvent): boolean {
+  return !event.observed_at.startsWith('0000-');
+}
+
+function columns(events: readonly NormalizedEvent[]): unknown[][] {
+  return [
+    events.map((e) => e.event_id),
+    events.map((e) => e.schema_version),
+    events.map((e) => e.provider),
+    events.map((e) => e.session_ref),
+    events.map((e) => e.event_type),
+    events.map((e) => e.observed_at),
+  ];
+}
+
+/** Throws on any database failure (the caller maps it with `classifyDatabaseError`). */
+export async function storeEvents(pool: pg.Pool, events: readonly NormalizedEvent[]): Promise<Map<string, StoreOutcome>> {
+  if (new Set(events.map((e) => e.event_id)).size !== events.length) {
+    throw new Error('event_id values must be distinct');
+  }
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return await storeOnce(pool, events);
+    } catch (error) {
+      const retryable = error instanceof pg.DatabaseError && error.code !== undefined && RETRYABLE.has(error.code);
+      if (!retryable || attempt >= MAX_ATTEMPTS) {
+        throw error;
+      }
+    }
+  }
+}
+
+async function storeOnce(pool: pg.Pool, events: readonly NormalizedEvent[]): Promise<Map<string, StoreOutcome>> {
+  const client = await pool.connect();
+  let healthy = false;
+  try {
+    await client.query('BEGIN');
+    const inserted = new Set((await client.query<{ event_id: string }>(INSERT, columns(events))).rows.map((row) => row.event_id));
+    const outcomes = new Map<string, StoreOutcome>();
+    const existing = events.filter((e) => !inserted.has(e.event_id));
+    if (existing.length > 0) {
+      for (const row of (await client.query<{ event_id: string; identical: boolean }>(COMPARE, columns(existing))).rows) {
+        outcomes.set(row.event_id, row.identical ? 'duplicate' : 'conflict');
+      }
+      if (outcomes.size !== existing.length) {
+        // A row that was neither inserted nor found cannot occur without deletes; refuse to guess.
+        throw new Error('stored row not found');
+      }
+    }
+    for (const id of inserted) {
+      outcomes.set(id, 'new');
+    }
+    await client.query('COMMIT');
+    healthy = true;
+    return outcomes;
+  } catch (error) {
+    await client.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    // A connection that failed mid-transaction is destroyed rather than returned to the pool.
+    client.release(!healthy);
+  }
+}

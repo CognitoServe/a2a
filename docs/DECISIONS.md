@@ -380,6 +380,57 @@ Proposed technology choices are never recorded as Accepted.
   the results.
 - **Status:** Accepted (externally approved with Stage 2.1; formerly P-014).
 
+## D-026 — Database: PostgreSQL (Stage 2.2)
+- **Context:** The Stage 2.2 task specified PostgreSQL for event persistence.
+- **Decision:** PostgreSQL stores the server's event history. Development and tests used PostgreSQL 18.1.
+- **Status:** Accepted (specified by the approved Stage 2.2 task). Version support, deployment (Docker image)
+  and backups are not yet decided.
+
+## D-027 — Persistence and deduplication design (Stage 2.2)
+- **Context:** Stage 2.2 requires PostgreSQL persistence with pooling, versioned migrations, `event_id` as a
+  unique constraint, transactional batches, idempotent retries, durable acknowledgement only after commit,
+  sanitized database errors and graceful shutdown.
+- **Decision:**
+  - **Driver:** `pg` (node-postgres) 8.23.1, exact version, with its built-in pool (at most 10 connections,
+    5 s connect and statement timeouts, 10 s idle-in-transaction timeout, `application_name` `a2a-server`).
+    Every pooled client gets an `error` listener (EXP-2.2: otherwise a lost connection stops the process).
+  - **Schema (migration 0001):** table `events` with the six normalized fields as typed columns
+    (`event_id uuid PRIMARY KEY`, `observed_at timestamptz`, …) plus `received_at` (server clock), a
+    `session_ref` format check and an index on `(session_ref, observed_at)`. No raw payload or request data.
+  - **Migrations:** files `server/migrations/NNNN_name.sql`, applied in order at server start-up, each in its
+    own transaction with its `schema_migrations` row (version, name, SHA-256 checksum over LF-normalized
+    content); a session advisory lock serializes concurrent start-ups; a changed or missing applied migration
+    refuses start-up (`migration_mismatch`). About 100 lines instead of a migration library.
+  - **Ingestion:** one transaction per batch: `INSERT ... ON CONFLICT (event_id) DO NOTHING` in `event_id`
+    order (consistent lock order), then a typed comparison of the existing rows; deadlocks and serialization
+    failures retried up to 3 times. An identical stored event is a `duplicate` (acknowledged, nothing written);
+    a different one is rejected as `conflicting_event_id` and the stored row is kept. The same rule applies to
+    repeats within one batch, replacing D-025's `duplicate_event_id`.
+  - **Response contract:** 200 only after `COMMIT`, with `"stored": true` and per-event `accepted` (stored by
+    this request), `duplicate` (already stored) or `rejected`; counts `accepted`, `duplicates`, `rejected`. A
+    client may delete an event from its queue on `accepted` or `duplicate`. Database failures roll the batch
+    back and return `503 storage_unavailable` (connection, resource, shutdown, timeout, exhausted retries;
+    retry later) or `500 internal_error` (anything else); messages are never returned or logged.
+  - **Storage rule:** events with an `observed_at` in year 0000 are rejected (`invalid_value`, `observed_at`)
+    before the transaction, because PostgreSQL cannot store them and one would fail every retry of its batch.
+  - **Shutdown:** `app.close()` stops new requests (503 while closing), lets in-flight ones finish with
+    `connection: close`, then ends the pool.
+  - **Tests:** every suite that needs a database creates its own throwaway cluster with `initdb`; the suites fail
+    (`postgresql_unavailable`) instead of skipping when PostgreSQL binaries are missing.
+- **Reasoning:** A primary key gives the unique constraint and the concurrency behaviour verified in EXP-2.2;
+  comparing all six fields separates retries from genuine ID collisions without trusting either copy;
+  acknowledging only after commit makes `accepted`/`duplicate` safe deletion signals for the reporter.
+- **Alternatives:** `postgres` (porsager) or `pg-native` drivers; a migration library such as
+  `node-pg-migrate`; `INSERT ... ON CONFLICT DO UPDATE` (would rewrite rows); a content hash column instead of
+  field comparison; storing the server-side rule in the shared validator (changes approved reporter code).
+- **Trade-offs:** 13 more runtime packages (61 in total, `npm audit` 0 vulnerabilities, no install scripts).
+  The year-0000 rule exists only on the server, so the reporter and server disagree on that one value (moving
+  it into the shared validator needs a separate approved step). Migrations run with the application's database
+  role, which therefore needs DDL rights. Database failures are not logged anywhere, so operators see only
+  503/500 responses. The database URL may point at a non-loopback host without TLS unless the URL sets
+  `sslmode`.
+- **Status:** Accepted (externally approved with Stage 2.2; formerly P-015).
+
 ---
 
 ## Proposed (not approved)

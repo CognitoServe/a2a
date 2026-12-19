@@ -2,8 +2,8 @@
 
 Status: **PRELIMINARY.** This describes components and responsibilities. The local reporter uses Node.js,
 TypeScript (strict), `node:test` and npm (D-012). The server uses Node.js, TypeScript (strict), Fastify and
-`node:test` (D-024, Stage 2.1). No database or reporter-to-server transport is selected yet; the server's
-deployment is the approved Docker requirement. Technology choices require experimental
+`node:test` (D-024, Stage 2.1) and stores events in PostgreSQL through `pg` (D-026, D-027, Stage 2.2). No
+reporter-to-server transport is selected yet; the server's deployment is the approved Docker requirement. Technology choices require experimental
 evidence and approval (see `docs/DECISIONS.md`).
 
 ## Data flow
@@ -39,7 +39,7 @@ payloads never reach disk or network.
 | Local reporter | Deliver queued events to the server; send a heartbeat every 30 s (F6). One-command install and clean uninstall (F1). | Runs independently of the agent process; retries with backoff; failures never affect agents. |
 | Server ingestion | Authenticate reporters, validate, deduplicate and accept events (F8). | Strict input validation; idempotent ingestion. |
 | Session state engine | Derive each session's status: Working, Needs approval, Your turn, Failed, Lost contact, Ended (F9). | Deterministic; tolerant of out-of-order and missing events; `Stop` is never task success; missing heartbeats → Lost contact. |
-| Database | Persist event history and session state (F10). | Default 30-day retention. Engine not selected. |
+| Database | Persist event history and session state (F10). | Default 30-day retention (not implemented). PostgreSQL (D-026); events only so far (Stage 2.2). |
 | Live dashboard | Prioritized live agent list, agent cards, session timeline, filters (F12–F15). | Read-only in V1; fields limited by sharing level. |
 | Team permissions | Teams, invitation links, member removal, admin/member roles, sharing levels (F16–F18). | Enforced server-side on every query, in addition to local enforcement. |
 | Alert engine | Alerts for excessive approval wait, failure or lost contact, potential overlapping file modifications (F19–F21) to Slack or Discord. | Observational only; no actions on agents. |
@@ -375,33 +375,53 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
 - **R7 — Dependency auditing before every release:** `npm ci --ignore-scripts` from the committed lockfile,
   `npm audit` with zero unresolved vulnerabilities, and review of any new or changed dependency.
 
-## Server ingestion (Stage 2.1, D-024, D-025)
+## Server ingestion (Stages 2.1 and 2.2; D-024, D-025, D-026, D-027)
 `server/` is a separate package (`node dist/server/src/main.js`). It compiles in the reporter's
 `src/event.ts` and `src/validate.ts` (`server/src/schema.ts`), so both sides validate events with the same code.
 
 | Endpoint | Auth | Responses |
 |---|---|---|
-| `GET /health` | none | 200 `{"status":"ok"}` |
-| `POST /v1/events` | `Authorization: Bearer <A2A_DEV_TOKEN>` | 200 ingestion response; 400 `malformed_request` / `malformed_batch` / `empty_batch` / `batch_too_large`; 401 `unauthorized`; 413 `payload_too_large`; 415 `unsupported_media_type` |
+| `GET /health` | none | 200 `{"status":"ok"}` (process liveness only; does not check the database) |
+| `POST /v1/events` | `Authorization: Bearer <A2A_DEV_TOKEN>` | 200 ingestion response; 400 `malformed_request` / `malformed_batch` / `empty_batch` / `batch_too_large`; 401 `unauthorized`; 413 `payload_too_large`; 415 `unsupported_media_type`; 503 `storage_unavailable`; 500 `internal_error` |
 | anything else | – | 404 `not_found` |
 
 - **Request:** `application/json` body `{"events": [<normalized event>, ...]}` with exactly that key, 1–1,000
   events (the reporter queue's batch maximum), at most 1 MiB. Prototype-poisoning keys are refused.
-- **Ingestion response (HTTP 200 for any well-formed batch):**
-  `{"stored": false, "accepted": n, "rejected": m, "results": [{"index": i, "status": "accepted", "event_id": "…"} | {"index": i, "status": "rejected", "errors": [{"code": "…", "field"?: "…"}]}]}`.
-  `accepted` means *passed validation only*: nothing is persisted, so `stored` is always `false` and a
-  client must not treat the response as a delivery acknowledgement. Rejection codes are the validator's
-  fixed codes (field names are schema field names only) plus `duplicate_event_id` within one batch.
-  Rejected events are identified by index; their content is never echoed.
+- **Ingestion response (HTTP 200, sent only after the batch's transaction committed):**
+  `{"stored": true, "accepted": a, "duplicates": d, "rejected": r, "results": [{"index": i, "status": "accepted" | "duplicate", "event_id": "…"} | {"index": i, "status": "rejected", "errors": [{"code": "…", "field"?: "…"}]}]}`.
+  - `accepted`: stored by this request. `duplicate`: already stored with identical content (a retry, or an
+    identical repeat in the same batch). Both are durable: the reporter may delete them from its queue.
+  - `rejected`: not stored, and retrying the same event cannot succeed. Codes are the validator's fixed codes
+    (field names are schema field names only), `conflicting_event_id` (an event with the same `event_id` and
+    different content is already stored, or appears earlier in the batch; the first one is kept), and
+    `invalid_value`/`observed_at` for a year-0000 timestamp, which PostgreSQL cannot store (EXP-2.2).
+    Rejected events are identified by index; their content is never echoed.
+  - 503 `storage_unavailable` / 500 `internal_error`: the batch was rolled back and nothing is acknowledged;
+    the client should retry the whole batch later (replays are safe).
+- **Storage (`server/src/store.ts`, migration `0001_create_events.sql`):** table `events`, one row per event:
+  the six normalized fields as typed columns (`event_id uuid` primary key), plus `received_at` (server
+  clock). One transaction per batch: `INSERT ... ON CONFLICT (event_id) DO NOTHING` in `event_id` order, then
+  a typed comparison of existing rows; deadlocks and serialization failures are retried up to 3 times.
+- **Migrations (`server/src/migrate.ts`):** `server/migrations/NNNN_name.sql`, applied in order at start-up,
+  each in one transaction with its `schema_migrations` row and checksum; serialized by an advisory lock;
+  start-up is refused if an applied migration changed or is missing.
+- **Connections (`server/src/db.ts`):** `A2A_DATABASE_URL` (required; never logged). One pool of at most 10
+  connections with 5 s connect and statement timeouts; every connection has an error listener, so a lost
+  database never stops the process. Database errors map to the two fixed codes above.
 - **Authentication (temporary, development only):** one shared token from `A2A_DEV_TOKEN` (32–512 printable
   ASCII characters; start-up refused without it). Checked in `onRequest`, before the body is read, by a
   constant-time comparison of SHA-256 digests; the scheme is case-insensitive.
 - **Binding:** `127.0.0.1:8787` by default; only loopback hosts (`127.0.0.1`, `::1`, `localhost`) are accepted,
   because there is no TLS yet.
-- **Errors and logging:** every error is `{"error": <fixed code>}`; Fastify's logger is disabled; the process
-  prints only `a2a-server: listening on <addr>` / `start-up failed (<code>)` / `stopped` to stderr.
-- **Not implemented:** persistence, cross-batch deduplication, reporter delivery, per-reporter credentials,
-  TLS, rate limiting, state engine, dashboard, teams.
+- **Start-up and shutdown:** configuration → migrations → listen; failures exit 1 with
+  `a2a-server: start-up failed (<code>)` (`missing_database_url`, `invalid_database_url`,
+  `database_unavailable`, `migration_mismatch`, `migration_failed`, …). On SIGINT/SIGTERM/SIGBREAK the server
+  stops accepting requests (503 while closing), finishes in-flight ones with `connection: close`, then closes
+  the pool.
+- **Errors and logging:** every error is `{"error": <fixed code>}`; Fastify's logger is disabled; database
+  errors are never logged or returned; the process prints only fixed status lines to stderr.
+- **Not implemented:** retention cleanup, reporter delivery, per-reporter credentials, TLS, rate limiting,
+  database health reporting, state engine, dashboard, teams.
 
 ## Failure isolation principles
 - The agent must behave identically whether A2A is healthy, broken, slow or absent.
@@ -433,7 +453,7 @@ From the EXP-0.2.2 security review (details in `docs/EXPERIMENTS.md`):
 - Whether the adapter-to-queue handoff should be in-process (hook command) or via a local long-running service.
 - How to avoid event loss when async hook work outlasts the session (EXP-0.2.6).
 - Codex integration mechanism.
-- Transport event format, transport protocol, authentication scheme, database engine. (The internal
+- Transport event format, transport protocol, authentication scheme. (The internal
   normalized event schema v1 is defined above.)
 - Session key storage on macOS and Linux; behaviour under an elevated (administrator) token; key rotation.
 - Hook entry point lifetime limit value and stdin reader design (R1–R3).

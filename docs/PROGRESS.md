@@ -16,7 +16,7 @@ Last updated: 2026-12-19
 | Stage 0.2.6 non-blocking behaviour and performance | **Approved and complete** (EXP-0.2.6; async non-blocking; slow async hooks killed at teardown) |
 | Stage 0.2.7 Claude Code Desktop hook compatibility | **Approved and complete** (EXP-0.2.7; desktop 2.1.352: all 6 events incl. SessionEnd, 1 session) |
 | Stage 0 technical discovery | **Complete** (externally declared). Codex mechanism, timeouts and teardown reliability were not investigated |
-| Production technology stack | Reporter: Node.js, TypeScript strict, `node:test`, npm (D-012). Server, database, transport, dashboard: undecided |
+| Production technology stack | Reporter: Node.js, TypeScript strict, `node:test`, npm (D-012). Server: Node.js, TypeScript strict, Fastify, `node:test` (D-024). Database: PostgreSQL (D-026). Transport, dashboard: undecided |
 | Stage 1.1 reporter project initialization and event schema | **Approved and complete** (105/105 tests; D-013, D-014) |
 | Stage 1.2 input validation and privacy enforcement | **Approved and complete** (243/243 tests; D-015, D-016); security audit: PASS WITH CONDITIONS, no confirmed vulnerability |
 | Stage 1.2.2 security audit remediation | **Approved and complete** (286/286 tests; D-017; future requirements R1–R7) |
@@ -29,7 +29,8 @@ Last updated: 2026-12-19
 | Stage 1.6 live Claude Code reporter integration | **Conditionally approved** (EXP-1.6; 540/540 tests; 19 live `-p` sessions; desktop sessions pending; P-012 not approved) |
 | Stage 1.6.1 hook registration strategy comparison | **Approved and complete** (EXP-1.6.1; 5 sessions × 3 configurations × 2 versions; D-023 hybrid registration; 540/540 tests) |
 | Stage 2.1 server initialization and event ingestion | **Approved and complete** (EXP-2.1; server 65/65, reporter 540/540 tests; D-024, D-025; no persistence) |
-| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stage 2.1): health check and authenticated batch validation endpoint on loopback, no persistence. No permanent hook registration or reporter-to-server delivery |
+| Stage 2.2 PostgreSQL persistence and deduplication | **Approved and complete** (EXP-2.2; server 103/103, reporter 540/540 tests; D-026, D-027; real isolated PostgreSQL 18.1) |
+| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stages 2.1–2.2): health check and authenticated batch ingestion on loopback, stored in PostgreSQL in one transaction per batch with versioned migrations and idempotent deduplication. No permanent hook registration, reporter-to-server delivery or retention cleanup |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
@@ -326,5 +327,57 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   (6) `observed_at` is not checked against the server clock; (7) no rate or connection limits beyond the
   10 s request timeout; (8) Fastify adds 50 third-party packages.
 
+## Stage 2.2 verification (2026-12-19)
+- Approved Stage 2.1 work inspected (no personal data, secrets or unexpected files; test tokens random at run
+  time) and committed separately: `398aac5` (P-014 → D-025).
+- Blocker check: Docker Desktop installed but its daemon not running (not used); PostgreSQL 18.1 binaries
+  installed (service stopped, not used). Every database suite creates its own throwaway cluster with `initdb`
+  (EXP-2.2); with the binaries missing the suites fail with `postgresql_unavailable` (checked), not skip.
+- New: `server/src/db.ts` (pool, error classification), `migrate.ts`, `store.ts`, `migrations/0001_create_events.sql`;
+  `app.ts`, `config.ts` (`A2A_DATABASE_URL`) and `main.ts` (migrations at start-up, graceful close) changed.
+  `pg` 8.23.1 exact (+13 runtime packages, 61 in total; `npm audit` 0 vulnerabilities; no install scripts) and
+  `@types/pg` 8.23.1 (dev). Reporter code unchanged.
+- `npm test` (server): 103 tests, 19 suites, 103 pass, 0 fail, on the first run (171 s). The graceful-shutdown
+  test took 71 s: `app.close()` waited for a client's keep-alive connection (EXP-2.2). Fixed by sending
+  `connection: close` once closing begins, and an assertion added that close completes within 3 s; re-run
+  103/103 in 23 s. Per file: `app` 48, `config` 22, `main` 6, `migrate` 6, `store` 16, `availability` 5.
+- Covered against real databases: persistence (six fields stored exactly; schema and tables limited to
+  them; 1,000-event batch; boundary timestamps; database constraint); duplicate replay (3 replays → all
+  `duplicate`, rows not rewritten; partial replay); conflicting IDs (3 field changes, 1 ms difference;
+  stored row kept); concurrency (16 identical batches at once → each event accepted exactly once; 7
+  overlapping batches → 400 stored once; 8 conflicting versions → exactly 1 accepted); rollback (trigger
+  failure mid-batch → nothing stored, retry stores all; `COMMIT` failure via deferred constraint → 500,
+  nothing acknowledged); unavailability (unreachable database → 503 within the connect timeout; terminated
+  backends → recovery; cluster stopped with an idle and a checked-out connection → 503, no crash, recovery
+  after restart); durability (200 acknowledged events survive an immediate stop with WAL recovery);
+  persistence across server restarts (real process killed and restarted → replay all `duplicate`,
+  migrations applied once); start-up refused with an unreachable database (`database_unavailable`);
+  migrations (once, concurrent start-ups, CRLF, changed or missing file refused, failing migration rolled
+  back); graceful shutdown (in-flight request finished, all connections closed); leakage (database error
+  message containing values → fixed body; no raw session ID, prompt, path or payload content in any stored
+  row; no password, URL or token in process output).
+- Fault injection into the compiled server (each restored): ack despite failed `COMMIT` → 1 failing test;
+  plain `INSERT` without `ON CONFLICT` → 8; conflict reported as duplicate → 4; database error message
+  echoed → 3; no client error listener → 2 (test process crashed); pool not ended on close → 1; year 0000
+  not refused → 1; no advisory lock → 1; checksum not compared → 1; all database errors as 500 → 2;
+  `connection: close` removed → 1. **Not detected:** replacing `BEGIN` with a no-op → 0 failing, because one
+  multi-row `INSERT` is already atomic (EXP-2.2); the explicit transaction matters once a batch writes more
+  than one statement.
+- A test process that crashes no longer leaves its cluster running: the helper stops it on exit (one cluster
+  was left by the first crash run and removed by hand; none after the fix). No `a2a-pg-*` directories or
+  `postgres` processes remained after the runs.
+- `npm test` (reporter): 540 tests, 98 suites, 540 pass, 0 fail (~238 s, run alongside the server suite).
+- Security review not run (excluded for this session since Stage 1.6.1).
+- External review: approved (P-015 → D-027).
+- **Limitations and unresolved risks:** (1) the reporter still has no sender; (2) one static shared token,
+  no TLS (loopback only); the database URL may name a non-loopback host without TLS unless it sets
+  `sslmode`; (3) migrations run at start-up with the application role, which needs DDL rights; (4) database
+  failures are not logged or counted anywhere, and `/health` does not report database state; (5) the
+  year-0000 rule lives only in the server; (6) duplicate JSON keys inside an event are still collapsed
+  before validation; (7) `observed_at` is not checked against the server clock; (8) no rate or connection
+  limits beyond the pool size and timeouts; (9) no retention cleanup (30-day criterion open); (10) the
+  graceful stop of the real process by console signal is not exercised on Windows (child processes cannot
+  be sent SIGINT; `app.close()` is tested in-process); (11) tested on Windows with PostgreSQL 18.1 only.
+
 ## Next step
-Stage 2.2 (PostgreSQL persistence and deduplication) approved; in progress.
+Stage 2.3 (reporter-to-server communication) approved; in progress.

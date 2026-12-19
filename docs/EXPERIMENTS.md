@@ -886,3 +886,35 @@ synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, n
 - With `logger: false`, `app.log` has no `level` property (a no-op logger); the real server process printed only
   its listening line while serving valid, unauthorized, malformed, unknown-route and oversized requests.
 - Fastify adds no `x-powered-by` header.
+
+## EXP-2.2 — PostgreSQL and driver behaviour relied on by persistent ingestion
+- **Environment:** Windows 11, Node.js v24.5.0, PostgreSQL 18.1 (installed binaries only; the installed
+  `postgresql-x64-18` service stayed stopped and unused), `pg` 8.23.1, Fastify 5.12.10, 2026-12-19. Docker
+  Desktop was installed but its daemon was not running, so Docker was not used. Each probe and test suite
+  created its own throwaway cluster with `initdb` in `%TEMP%\a2a-pg-*` (current user, SCRAM authentication,
+  random password, random free port on 127.0.0.1, no Unix socket) and deleted it afterwards.
+
+### Results [Verified]
+- **Test cluster start-up:** running `pg_ctl start` with `execFile` waited ~122 s, because the detached
+  `postgres` process inherits the tool's output pipes; with `spawn` and ignored stdio a cluster is ready in
+  ~2.7 s alone and ~10 s for five in parallel.
+- **Timestamps:** PostgreSQL rejects `0000-01-01T00:00:00.000Z` (SQLSTATE 22008), which the shared validator
+  accepts (`toISOString` years 0000–9999). `0001-01-01T00:00:00.000Z` and `9999-12-31T23:59:59.999Z` round-trip
+  exactly at millisecond precision.
+- **Error messages carry data:** a unique-violation error's detail contains the conflicting key; a
+  `RAISE EXCEPTION` message contains whatever the function puts in it; a refused connection's message contains
+  the address and port. No password appeared in any message observed.
+- **Concurrent inserts:** `INSERT ... ON CONFLICT DO NOTHING` for a key that another transaction has inserted
+  but not committed waits for that transaction. After a commit it inserts nothing and returns no row (the row
+  is then visible to the next statement); after a rollback it inserts.
+- **Commit-time failure:** with a deferred constraint trigger, the `INSERT` succeeds, `COMMIT` fails (P0001) and
+  the row is absent afterwards.
+- **Lost connections crash Node.js by default:** when the cluster stopped, a client checked out of a `pg.Pool`
+  emitted `error` events (57P01, then `ECONNRESET`) with no listener, which raises an unhandled `error` event
+  and stops the process. Idle pool clients report through the pool's own `error` event.
+- **Graceful close with keep-alive clients:** `app.close()` on a real listener waited ~70 s after the
+  in-flight response was sent, because the client's keep-alive connection (busy when closing began) stayed
+  open. With `connection: close` on responses sent after `preClose`, close completed in under 1 s.
+- **Atomicity:** one multi-row `INSERT ... SELECT FROM unnest(...)` is atomic on its own: with `BEGIN` replaced
+  by a no-op, a trigger failure on one row still left none of the batch stored (fault injection, 0 failing
+  tests).
