@@ -309,6 +309,45 @@ Proposed technology choices are never recorded as Accepted.
   Administrators and SYSTEM can still read the secret file. Windows only.
 - **Status:** Accepted (externally approved with Stages 1.5.1 and 1.5.2; formerly P-010).
 
+## D-022 — Lightweight hook entry point (Stage 1.5.3)
+- **Context:** Hooks must never disrupt the agent (priority 1) and must stay cheap; the key and queue live
+  in the reporter process (D-021).
+- **Decision:** a Node.js executable (`hook-main.js`, started through the `hook.js` launcher since Stage 1.6) that reads stdin with the 1 MiB limit
+  enforced while reading (draining any excess without buffering), extracts only the validated event name
+  and session ID, sends them with the authenticated IPC client, never touches the key or the queue, ends
+  itself after 2 s, always exits 0 and writes nothing to stdout or stderr. Failures the reporter cannot see
+  are appended as fixed-format lines (time, reason code) to a 64 KiB-capped file in the existing
+  owner-only reporter directory; nothing is retried or spooled.
+- **Reasoning:** Draining instead of closing stdin avoids a broken pipe on the writer side. A fixed
+  lifetime bounds the worst case independently of stdin and of the reporter. Spooling undeliverable events
+  would need durable, protected storage in the hook (the cost the reporter process removed); a bounded
+  diagnostics line keeps loss visible without that. The reporter already counts what it rejects.
+- **Alternatives:** Closing stdin at the limit (risk of EPIPE in the writer); retrying delivery (adds
+  latency to every hook while the reporter is down); spooling metadata to a hook-owned queue (needs ACL
+  checks or a pre-created protected directory per hook); a compiled native binary (dependency/toolchain).
+- **Trade-offs:** Events are lost whenever no reporter answers. The diagnostics file is unrotated and
+  stops growing at 64 KiB; it is not yet read by anything. ~75 ms per event, mostly Node start-up. The 2 s
+  lifetime is a proposal, not measured against Claude Code's own hook timeouts.
+- **Status:** Accepted with conditions (externally approved with Stage 1.5.3; formerly P-011). Conditions:
+  launcher for module-loading failures (R1) and a diagnostics ACL test (R3), both added in Stage 1.6.
+
+## D-023 — Hybrid hook registration: terminal events synchronous, the rest asynchronous (Stage 1.6.1)
+- **Context:** EXP-1.6.1 (5 sessions per configuration on 2.1.353 and 2.1.168): all-async lost the final `Stop`
+  in 10/10 sessions and `SessionEnd` in 5/5 on 2.1.168 (67–83 % delivery); all-sync and hybrid delivered 100 %
+  with no out-of-order terminal events.
+- **Decision:** register `node <install>/dist/src/hook.js` for the nine supported events with `Stop`,
+  `StopFailure` and `SessionEnd` synchronous and `SessionStart`, `UserPromptSubmit`, `PreToolUse`,
+  `PostToolUse`, `PostToolUseFailure` and `PermissionRequest` asynchronous (`async: true`), each with a
+  `timeout` above the hook's 2 s lifetime.
+- **Reasoning:** Only the terminal events were lost under async, and they fire at the end of a turn or session,
+  so making only them synchronous fixes delivery while keeping the hooks around tool calls off the agent's
+  path. Same delivery as all-sync with less added latency (2.1.168 medians: +0.14 s vs. +0.60 s).
+- **Trade-offs:** Each turn end and session end waits for the hook (~0.1–0.2 s measured; worst case ~2 s while
+  the reporter misbehaves). Async events can still be lost if a session ends while they run (not observed).
+  `StopFailure` was not exercised in EXP-1.6.1. Evidence is `-p` mode only.
+- **Status:** Accepted (externally approved with Stage 1.6.1; formerly P-013). Not yet applied: no hook is
+  registered permanently.
+
 ---
 
 ## Proposed (not approved)
@@ -320,3 +359,9 @@ Proposed technology choices are never recorded as Accepted.
 - **Alternatives:** Python (available), PowerShell, Git Bash + jq (jq not installed).
 - **Trade-offs:** Not a production-stack decision; Node process start-up cost per hook not yet measured.
 - **Status:** Proposed.
+
+## P-012 — Register all production hooks as synchronous command hooks (Stage 1.6)
+- **Context:** EXP-1.6 (one run per scenario): async hooks lost the final `Stop`; synchronous hooks delivered
+  every event.
+- **Decision:** Proposed: all nine events as synchronous command hooks.
+- **Status:** **Not approved** (external review of Stage 1.6). Strategies are compared in Stage 1.6.1.

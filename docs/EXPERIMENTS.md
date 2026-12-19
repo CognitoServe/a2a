@@ -731,3 +731,141 @@ and clients, remote (`\\server\pipe`) access, and low-integrity clients.
 A connection from another host (none available): the protection relies on network logons carrying the
 NETWORK SID [Documented, not verified here]. Local processes whose tokens carry NETWORK (possibly OpenSSH
 sessions) would also be refused [Unverified].
+
+---
+
+## EXP-1.5.3 — Hook entry point behaviour and cost
+- **Environment:** as EXP-1.5.2, 2026-12-19; real `node` subprocesses fed on stdin as Claude Code would;
+  no Claude Code hook registered.
+
+### Results [Verified]
+- **Cost per invocation** (20 sequential runs against a running reporter process): median 75 ms, p90 87 ms;
+  10 runs with no reporter: median 68 ms; `node -e 0` baseline: median 49 ms. All exit codes 0.
+- **Without the internal lifetime limit** (fault injection) a hook whose stdin never ends stays alive
+  indefinitely (process observed and stopped); with it, it ends after ~2 s.
+- **Isolation trace** (test-only `--import` preload recording every `fs` and `child_process` call): the hook
+  opens its own modules, the reporter directory and `ipc-secret`; it never touches `<root>\session-key` or
+  `<root>\queue`, never loads `event-queue.js` or `reporter.js`, and starts no process.
+
+### Not tested
+Real Claude Code invoking the entry point (synchronous or asynchronous hooks), its stdin writing and timeout
+behaviour with this executable, and other platforms. (Real Claude Code: see EXP-1.6.)
+
+---
+
+## EXP-1.6 — Live Claude Code sessions through the production hook and reporter
+- **Objective:** Verify end to end, with real Claude Code sessions, that events reach the durable queue
+  through the hook launcher and the persistent reporter without affecting the agent.
+- **Environment:** Windows 11, Node.js v24.5.0, 2026-12-19. Claude Code in `-p` mode with
+  `--input-format stream-json --output-format stream-json --verbose --model haiku --max-turns 8
+  --allowedTools Read,Bash`: the desktop-bundled CLI **2.1.353** run directly (all scenarios) and the
+  standalone CLI **2.1.168** (scenarios 1 and 3). Host `CLAUDE*`/`ANTHROPIC*` variables removed,
+  `DISABLE_AUTOUPDATER=1`. The reporter ran as `node dist/src/reporter-main.js --root <isolated temp dir>`.
+- **Registration (temporary):** each throwaway project under `%TEMP%` had a project `.claude/settings.json`
+  registering `node dist/src/hook.js --root <data dir>` for all nine supported events (`timeout` 10, no
+  matcher), as async (`async: true`) or synchronous command hooks. A test-only probe on `PostToolUse` /
+  `PostToolUseFailure` recorded payload *sizes* only. Global settings unchanged (hash checked before and
+  after). Each project had `notes.txt` with two words and a synthetic API key; prompts carried a random
+  marker. One run per scenario. (The ad-hoc driver was deleted afterwards; Stage 1.6.1 keeps a portable one.)
+- **Recorded (sanitized):** exit code, answer correctness (boolean), event types and offsets from the queue,
+  schema conformance, whether each stored `session_ref` equals the ref derived from the session's real
+  `session_id` (compared in memory), diagnostics reason codes, payload sizes, hook status messages in the
+  output stream (subtype, exit code, outcome) and stderr length. No IDs, prompts, paths or payloads.
+
+### Results [Verified, one run each]
+| # | Scenario | CLI / hooks | Agent | Events stored (offset ms) | Diagnostics |
+|---|---|---|---|---|---|
+| – | Baseline, no hooks | 2.1.353 | correct, exit 0, 3.5 s | – | – |
+| 1 | Read a file | 2.1.353 async | correct, exit 0, 3.7 s | session_start 0, prompt_submit 119, tool_use_start 1276, tool_use_end 1360, session_end 2562 (**no agent_stop**) | – |
+| 1 | Read a file | 2.1.353 sync | correct, exit 0, 4.9 s | session_start 0, prompt_submit 220, tool_use_start 1780, tool_use_end 2020, agent_stop 3415, session_end 3556 | – |
+| 1 | Read a file | 2.1.168 async | correct, exit 0, 5.3 s | session_start, prompt_submit, tool_use_start, tool_use_end (no agent_stop, no session_end) | – |
+| 2 | Three prompts, one session | 2.1.353 async | 3/3 correct, exit 0 | 11 events, 1 ref: start; prompt, tool start/end, stop; prompt, stop; prompt, tool start/end; session_end (final stop missing) | – |
+| 3 | Tool failure (missing file) | 2.1.353 async | `MISSING`, exit 0 | …, tool_use_start, **tool_use_failure**, session_end | – |
+| 3 | Tool failure | 2.1.168 async | `MISSING`, exit 0 | …, tool_use_start, tool_use_failure | – |
+| 4 | Reporter killed after prompt 1 | 2.1.353 async | 2/2 correct, exit 0 | prompt 1 events up to agent_stop; prompt 2 events lost | `unavailable` ×4 |
+| 4 | Reporter down for the session | 2.1.353 sync | correct, exit 0, 4.6 s | none (lost) | `unavailable` ×6 |
+| 5 | Restart after abrupt stop | – | – | 40 queued before = 40 after, same event IDs; `status.queued` 40; `resets` 0; start 1.95 s | – |
+| 5 | New session after restart | 2.1.353 async | correct, exit 0 | 5 events, new distinct ref | – |
+| 6 | Bash printing 3 MiB | 2.1.353 none / async / sync | `OK`, exit 0, 5.2 / 5.4 / 8.8 s | `PostToolUse` payload **31 KB** (output truncated by Claude Code); events stored | – |
+| 7 | `hook-main.js` missing | 2.1.353 sync | correct, exit 0 | none | none (cannot record) |
+| 7 | `hook-main.js` syntax error | 2.1.353 sync | correct, exit 0 | none | none |
+| 7 | A dependency missing | 2.1.353 async | correct, exit 0 | none | none |
+| 7 | Launcher itself missing | 2.1.353 sync | correct, exit 0 | none | none; **hook reported as error** (exit 1, stderr 972 bytes) |
+
+- **Agent unaffected** in all 19 sessions: every answer correct, every exit code 0, no Claude Code stderr
+  except in the launcher-missing case. The stream reported the `SessionStart` hook as `success`, exit 0, no
+  stderr in every other case, including the damaged installations.
+- **Schema:** all 56 stored events had exactly the 6 schema fields with valid values. **Session references:**
+  one per session, each equal to the ref derived from that session's real `session_id`; distinct across the
+  17 hooked sessions.
+- **Leakage scan** of all 59 stored files (key file excluded; its bytes searched for in raw and hex form) for
+  45 terms (synthetic key, prompt marker, file words, project and data paths, user name, all session IDs with
+  and without dashes): **0 hits.** The live diagnostics file was owner-only (one Allow entry, the user).
+- **Async hooks lost the final `Stop`** in `-p` mode on 2.1.353 (all 5 single-prompt async sessions and the end
+  of both multi-prompt sessions; earlier `Stop` events in multi-prompt sessions arrived); on 2.1.168
+  `SessionEnd` was also lost. Synchronous hooks delivered every event. Cause not determined. One run each.
+- Durations are single runs; no overhead figure can be derived from them.
+
+### Not tested / pending
+- **Claude Code Desktop app sessions: pending** (they require physical interaction with the app).
+  Interactive CLI sessions were not tested either.
+- A real >1 MiB hook payload (R2): not produced; Bash output was truncated to ~31 KB before the hook.
+- Graceful reporter stop between sessions (only abrupt termination was used); repeatability (one run each).
+
+### Cleanup
+Temp projects, data directory and driver deleted; Claude Code's own transcripts of the test sessions (7
+project folders under `~\.claude\projects`, containing the synthetic key) deleted. No `~\.claude.json`
+entries, processes, `a2a-` pipes or `%USERPROFILE%\.a2a` remained; global settings hash unchanged.
+
+---
+
+## EXP-1.6.1 — Hook registration strategies: async vs. synchronous vs. hybrid
+- **Objective:** Compare three registration configurations of the production hook for delivery, terminal
+  events, ordering, agent time, correlation and behaviour with the reporter unavailable.
+- **Configurations:** A `async` (all nine events `async: true`); B `sync` (all synchronous); C `hybrid` (`Stop`,
+  `StopFailure`, `SessionEnd` synchronous, the rest async); plus a no-hooks control. `timeout` 10, no matcher.
+- **Method:** `reporter/test/live/claude-hooks-live.ts` (kept in the repository; see its header for usage).
+  Fresh temp workspace with an isolated data directory and one throwaway project per configuration; the
+  production reporter process and launcher; `-p` sessions with `--model haiku --max-turns 6 --allowedTools
+  Read` and the same prompt (read `notes.txt`, reply with its first word: one tool call, six expected events);
+  host `CLAUDE*`/`ANTHROPIC*` variables removed. Configurations interleaved round-robin, 5 sessions each, then
+  2 sessions each with the reporter stopped. A session's events are attributed by the `session_ref` derived from
+  its real `session_id` (in memory). Times are wall-clock times of the Claude Code process; event times are
+  the reporter's receipt times (`observed_at`, ms). Run on the desktop-bundled CLI 2.1.353 and the standalone CLI
+  2.1.168, 2026-12-19. 30 hooked and 10 control sessions plus 12 with the reporter down (52 in total); the 7
+  pilot sessions are not counted.
+
+### Results [Verified, 5 sessions per configuration per version]
+| | none | A async | B sync | C hybrid |
+|---|---|---|---|---|
+| **2.1.353** delivery (of 30 expected) | – | 25 (83 %) | 30 (100 %) | 30 (100 %) |
+| missing `Stop` / `SessionEnd` (sessions) | – | 5 / 0 | 0 / 0 | 0 / 0 |
+| agent time median (min–max), s | 4.05 (3.96–7.28) | 4.05 (3.99–7.58) | 5.10 (4.79–8.12) | 5.46 (4.29–11.45) |
+| **2.1.168** delivery (of 30 expected) | – | 20 (67 %) | 30 (100 %) | 30 (100 %) |
+| missing `Stop` / `SessionEnd` (sessions) | – | 5 / 5 | 0 / 0 | 0 / 0 |
+| agent time median (min–max), s | 4.93 (4.62–5.52) | 4.74 (4.25–5.18) | 5.53 (5.41–5.73) | 5.07 (4.86–5.23) |
+
+- **Agent:** 30/30 hooked, 10/10 control and 12/12 reporter-down sessions answered correctly with exit 0; no hook
+  reported a non-zero exit; no session timed out.
+- **Terminal events:** async never delivered the final `Stop` (10/10 sessions, both versions) and on 2.1.168
+  never `SessionEnd` (5/5). Every synchronous `Stop` and `SessionEnd` (B and C, 20/20 sessions) was delivered.
+  In the Stage 1.6 pilot one long async session (12.8 s) did deliver `Stop`, so async loss is timing-dependent.
+- **Ordering:** in B and C (20 sessions) no non-terminal event was received after or at the same millisecond as
+  `agent_stop`, `agent_stop` always preceded `session_end` (by 138–154 ms), and nothing was received after
+  `session_end`. In C the async non-terminal events all arrived before the synchronous `Stop` (10/10).
+- **Agent time:** the medians suggest B adds ~0.6–1.0 s per session (six synchronous hooks) and C ~0.1 s on
+  2.1.168; on 2.1.353 C's median is inflated by two slow sessions (model latency: `agent_stop` at 10.3 s and
+  8.5 s), its minimum is 0.3 s above the control. Five sessions are too few for a precise overhead figure.
+- **Correlation:** every run had one `session_id`, every session's events one `session_ref`, 0 unattributed
+  events; 26 distinct sessions per version.
+- **Reporter unavailable** (2 sessions per configuration per version): no events stored, agents unaffected
+  (median 4.2–5.8 s), diagnostics `unavailable` per session: A 5 (2.1.353) and 4 (2.1.168), i.e. the async
+  terminal hooks' failures were lost too; B and C 6 (every lost event recorded).
+- **Privacy and isolation:** all 165 stored events had exactly the schema fields; leakage scan of 88 + 83 stored
+  files for 61 terms (synthetic key, prompt marker, file words, workspace and home paths, user name, all session
+  IDs) and the key bytes: 0 hits. User settings hash unchanged; workspaces and the 8 transcript folders of the
+  throwaway projects removed by the driver.
+
+### Not tested
+Desktop-app and interactive sessions; multi-tool or long sessions; other models; a slow or hung reporter (the
+synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, not measured live).

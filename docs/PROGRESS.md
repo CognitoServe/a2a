@@ -25,8 +25,11 @@ Last updated: 2026-12-19
 | Stage 1.4.2 durable local event queue | **Approved and complete** (EXP-1.4.2; 471/471 tests; D-020; Windows only) |
 | Stage 1.5.1 persistent local reporter process | **Approved and complete** with documented limitations (EXP-1.5.1; 502/502 tests; D-021; Windows only; security review PASS WITH CONDITIONS) |
 | Stage 1.5.2 IPC security remediation (F1–F3) | **Approved and complete** with documented limitations (EXP-1.5.2; 507/507 tests; D-021 amended; security review PASS WITH CONDITIONS: remote-host test outstanding) |
-| Stage 1.5.3 lightweight hook entry point | **In progress** |
-| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue and a persistent reporter process with owner-restricted named-pipe IPC (Windows). No hook registration, remote networking or server components |
+| Stage 1.5.3 lightweight hook entry point | **Approved and complete** with conditions (EXP-1.5.3; 533/533 tests; D-022; conditions R1 and R3 addressed in Stage 1.6) |
+| Stage 1.6 live Claude Code reporter integration | **Conditionally approved** (EXP-1.6; 540/540 tests; 19 live `-p` sessions; desktop sessions pending; P-012 not approved) |
+| Stage 1.6.1 hook registration strategy comparison | **Approved and complete** (EXP-1.6.1; 5 sessions × 3 configurations × 2 versions; D-023 hybrid registration; 540/540 tests) |
+| Stage 2.1 server initialization and event ingestion | **In progress** |
+| Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). No permanent hook registration, remote networking or server components |
 
 ## Open verification items
 - Non-blocking behaviour of async hooks: demonstrated in `-p` mode (EXP-0.2.6). Async hooks still running at
@@ -75,6 +78,12 @@ Last updated: 2026-12-19
   applies for ~0.4 s at start-up (read-only handles get no data and are closed at ready; denial of service
   possible); R5 a pre-restriction connection delivered after ready would be served as read-only [Unverified,
   harmless].
+- Hook entry point (Stage 1.5.3): **events are lost whenever no reporter answers** — reporter not started,
+  crashed, stopped, or still starting (~2.2 s) — and when input is over 1 MiB (R6: large `PostToolUse`
+  payloads), invalid, or the 2 s lifetime runs out; nothing is retried or spooled. Each loss is recorded
+  only as a diagnostic line, and only if the reporter directory exists (never on a machine where the reporter
+  never ran) and the file is below 64 KiB; the file is not rotated or read by anything yet. Not tested with
+  real Claude Code; the 2 s lifetime is unapproved; ~75 ms per event.
 
 ## Issue log
 - **I-001 (open) — Unexplained concurrency test failures under load (Stage 1.5.1, 2026-12-19).** In one full
@@ -234,5 +243,61 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   available). No dependencies added. Documentation of this stage was written at the start of Stage 1.5.3
   (it had been omitted at the end of Stage 1.5.2).
 
+## Stage 1.5.3 verification (2026-12-19)
+- Git checkpoint for approved Stages 1.5.1 and 1.5.2: Stage 1.5.2 documentation written first (it had been
+  omitted at the end of Stage 1.5.2), staged content inspected (only synthetic SIDs; no real SID, user name,
+  package ID or secret literal; no dependency change); committed `ba5fd3f` (P-010 → D-021, issue I-001).
+- `npm test`: 533 tests, 96 suites, 533 pass, 0 fail, 0 skipped (~188 s). `npm run typecheck`: no errors.
+  New `hook` suite: 26 (25/26 on its first run: the trace preload recursed into itself; then an assertion
+  matched the module file `session-key.js`; both test-only fixes). Other suites unchanged.
+- Covered with real hook subprocesses: 9 valid events (session_ref derived by the reporter), upper-case
+  session ID, exactly 1 MiB accepted, 16 concurrent hooks; input over 1 MiB recorded before stdin ended,
+  4 MiB drained; 10 malformed/unsupported inputs; invalid arguments; stalled stdin (with and without data)
+  ended at ~2 s; never-set-up, stopped and crashed reporter; a silent peer (timeout); an impostor (only the
+  hello sent); `queue_full` from the reporter (counted there, not in the hook); bounded diagnostics; secret
+  leakage (no payload content, session ID or key material in any file); every run exit 0 with empty stdout
+  and stderr.
+- Fault injection into the compiled hook (each restored): size checked only after stdin ends → 1 failing
+  test; no lifetime limit → stalled-stdin test hung (run killed; orphaned hook stopped); non-zero exit →
+  11; reporter rejections double-counted → 1; diagnostics unbounded → 1; hook loads the key itself → 1.
+- Afterwards: no test temp directories, hook, reporter or child processes, `a2a-` pipes or
+  `%USERPROFILE%\.a2a` remained.
+- Security review (read-only): PASS WITH CONDITIONS, no Critical/High/Medium. Condition: before any hook is
+  registered, run the executable under real Claude Code. Low: R1 a load-time import failure would print to
+  stderr and exit 1 (errors are contained only once `main` runs) [Unverified]; R2 oversized input is drained
+  only within the 2 s lifetime, after which a still-writing writer gets a broken pipe [Unverified]; R3 the
+  diagnostics file's owner-only ACL comes from inheritance and is not tested. Info: the 64 KiB bound can be
+  exceeded by ~40 bytes per concurrent hook; the trace preload does not cover `fs/promises` (unused).
+
+## Stage 1.6 verification (2026-12-19)
+- Launcher `src/hook.ts` (R1) and an independent diagnostics ACL test (R3) added; the hook tests run the
+  launcher. Targeted `hook` suite 33/33 (26 + 7). Fault injection: launcher without its try/catch → 4 of the 5
+  damaged-installation tests fail (an empty `hook-main.js` is not a load failure).
+- Live sessions (EXP-1.6): 19 real `-p` sessions (2.1.353, 2.1.168), every agent answer correct, exit 0; 56
+  events stored with exactly the schema fields; session references consistent and matching the real session
+  IDs; 40 queued events survived an abrupt reporter stop and restart; reporter outage produced `unavailable`
+  diagnostics and lost events; damaged hook modules stayed silent; a missing launcher surfaced a hook error
+  (agent unaffected); 0 leakage hits. Async hooks lost the final `Stop`.
+- Pending: Claude Code Desktop sessions (need physical interaction). Not reached: a >1 MiB payload (R2).
+- `npm test`: 540 tests, 98 suites, 540 pass, 0 fail (~202 s). Cleanup verified (EXP-1.6).
+- Security review (read-only): PASS WITH CONDITIONS — decide the registration mode; R2 and desktop sessions
+  remain open. Low: a missing launcher surfaces a hook error with a path in stderr; synchronous hooks add
+  latency to the agent path. The Stage 1.6 documentation was written at the start of Stage 1.6.1 (file edits
+  were blocked after the review).
+- External review: conditionally approved; P-012 (all synchronous) not approved; registration strategy to be
+  compared (Stage 1.6.1).
+
+## Stage 1.6.1 verification (2026-12-19)
+- Stage 1.6 documentation completed (EXP-1.6, Stage 1.6 verification, ARCHITECTURE launcher, ROADMAP; P-012
+  recorded as not approved).
+- Portable live driver `reporter/test/live/claude-hooks-live.ts` (compiled and type-checked with the suite, not
+  run by `npm test`; takes the Claude Code executable as an argument; writes only sanitized results to stdout;
+  removes its workspace and the throwaway projects' transcript folders). Pilot: 1 session per configuration.
+- Comparison (EXP-1.6.1): delivery async 83 % / 67 % (2.1.353 / 2.1.168), sync 100 %, hybrid 100 %; final `Stop`
+  missing in every async session; no out-of-order terminal events in sync or hybrid; correlation exact; agents
+  unaffected in all 52 sessions, including 12 with the reporter down. Recommendation: hybrid (P-013, approved as D-023).
+- `npm test`: 540 tests, 98 suites, 540 pass, 0 fail (~195 s). User settings unchanged; no temp workspaces,
+  processes, pipes or `%USERPROFILE%\.a2a` left. Security review not run (excluded for this session).
+
 ## Next step
-Stage 1.5.3 (lightweight hook entry point) is approved and in progress.
+Stage 2.1 (server initialization and event ingestion) is approved and in progress.

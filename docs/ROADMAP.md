@@ -41,7 +41,12 @@ Steps:
       mutual authentication, R8 counters (approved with documented limitations).
 - [x] 1.5.2 IPC security remediation: Deny NETWORK and OWNER RIGHTS pipe DACL, restriction right after
       listen, client argument validation (approved with documented limitations).
-- [ ] 1.5.3 Lightweight hook entry point (in progress).
+- [x] 1.5.3 Lightweight hook entry point: bounded stdin, 2 s lifetime, silent exit 0, authenticated IPC,
+      bounded delivery-failure diagnostics (approved with conditions).
+- [x] 1.6 Live Claude Code integration: hook launcher, live `-p` sessions end to end (conditionally
+      approved; desktop sessions pending).
+- [x] 1.6.1 Hook registration strategy: async vs. sync vs. hybrid, 5 sessions each; hybrid adopted (D-023,
+      approved).
 
 Stage acceptance criteria:
 - One command installs the reporter; one command uninstalls it and leaves no hooks, files or settings behind (verified on a clean machine).

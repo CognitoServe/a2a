@@ -43,7 +43,7 @@ payloads never reach disk or network.
 | Team permissions | Teams, invitation links, member removal, admin/member roles, sharing levels (F16–F18). | Enforced server-side on every query, in addition to local enforcement. |
 | Alert engine | Alerts for excessive approval wait, failure or lost contact, potential overlapping file modifications (F19–F21) to Slack or Discord. | Observational only; no actions on agents. |
 
-## Reporter implementation (Stages 1.1–1.5.1)
+## Reporter implementation (Stages 1.1–1.5.3)
 
 Repository layout (one Git repository; reporter is a self-contained npm package):
 
@@ -62,6 +62,8 @@ reporter/
   src/reporter.ts              persistent reporter process: start-up, request handling, R8 counters
   src/reporter-client.ts       client used by tests (and later by the hook entry point)
   src/reporter-main.ts         reporter process entry point
+  src/hook.ts                  hook launcher: the command a hook runs (Stage 1.6)
+  src/hook-main.ts             Claude Code hook entry point (Stage 1.5.3)
   src/providers/claude-code.ts Claude Code hook event names → normalized event types
   src/providers/claude-code-hook.ts  raw Claude Code hook input → normalized event (allow-list, fail closed)
   test/                        node:test suites, compiled with the sources to dist/
@@ -316,25 +318,56 @@ handle with `enqueue`, `readBatch`, `acknowledge` and `status`, or a code. One f
   in time (1 s default) and size, no retries, fixed codes (`unavailable`, `server_unverified`, rejection
   reasons, ...). It does not verify the reporter directory's ACL (it trusts the owner-only directory).
 
+### Hook entry point (Stages 1.5.3–1.6, D-022)
+`node dist/src/hook.js` is the command a Claude Code hook runs. It is a launcher with no static imports: it
+loads `hook-main.js`, and if that or a dependency is missing, unreadable or broken it exits 0 silently (Stage
+1.6, R1). A missing launcher, Node.js or `dist/` cannot be handled this way: Claude Code then reports a hook
+error, and the agent is unaffected (EXP-1.6). No hook is registered permanently yet; the approved registration
+is hybrid — `Stop`, `StopFailure`, `SessionEnd` synchronous, the rest async (D-023, EXP-1.6.1). Live checks:
+`reporter/test/live/claude-hooks-live.ts` (real sessions, not part of `npm test`).
+- **Input:** stdin read in chunks; the 1 MiB limit (`MAX_INPUT_BYTES`) is enforced while reading. Past it, the
+  buffered chunks are dropped and the rest is drained without buffering until stdin ends (so the writer
+  never gets a broken pipe), and no event is produced (R1).
+- **Extraction:** `parseHookInput` (duplicate allow-listed keys rejected) and `extractClaudeCodeMetadata`:
+  only `hook_event_name` (one of the nine supported events) and `session_id` (UUID, lowercased) are read.
+- **Delivery:** `sendEvent` (authenticated IPC, Stage 1.5.1); the reporter derives `session_ref` and stores
+  the event. The hook never loads the session key, never opens the queue and spawns no process (verified by
+  tracing real hook processes).
+- **Isolation (R2, R3):** writes nothing to stdout or stderr (warnings and uncaught-error reporting are
+  suppressed); exits 0 on every path; ends itself `LIFETIME_MS` = 2 s after start-up whatever stdin or the
+  reporter do; the IPC timeout is bounded by the remaining lifetime (at most 1 s).
+- **Delivery-failure diagnostics (R8, client side):** failures the reporter cannot see are appended as
+  `<ISO time> <reason>` to `<root>\reporter\hook-failures.log`, with reasons `oversized_input`,
+  `invalid_input`, `unsupported_event`, `lifetime_exceeded`, `unavailable`, `timeout`,
+  `server_unverified`, `protocol_error`, `internal_error`. Written only if the owner-only reporter
+  directory already exists (the hook creates no directory and sets no ACL), only while the file is below
+  64 KiB, never for rejections the reporter answered (those are in its counters), never with input content.
+- **Cost:** ~75 ms per delivered event (median of 20; Node start-up alone 49 ms), ~68 ms with no reporter.
+- **Event loss:** an event is lost — recorded only as a diagnostic line — whenever no reporter answers
+  (not started, crashed, starting up, or stopped), the input is oversized or invalid, or the lifetime runs
+  out. Nothing is retried or spooled.
+
 ### Future requirements (defined in Stage 1.2.2; not implemented)
 Recorded from the Stage 1.2 security audit; each needs its own approved step.
 - **R1 — Bounded streaming stdin reader.** The hook entry point reads stdin incrementally and stops as soon
   as more than `MAX_INPUT_BYTES` (1 MiB) have arrived: it drops what it has read, produces no event and never
-  buffers further input. `parseHookInput`'s limit applies only to input already in memory.
+  buffers further input. `parseHookInput`'s limit applies only to input already in memory. *Implemented in
+  Stage 1.5.3 (drains the rest without buffering).*
 - **R2 — Internal process lifetime limit.** Every hook process ends itself on an internal timer and never
   relies on stdin closing or on Claude Code's timeout (S1). The limit value is to be measured and approved.
+  *Implemented in Stage 1.5.3 with a proposed 2 s.*
 - **R3 — No stdout output.** The hook process writes nothing to stdout (for some events Claude Code adds
   hook stdout to the agent's context [Documented]; EXP-0.2.5 checked injection at output level only) and
   nothing sensitive to stderr, and exits with status 0 on every path, including its own
-  failures.
+  failures. *Implemented in Stage 1.5.3 (nothing at all on stdout or stderr).*
 - **R4 — Clear temporary key buffers** after import where ownership permits (key storage requirement 9).
   *Implemented in Stage 1.4.1 for the key store.*
 - **R5 — Secure persistent key storage** meeting key storage requirements 1–9 above. *Implemented in Stage
   1.4.1 on Windows; macOS and Linux not implemented; uninstall (requirement 8) not implemented.*
 - **R8 — Durable drop accounting (S3).** When the hook entry point cannot enqueue (`queue_full`,
   `write_failed`, ...), it must record the failure without sensitive data so lost events can be counted.
-  *Reporter side implemented in Stage 1.5.1 (counters for every rejection the reporter sees). Events a
-  hook cannot deliver because no reporter is reachable are not counted yet.*
+  *Reporter side implemented in Stage 1.5.1 (counters for every rejection the reporter sees); hook side in
+  Stage 1.5.3 (bounded diagnostics file, not yet aggregated or reported anywhere).*
 - **R6 — Measure real hook payload sizes** (per event type, including large `PostToolUse` tool responses)
   before the 1 MiB limit is confirmed; oversized payloads are currently dropped, so `tool_use_end` events
   with large responses would be lost.
