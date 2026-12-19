@@ -70,6 +70,8 @@ Stage acceptance criteria:
 - [x] 2.3 Reporter-to-server delivery: background sender, acknowledgement-based deletion, backoff,
       permanent rejections set aside (approved). Covers "events queued during a
       server outage are delivered after recovery" for loopback development; retention remains.
+- [ ] 2.4 End-to-end tests with real Claude Code sessions and production components (executed;
+      awaiting external review; EXP-2.4).
 
 ## Stage 3 — State engine (F9)
 - Each approved status (Working, Needs approval, Your turn, Failed, Lost contact, Ended) is derived correctly from recorded event sequences (test per status).

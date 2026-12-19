@@ -36,5 +36,10 @@ Follow every step in order. Do not skip steps. Do not start a step outside the a
    Update `docs/PROGRESS.md`; add experiments to `docs/EXPERIMENTS.md` and significant decisions to
    `docs/DECISIONS.md`. Separate verified facts, assumptions and proposals.
 10. **Stop and await approval.**
-    Report: what changed, acceptance criteria with evidence (pass/fail), risks, open questions, and a
-    proposed next step. Do not begin the next step.
+    Report: verdict, what changed, test counts, bugs fixed, unresolved blockers and decisions requiring
+    approval. Do not begin the next step.
+
+**Reporting rule (permanent):** Keep user-facing reports under 200 words unless a critical issue requires
+explanation. Include only verdict, changes, test counts, bugs fixed, unresolved blockers and decisions
+requiring approval. Store detailed evidence in project documentation. Avoid repetitive progress narration
+and large tables.

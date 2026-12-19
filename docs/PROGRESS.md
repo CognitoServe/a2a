@@ -31,6 +31,7 @@ Last updated: 2026-12-19
 | Stage 2.1 server initialization and event ingestion | **Approved and complete** (EXP-2.1; server 65/65, reporter 540/540 tests; D-024, D-025; no persistence) |
 | Stage 2.2 PostgreSQL persistence and deduplication | **Approved and complete** (EXP-2.2; server 103/103, reporter 540/540 tests; D-026, D-027; real isolated PostgreSQL 18.1) |
 | Stage 2.3 reporter-to-server communication | **Approved and complete** (EXP-2.3; server 125/125, reporter 576/576 tests; D-028; loopback development delivery) |
+| Stage 2.4 end-to-end testing | **Executed — awaiting external review** (EXP-2.4; 36 live sessions on 2.1.168 and 2.1.353, all passed; no product bug found; server 125/125, reporter 576/576 tests) |
 | Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stages 2.1–2.2): health check and authenticated batch ingestion on loopback, stored in PostgreSQL in one transaction per batch with versioned migrations and idempotent deduplication. Reporter-to-server delivery (Stage 2.3): background sender in the reporter process, loopback HTTP with the development token. No permanent hook registration or retention cleanup |
 
 ## Open verification items
@@ -429,5 +430,25 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   events lost before reaching the queue (no reporter running, Stage 1.5.3) are unaffected by delivery; (8)
   Windows only; tested with PostgreSQL 18.1 and Node.js 24.5.
 
+## Stage 2.4 verification (2026-12-19)
+- Stage 2.3 approval recorded and committed separately: `c30ca53` (P-016 → D-028); Stage 2.3 code was
+  committed earlier as `e38b1b7`.
+- Reporting rule added to `CLAUDE.md` and `.claude/skills/incremental-development/SKILL.md`.
+- Reusable driver `server/test/live/e2e-live.ts` (EXP-2.4): production builds of server, reporter and hook
+  launcher, throwaway PostgreSQL, hybrid hooks, sanitized JSON output, full cleanup. `pg-cluster.ts` gained
+  `logText()` for the PostgreSQL log scan.
+- Live results: 36/36 sessions passed on Claude Code 2.1.168 and 2.1.353 (normal, server down during the
+  session, database down during the session, reporter restart with pending events, concurrent sessions);
+  216/216 events stored once; 0 missing, 0 duplicated, 0 unattributed; 0 leakage hits.
+- Bugs: none found in the live runs, so no product fix or regression test was needed. One driver defect was
+  found by review before the first full run (the outage trigger could fire before the session's baseline
+  was read) and fixed.
+- `npm test`: server 125/125 (69 s); reporter 576/576 (~216 s).
+- Security review not run (excluded for this session since Stage 1.6.1).
+- **Limitations:** `-p` mode only (desktop and interactive sessions, permission prompts, tool failures and
+  `StopFailure` not exercised); outages were abrupt kills (graceful signal stops not testable on Windows from
+  the driver); delivery statistics reset on each reporter start (the driver snapshots them before the
+  restart); events produced while no reporter runs are still lost (Stage 1.5.3); 2 runs per version only.
+
 ## Next step
-Stage 2.4 (end-to-end testing) approved; in progress.
+External review of Stage 2.4. No further stage is approved.

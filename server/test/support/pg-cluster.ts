@@ -10,7 +10,7 @@
  */
 
 import { spawn, spawnSync } from 'node:child_process';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { appendFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -30,6 +30,8 @@ export interface TestCluster {
   start(): Promise<void>;
   /** `fast` is a clean shutdown; `immediate` aborts without a checkpoint, like a crash (recovery from WAL). */
   stop(mode?: 'fast' | 'immediate'): Promise<void>;
+  /** The PostgreSQL server log so far (for leakage checks). */
+  logText(): string;
   /** Stops the cluster immediately (no checkpoint) and deletes its directory. */
   destroy(): Promise<void>;
 }
@@ -113,6 +115,13 @@ export async function createCluster(): Promise<TestCluster> {
     port,
     password,
     url,
+    logText() {
+      try {
+        return readFileSync(join(root, 'server.log'), 'utf8');
+      } catch {
+        return '';
+      }
+    },
     async createDatabase() {
       const name = `a2a_${randomBytes(6).toString('hex')}`;
       const client = new pg.Client({ connectionString: url() });

@@ -940,3 +940,38 @@ synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, n
   response for 8 s and four concurrent hook clients sending 25 events each, the server committed the first
   batch while the reporter was killed; all 100 events were still queued. After a restart they were delivered,
   each stored exactly once, and the committed batch came back as `duplicate`.
+
+## EXP-2.4 — Live end-to-end runs with real Claude Code sessions
+- **Environment:** Windows 11, Node.js v24.5.0, PostgreSQL 18.1 (throwaway cluster), Claude Code 2.1.168
+  (standalone CLI) and 2.1.353 (desktop-bundled CLI), model `haiku`, `-p` mode, 2026-12-19.
+- **Driver:** `server/test/live/e2e-live.ts` (not run by `npm test`). Production builds as separate processes:
+  `server/dist/server/src/main.js`, `reporter/dist/src/reporter-main.js` (delivery enabled with a random
+  token), `reporter/dist/src/hook.js` registered with the hybrid strategy (D-023) in a throwaway project.
+  Outages are abrupt (TerminateProcess for the server and reporter, `pg_ctl stop -m immediate` for
+  PostgreSQL), triggered as soon as the session's first event is stored.
+- **Runs:** one pilot (1 session) and two full runs per version (9 sessions each: 3 normal, server down,
+  database down, reporter restart with pending events, 3 concurrent) — 36 sessions in the full runs.
+
+### Results [Verified]
+- **Agents unaffected:** 36/36 sessions exited 0 with the correct answer and no hook errors, including
+  those during server and database outages; agent time 4.4–7.2 s.
+- **Capture and delivery:** 36/36 sessions complete (all six expected event types); 216 events stored, 216
+  distinct event IDs; no repeated session-level events; no event of an unknown session; schema checks passed.
+  With everything running, a session's events were in PostgreSQL within 0.1 s of the session ending.
+- **Outages:** the outage began while the agent was running in all 4 server-down and 4 database-down
+  sessions; delivery resumed without intervention 2.8–5.8 s after a server restart and 3.4–9.6 s after a
+  database restart (backoff). The first reporter run recorded 8 network failures and 4–5 server errors (503)
+  before recovery, with no events lost or duplicated.
+- **Reporter restart:** with the server down, each session's events were pending in the queue; after the
+  reporter was killed and restarted (and the server started) they were delivered 2.5–3.2 s later.
+- **Concurrency and correlation:** 3 concurrent sessions per run; every session had exactly one session ID and
+  one `session_ref`, equal to the one derived from its session ID with the run's key.
+- **Leakage:** 0 hits for 30 terms (file content, secret, marker, paths, user name, session IDs in both forms,
+  the token, the database password and URL) in the database, the A2A data directory, the PostgreSQL log and
+  the server and reporter output. Process output was only the fixed `listening on <addr>` and `ready` lines.
+- **Other:** queue drained and nothing quarantined at the end of every run; no hook diagnostics; user
+  settings unchanged; workspace, cluster and transcript folders removed. Reporter start-up 2.2–4.7 s, server
+  start-up 0.4–0.8 s.
+- **Not covered:** interactive or desktop-app sessions (Stage 1.6 pending item), permission prompts, tool
+  failures and `StopFailure` (not provoked), graceful (signal) shutdowns, events lost while no reporter runs
+  (known Stage 1.5.3 limitation, not exercised here).

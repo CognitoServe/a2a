@@ -24,6 +24,9 @@ Details live in `docs/`. This file holds only permanent working rules.
 - Distinguish verified facts, assumptions and proposals in every report.
 - Stop after each approved step and await approval.
 
+## Reporting
+- Keep user-facing reports under 200 words unless a critical issue requires explanation. Include only verdict, changes, test counts, bugs fixed, unresolved blockers and decisions requiring approval. Store detailed evidence in project documentation. Avoid repetitive progress narration and large tables.
+
 ## Skills
 - `/incremental-development` — workflow for implementing an approved step.
 - `/a2a-security-review` — evidence-based A2A security review (strictly read-only).
