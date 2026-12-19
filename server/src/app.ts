@@ -1,11 +1,13 @@
 /**
- * A2A server application (Stages 2.1 and 2.2): health check and batch event ingestion into PostgreSQL.
+ * A2A server application (Stages 2.1, 2.2 and 3.2): health check, batch event ingestion into PostgreSQL and
+ * the read-only agent status API (`sessions.ts`).
  *
  * Privacy and safety rules:
  * - No logging (Fastify's logger is disabled), so no request, header or body is ever written anywhere.
  * - Every error response is `{ "error": <fixed code> }`; per-event rejections carry fixed codes and schema
  *   field names only. No input value, header, parser message or stack trace is ever returned.
- * - Ingestion requires the development token (checked before the body is read) and accepts JSON only.
+ * - Ingestion and the status API require the development token (checked before the body is read); ingestion
+ *   accepts JSON only.
  * - Valid events are stored in one transaction per batch (`store.ts`). A 200 response is sent only after
  *   that transaction committed, so every `accepted` or `duplicate` result is durable; on any database failure
  *   the batch is rolled back and the response is a fixed 503 or 500 error that acknowledges nothing.
@@ -19,6 +21,8 @@ import type pg from 'pg';
 
 import { classifyDatabaseError } from './db.js';
 import { validateEvent, type NormalizedEvent, type ValidationError } from './schema.js';
+import { eventPage, isSessionRef, parseEventPageQuery, parseSessionListQuery, sessionPage, sessionView } from './sessions.js';
+import { deriveSessionStates, loadEvents, sessionTimeline } from './state.js';
 import { isStorable, storeEvents, type StoreOutcome } from './store.js';
 
 /** Maximum request body: 1 MiB. */
@@ -44,6 +48,9 @@ export type ErrorCode =
   | 'malformed_batch'
   | 'empty_batch'
   | 'batch_too_large'
+  | 'invalid_query'
+  | 'invalid_cursor'
+  | 'invalid_session_ref'
   | 'storage_unavailable'
   | 'internal_error';
 
@@ -82,6 +89,13 @@ export function buildApp(options: AppOptions): FastifyInstance {
     onConstructorPoisoning: 'error',
     requestTimeout: 10_000,
     return503OnClosing: true,
+    // Router errors (an undecodable or overlong path parameter) bypass the error handler and by default
+    // echo the request path in their body; answer them with a fixed code instead.
+    frameworkErrors: (_error, _request, reply) => {
+      const fixed: FastifyReply = reply;
+      fixed.header('cache-control', 'no-store');
+      return fixed.code(400).send({ error: 'malformed_request' satisfies ErrorCode });
+    },
   });
 
   // Graceful shutdown: `app.close()` stops accepting requests, lets in-flight ones finish, then ends the pool.
@@ -208,6 +222,53 @@ export function buildApp(options: AppOptions): FastifyInstance {
       results: complete,
     };
     return response;
+  });
+
+  /** Runs a read; a database failure becomes a fixed 503 or 500 error. */
+  async function read<T>(reply: FastifyReply, run: () => Promise<T>): Promise<T | FastifyReply> {
+    try {
+      return await run();
+    } catch (error) {
+      const code = classifyDatabaseError(error);
+      return fail(reply, code === 'storage_unavailable' ? 503 : 500, code);
+    }
+  }
+
+  app.get('/v1/sessions', { onRequest: authenticate }, async (request, reply) => {
+    const query = parseSessionListQuery(request.query);
+    if (!query.ok) {
+      return fail(reply, 400, query.error);
+    }
+    return read(reply, async () => sessionPage(deriveSessionStates(await loadEvents(options.pool)), query.value));
+  });
+
+  app.get('/v1/sessions/:session_ref', { onRequest: authenticate }, async (request, reply) => {
+    const ref = (request.params as Record<string, unknown>)['session_ref'];
+    if (!isSessionRef(ref)) {
+      return fail(reply, 400, 'invalid_session_ref');
+    }
+    if (Object.keys(request.query as object).length > 0) {
+      return fail(reply, 400, 'invalid_query');
+    }
+    return read(reply, async () => {
+      const state = deriveSessionStates(await loadEvents(options.pool, [ref]))[0];
+      return state === undefined ? fail(reply, 404, 'not_found') : { session: sessionView(state) };
+    });
+  });
+
+  app.get('/v1/sessions/:session_ref/events', { onRequest: authenticate }, async (request, reply) => {
+    const ref = (request.params as Record<string, unknown>)['session_ref'];
+    if (!isSessionRef(ref)) {
+      return fail(reply, 400, 'invalid_session_ref');
+    }
+    const query = parseEventPageQuery(request.query);
+    if (!query.ok) {
+      return fail(reply, 400, query.error);
+    }
+    return read(reply, async () => {
+      const timeline = sessionTimeline(await loadEvents(options.pool, [ref]));
+      return timeline.length === 0 ? fail(reply, 404, 'not_found') : { session_ref: ref, ...eventPage(timeline, query.value) };
+    });
   });
 
   return app;

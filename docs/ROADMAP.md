@@ -85,7 +85,9 @@ Stage acceptance criteria:
 - `Stop` maps to "Your turn" and is never treated as task success (test).
 - Missing heartbeats produce "Lost contact" after a *TBD* timeout (test).
 - Out-of-order and missing events produce a defined, documented state (tests).
-- [x] 3.1 Deterministic state engine derived from stored events (approved; EXP-3.1, D-029). Covers all statuses except Lost contact, `Stop` → Your turn, out-of-order and missing
+- [x] 3.1 Deterministic state engine derived from stored events (approved; EXP-3.1, D-029).
+- [x] 3.2 Read-only agent status API: session list, detail and event timeline with filters, attention
+      ordering and cursor pagination (approved with a correction; EXP-3.2, D-030). Covers all statuses except Lost contact, `Stop` → Your turn, out-of-order and missing
       events. Lost contact waits for heartbeats (timeout *TBD*).
 
 ## Stage 4 — Live dashboard (F12–F15)

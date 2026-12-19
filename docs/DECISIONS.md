@@ -491,6 +491,28 @@ Proposed technology choices are never recorded as Accepted.
   activity; a lost `session_end` leaves a session in its last status until heartbeats exist.
 - **Status:** Accepted (externally approved with Stage 3.1; formerly P-017).
 
+## D-030 — Agent status API (Stage 3.2)
+- **Context:** Stage 3.2 requires session list, detail and paginated timeline endpoints with provider and
+  status filters, deterministic sorting, attention-first ordering, the development authentication, sanitized
+  responses and errors, using the state engine and PostgreSQL, without inventing unavailable metadata.
+- **Proposal:** three authenticated read-only `GET` endpoints (`docs/ARCHITECTURE.md`, "Agent status API");
+  status derived per request from stored events (D-029); attention order Needs approval, Failed, Lost contact,
+  Your turn, Working, Ended, then most recent status change, then `session_ref`; `needs_attention` true for
+  Needs approval, Failed and Lost contact only; keyset cursors over that
+  order; closed query parameter set; fixed error codes; Fastify `frameworkErrors` answering router errors
+  with `malformed_request` (their default body echoes the path, found in this stage).
+- **Alternatives considered:** offset pagination (simpler, but pages shift and repeat as sessions change);
+  oldest waiting first within a status (longest wait is arguably more urgent; chosen order shows fresh changes
+  first, revisit with Stage 4/8 thresholds); a stored status table (contradicts D-029); returning null
+  person/repository/branch/task fields (implies the data exists).
+- **Correction at approval:** Your turn is a normal status, not an attention status: `needs_attention` is
+  false for it (it was true in the executed Stage 3.2). The order itself was already Your turn after the
+  attention statuses.
+- **Trade-offs:** every list request scans all events; a session can move between pages when its status
+  changes mid-walk; one shared
+  token grants read access to every session (development only; roles are Stage 7).
+- **Status:** Accepted with the correction above (externally approved with Stage 3.2; formerly P-018).
+
 ---
 
 ## Proposed (not approved)

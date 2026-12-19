@@ -33,6 +33,7 @@ Last updated: 2026-12-19
 | Stage 2.3 reporter-to-server communication | **Approved and complete** (EXP-2.3; server 125/125, reporter 576/576 tests; D-028; loopback development delivery) |
 | Stage 2.4 end-to-end testing | **Approved and complete** (EXP-2.4; 36 live sessions on 2.1.168 and 2.1.353, all passed; no product bug found; server 125/125, reporter 576/576 tests) |
 | Stage 3.1 agent state engine | **Approved and complete** (EXP-3.1; D-029; server 206/206 tests; 6/6 injected faults caught) |
+| Stage 3.2 agent status API | **Approved and complete** (EXP-3.2; D-030 with correction: Your turn is not an attention status; server 232/232 tests; 1 bug fixed) |
 | Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stages 2.1–2.2): health check and authenticated batch ingestion on loopback, stored in PostgreSQL in one transaction per batch with versioned migrations and idempotent deduplication. Reporter-to-server delivery (Stage 2.3): background sender in the reporter process, loopback HTTP with the development token. No permanent hook registration or retention cleanup |
 
 ## Open verification items
@@ -472,5 +473,23 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   last status; a lost `prompt_submit` hides one turn's activity; approval outcome unknown; ordering relies on
   reporter clocks; whole-session reads (no bound yet); not exercised live.
 
+## Stage 3.2 verification (2026-12-19)
+- Stage 3.1 approval recorded (P-017 → D-029) and committed with the Stage 3.1 code as `351d436`, pushed.
+- `server/src/sessions.ts` and three routes in `server/src/app.ts`: `GET /v1/sessions`,
+  `GET /v1/sessions/:session_ref`, `GET /v1/sessions/:session_ref/events` (P-018). `state.ts` gained
+  `loadEvents` and `sessionTimeline`. No migration, table or dependency; reporter unchanged.
+- `server/test/sessions.test.ts`: 25 tests (EXP-3.2).
+- **Bug fixed:** Fastify router errors echoed the request path; now a fixed `malformed_request`
+  (`frameworkErrors`), with a regression test.
+- `npm test`: server 231/231 (101 s). Reporter suite not re-run: no reporter file changed.
+- Security review not run (excluded for this session since Stage 1.6.1).
+- **Limitations:** full event scan per list request; sessions can move between pages when their status
+  changes; one shared development token reads every session; Lost contact never appears (no heartbeats);
+  no person, repository, branch or task data exists to return.
+
+- **Approval correction (2026-12-19):** P-018 accepted as D-030 with one correction: Your turn is a normal
+  status, so `needs_attention` is now false for it. Logic in `server/src/sessions.ts`, one test updated and one
+  added (`sessions.test.ts`, 26 tests); server 232/232.
+
 ## Next step
-Stage 3.2 (agent status API) approved; in progress.
+Stage 4.1 (dashboard foundation) approved; in progress.

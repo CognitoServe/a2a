@@ -495,6 +495,37 @@ stored. Statuses: Working, Needs approval, Your turn, Failed, Lost contact, Ende
     sessions (EXP-1.6.1), and late ones are handled by rule 1, but a slow asynchronous `prompt_submit`
     observed after its turn's `agent_stop` would show Working until the next event (unverified, not observed).
 
+## Agent status API (Stage 3.2, D-030)
+`server/src/sessions.ts`, routes in `server/src/app.ts`. Read-only; every endpoint requires the development
+token (`Authorization: Bearer`, checked before anything else) and answers `cache-control: no-store`. Status
+is derived on every request from the stored events by the state engine (D-029); nothing is cached or stored.
+
+| Endpoint | Query | Response (200) |
+|---|---|---|
+| `GET /v1/sessions` | `provider`, `status`, `limit` (1–200, default 50), `cursor` | `{ sessions: [view], next_cursor }` |
+| `GET /v1/sessions/:session_ref` | none | `{ session: view }`, or 404 `not_found` |
+| `GET /v1/sessions/:session_ref/events` | `limit`, `cursor` | `{ session_ref, events: [{ event_id, event_type, observed_at, status_after }], next_cursor }`, or 404 |
+
+- **Session view:** `session_ref`, `provider`, `status` (`working`, `needs_approval`, `your_turn`, `failed`,
+  `lost_contact`, `ended`), `needs_attention`, `status_since`, `last_event_at`, `event_count`,
+  `start_missing`. Person, repository, branch, task and other card fields are not collected, so they are not
+  returned (no placeholders). `received_at`, `schema_version` and raw data are never returned.
+- **Order:** attention rank (Needs approval, Failed, Lost contact, Your turn, Working, Ended), then most recent
+  `status_since`, then `session_ref`: a total order. `needs_attention` is true for Needs approval, Failed and
+  Lost contact only; Your turn is a normal status (D-030). Timelines
+  use the engine's order (`observed_at`, lifecycle rank, `event_id`).
+- **Pagination:** keyset cursors (base64url of the last item's sort key: rank, `status_since`, `session_ref`;
+  or `observed_at`, `event_type`, `event_id`). A page starts strictly after the cursor's position, so no item
+  is repeated within a walk; a session whose status changes between requests can move to a page already read
+  or still to come. `next_cursor` is `null` on the last page.
+- **Errors (fixed bodies, inputs never echoed):** 401 `unauthorized`; 400 `invalid_query` (unknown, repeated
+  or malformed parameter), `invalid_cursor`, `invalid_session_ref` (not 64 lowercase hex),
+  `malformed_request` (router errors: undecodable or overlong path parameter); 404 `not_found`;
+  503 `storage_unavailable`, 500 `internal_error`.
+- **Cost:** each list request reads every stored event; each session request reads that session's events
+  (index `events_session_observed_idx`). Adequate for development volumes only; retention (carried forward)
+  and Stage 4 must bound it.
+
 ## Failure isolation principles
 - The agent must behave identically whether A2A is healthy, broken, slow or absent.
 - Hook adapters do minimal work and hand off; network I/O never happens inside the agent's hook path.

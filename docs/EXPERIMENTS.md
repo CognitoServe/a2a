@@ -991,3 +991,26 @@ synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, n
   tool events reviving a finished turn (9).
 - **Assumption [Partly verified]:** `observed_at` order matches lifecycle order within a turn (EXP-1.6.1:
   10/10 hybrid sessions); a slow asynchronous `prompt_submit` after its `Stop` was not observed or tested live.
+
+## EXP-3.2 — Agent status API verification
+- **Environment:** Windows 11, Node.js v24.5.0, Fastify 5.12.10, PostgreSQL 18.1 throwaway cluster,
+  2026-12-19. No Claude Code session was run (no capture or delivery code changed).
+- **Tests [Verified]:** `server/test/sessions.test.ts`, 25 tests through the real ingestion endpoint and
+  PostgreSQL: empty results; five rejected authorization forms on all endpoints (before query validation),
+  HEAD, write methods; 21 sessions of every derivable status plus one without `session_start` stored out of
+  order with a redelivery; field allow-lists and absence of person/repository/branch/task terms; attention
+  order; determinism; filters (each status, `lost_contact` empty, provider); full walks for page sizes 1–50
+  equal the unpaged list with the expected page count; a session added mid-walk is not repeated; detail equals
+  the list view; timelines in engine order with `status_after`; timeline walks for page sizes 1–6; 14 invalid
+  query forms, 11 malformed or tampered cursors, 6 invalid session references, unknown parameters; PostgreSQL
+  stopped (immediate): fixed 503 on all endpoints with no password, port, address, driver text or session
+  reference, then recovery.
+- **Bug found [Verified]:** Fastify's default answers to router errors echoed the request path:
+  `FST_ERR_MAX_PARAM_LENGTH` (414, path parameter over 100 characters) and `FST_ERR_BAD_URL` (400,
+  undecodable `%`-escape). They bypass the error handler. Fixed with `frameworkErrors` (400
+  `malformed_request`); regression test covers both, with and without a token.
+- **Fault injection [Verified]:** four mutations of the compiled code, each caught: `frameworkErrors`
+  removed (1 failure), attention order reversed (2), status filter ignored (1), cursor inclusive (3).
+- `npm test`: server 231/231 (101 s).
+- **Approval correction (D-030):** `needs_attention` false for Your turn; new test checks Your turn, Working
+  and Ended are never flagged, Needs approval and Failed always are, and flagged sessions come first.

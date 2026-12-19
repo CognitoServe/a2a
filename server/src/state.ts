@@ -165,14 +165,40 @@ const SELECT_EVENTS = `SELECT event_id::text AS event_id, schema_version, provid
   to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS observed_at
   FROM events`;
 
+/** Reads stored events: all, or those of the given `session_ref` values. Throws on database failure. */
+export async function loadEvents(pool: pg.Pool, sessionRefs?: readonly string[]): Promise<NormalizedEvent[]> {
+  const result =
+    sessionRefs === undefined
+      ? await pool.query<NormalizedEvent>(SELECT_EVENTS)
+      : await pool.query<NormalizedEvent>(`${SELECT_EVENTS} WHERE session_ref = ANY($1::text[])`, [sessionRefs]);
+  return result.rows;
+}
+
 /**
  * Derives session states from the persisted event history: all sessions, or the given `session_ref` values.
  * Throws on database failure (map with `classifyDatabaseError`).
  */
 export async function loadSessionStates(pool: pg.Pool, sessionRefs?: readonly string[]): Promise<SessionState[]> {
-  const result =
-    sessionRefs === undefined
-      ? await pool.query<NormalizedEvent>(SELECT_EVENTS)
-      : await pool.query<NormalizedEvent>(`${SELECT_EVENTS} WHERE session_ref = ANY($1::text[])`, [sessionRefs]);
-  return deriveSessionStates(result.rows);
+  return deriveSessionStates(await loadEvents(pool, sessionRefs));
+}
+
+export interface TimelineEntry {
+  readonly event: NormalizedEvent;
+  /** The session's status after this event (equal to the previous one when the event changed nothing). */
+  readonly status_after: SessionStatus;
+}
+
+/** One session's distinct events in engine order, each with the status it left the session in. */
+export function sessionTimeline(events: readonly NormalizedEvent[]): TimelineEntry[] {
+  const distinct = new Map<string, NormalizedEvent>();
+  for (const event of events) {
+    if (!distinct.has(event.event_id)) {
+      distinct.set(event.event_id, event);
+    }
+  }
+  let current: Current = 'none';
+  return [...distinct.values()].sort(compareEvents).map((event) => {
+    current = next(current, event.event_type) ?? current;
+    return { event, status_after: current === 'none' ? 'your_turn' : current };
+  });
 }
