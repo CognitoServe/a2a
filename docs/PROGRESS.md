@@ -30,7 +30,7 @@ Last updated: 2026-12-19
 | Stage 1.6.1 hook registration strategy comparison | **Approved and complete** (EXP-1.6.1; 5 sessions × 3 configurations × 2 versions; D-023 hybrid registration; 540/540 tests) |
 | Stage 2.1 server initialization and event ingestion | **Approved and complete** (EXP-2.1; server 65/65, reporter 540/540 tests; D-024, D-025; no persistence) |
 | Stage 2.2 PostgreSQL persistence and deduplication | **Approved and complete** (EXP-2.2; server 103/103, reporter 540/540 tests; D-026, D-027; real isolated PostgreSQL 18.1) |
-| Stage 2.3 reporter-to-server communication | **Executed — awaiting external review** (EXP-2.3; server 125/125, reporter 576/576 tests; P-016; loopback development delivery) |
+| Stage 2.3 reporter-to-server communication | **Approved and complete** (EXP-2.3; server 125/125, reporter 576/576 tests; D-028; loopback development delivery) |
 | Application implementation | Reporter library only: schema v1 (nine event types), validation, bounded parsing, duplicate-key rejection, allow-list extraction, session_ref derivation, persistent session key storage, durable local event queue, a persistent reporter process with owner-restricted named-pipe IPC and a hook launcher and entry point (Windows). Server (Stages 2.1–2.2): health check and authenticated batch ingestion on loopback, stored in PostgreSQL in one transaction per batch with versioned migrations and idempotent deduplication. Reporter-to-server delivery (Stage 2.3): background sender in the reporter process, loopback HTTP with the development token. No permanent hook registration or retention cleanup |
 
 ## Open verification items
@@ -418,6 +418,7 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   because two tests did not stop the sender when an assertion failed; fixed with `finally`.
 - No `a2a-*` temporary directories or `postgres` processes remained; user settings unchanged.
 - Security review not run (excluded for this session since Stage 1.6.1).
+- Committed as `e38b1b7`; external review: approved (P-016 → D-028).
 - **Limitations and unresolved risks:** (1) development only: plain HTTP to loopback, one shared static
   token, no per-reporter identity; (2) a persistent 401, 4xx/5xx or invalid response retries the same batch
   forever with capped backoff (counted; events kept); (3) rejected events accumulate in quarantine, count
@@ -429,4 +430,4 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   Windows only; tested with PostgreSQL 18.1 and Node.js 24.5.
 
 ## Next step
-External review of Stage 2.3 and P-016. No further stage is approved.
+Stage 2.4 (end-to-end testing) approved; in progress.

@@ -1,7 +1,7 @@
 # Architecture
 
 Status: **PRELIMINARY.** This describes components and responsibilities. The local reporter uses Node.js,
-TypeScript (strict), `node:test` and npm (D-012) and delivers events to the server over loopback HTTP (P-016,
+TypeScript (strict), `node:test` and npm (D-012) and delivers events to the server over loopback HTTP (D-028,
 Stage 2.3). The server uses Node.js, TypeScript (strict), Fastify and
 `node:test` (D-024, Stage 2.1) and stores events in PostgreSQL through `pg` (D-026, D-027, Stage 2.2). The
 reporter-to-server transport is loopback HTTP for development only (Stage 2.3); the server's deployment is the approved Docker requirement. Technology choices require experimental
@@ -350,7 +350,7 @@ is hybrid — `Stop`, `StopFailure`, `SessionEnd` synchronous, the rest async (D
   (not started, crashed, starting up, or stopped), the input is oversized or invalid, or the lifetime runs
   out. Nothing is retried or spooled.
 
-### Delivery to the server (Stage 2.3, P-016; development only)
+### Delivery to the server (Stage 2.3, D-028; development only)
 - **Enabled by** `A2A_DEV_TOKEN` in the reporter's environment (the server's development token); destination
   `A2A_SERVER_URL`, default `http://127.0.0.1:8787`, restricted to `http://` and `127.0.0.1`, `[::1]` or
   `localhost` (connected as 127.0.0.1). Invalid settings stop start-up (exit 2, fixed code). The token is

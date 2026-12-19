@@ -431,30 +431,12 @@ Proposed technology choices are never recorded as Accepted.
   `sslmode`.
 - **Status:** Accepted (externally approved with Stage 2.2; formerly P-015).
 
----
-
-## Proposed (not approved)
-
-## P-001 — Experimental probes use Node.js built-ins only
-- **Context:** Node.js v24.5.0 is installed; `jq` is not. EXP-0.2.1 used a Node built-in-only probe.
-- **Decision:** Proposed: continue using Node.js built-ins for Stage 0 experiment scripts.
-- **Reasoning:** No dependency installation; JSON parsing available; already proven to run as a hook.
-- **Alternatives:** Python (available), PowerShell, Git Bash + jq (jq not installed).
-- **Trade-offs:** Not a production-stack decision; Node process start-up cost per hook not yet measured.
-- **Status:** Proposed.
-
-## P-012 — Register all production hooks as synchronous command hooks (Stage 1.6)
-- **Context:** EXP-1.6 (one run per scenario): async hooks lost the final `Stop`; synchronous hooks delivered
-  every event.
-- **Decision:** Proposed: all nine events as synchronous command hooks.
-- **Status:** **Not approved** (external review of Stage 1.6). Strategies are compared in Stage 1.6.1.
-
-## P-016 — Reporter-to-server delivery (Stage 2.3)
+## D-028 — Reporter-to-server delivery (Stage 2.3)
 - **Context:** Stage 2.3 requires a background sender in the reporter process: bounded batches, the
   development token, deletion only of acknowledged events after validating the response, retention after
   failures, exponential backoff with jitter, no overlapping cycles, permanent rejections neither retried
   forever nor deleted, sanitized statistics, loopback development connections only.
-- **Decision:** Proposed:
+- **Decision:**
   - **Transport:** `node:http`, one connection per request (`agent: false`, `connection: close`), a 10 s hard
     deadline per request, responses over 1 MiB refused. Destination `http://` with `127.0.0.1`, `[::1]` or
     `localhost` (mapped to 127.0.0.1) only; no TLS, credentials in the URL, path or query.
@@ -489,4 +471,22 @@ Proposed technology choices are never recorded as Accepted.
   count towards the queue bound until removed by hand. An event set aside because of a server-side rule can
   only be recovered manually. Statistics do not survive restarts. No TLS and no per-reporter credentials, so
   this is for loopback development only.
+- **Status:** Accepted (externally approved with Stage 2.3; formerly P-016).
+
+---
+
+## Proposed (not approved)
+
+## P-001 — Experimental probes use Node.js built-ins only
+- **Context:** Node.js v24.5.0 is installed; `jq` is not. EXP-0.2.1 used a Node built-in-only probe.
+- **Decision:** Proposed: continue using Node.js built-ins for Stage 0 experiment scripts.
+- **Reasoning:** No dependency installation; JSON parsing available; already proven to run as a hook.
+- **Alternatives:** Python (available), PowerShell, Git Bash + jq (jq not installed).
+- **Trade-offs:** Not a production-stack decision; Node process start-up cost per hook not yet measured.
 - **Status:** Proposed.
+
+## P-012 — Register all production hooks as synchronous command hooks (Stage 1.6)
+- **Context:** EXP-1.6 (one run per scenario): async hooks lost the final `Stop`; synchronous hooks delivered
+  every event.
+- **Decision:** Proposed: all nine events as synchronous command hooks.
+- **Status:** **Not approved** (external review of Stage 1.6). Strategies are compared in Stage 1.6.1.

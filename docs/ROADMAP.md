@@ -67,8 +67,8 @@ Stage acceptance criteria:
 - [x] 2.2 PostgreSQL persistence, versioned migrations, transactional batches and deduplication
       (approved). Covers the deduplication criterion above for the server side; outage
       delivery and retention remain.
-- [ ] 2.3 Reporter-to-server delivery: background sender, acknowledgement-based deletion, backoff,
-      permanent rejections set aside (executed; awaiting external review). Covers "events queued during a
+- [x] 2.3 Reporter-to-server delivery: background sender, acknowledgement-based deletion, backoff,
+      permanent rejections set aside (approved). Covers "events queued during a
       server outage are delivered after recovery" for loopback development; retention remains.
 
 ## Stage 3 — State engine (F9)
