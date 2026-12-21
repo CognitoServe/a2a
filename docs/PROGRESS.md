@@ -617,5 +617,7 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Repository and branch labels approved and implemented (D-040, EXP-4.23): `a2a.js label`, event schema version 2,
   migration 0008, cards, details and filter.
 
+- All-projects installation verified once in the real user settings and removed without a trace (EXP-4.24).
+
 ## Next step
-Permission for one real `--user` installation with Codex's `/hooks` review.
+The user does Codex's `/hooks` review (manual test in `docs/RELEASE.md`), then decides on the release.

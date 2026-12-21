@@ -1554,3 +1554,14 @@ D-040, approved as P-022.
 
 **Suites:** server 373, reporter 601, dashboard 68. The full server run had two failures, tests that count the database
 migrations (now 8); corrected, and both files then passed completely.
+
+## EXP-4.24 — All-projects installation in real user settings (2026-12-21)
+With the user's permission, once, then removed. `a2a.js setup ... --claude --codex --user --yes` against the real `~/.claude`
+and `~/.codex`, with a throwaway TLS team server and data folder.
+- **Installed [Verified]:** 9 Claude Code and 8 Codex hooks; every other Claude Code setting unchanged.
+- **Monitored [Verified]:** Claude Code (`-p`) and Codex (`exec`) in two unrelated folders without any project settings each
+  delivered session start, prompt, stop and end. Both agents answered normally.
+- **Removed [Verified]:** `remove --delete-data --yes` restored `settings.json` byte for byte (SHA-256), `hooks.json` was gone again,
+  `config.toml` was never changed, and no reporter was left running.
+- **Not verified:** Codex's `/hooks` review. The hooks were allowed for that one run (`--dangerously-bypass-hook-trust`), because the
+  review stores a lasting trust entry in `config.toml` that `a2a.js remove` does not take away.

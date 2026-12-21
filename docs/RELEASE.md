@@ -1,7 +1,7 @@
 # A2A V1 release guide and readiness
 
 **State on 2026-12-21: not ready to release as V1.** Everything in the reduced V1 scope works and is verified below, except
-one real all-projects installation (see Blockers).
+Codex's `/hooks` review (see Blockers).
 
 Moved to V1.1 or later (decided 2026-12-21): alerts, task descriptions, "full detail" sharing.
 
@@ -83,7 +83,7 @@ Done = verified with recorded evidence. Real = with real agents; Auto = automate
 
 | # | Feature | State |
 |---|---|---|
-| 1 | One-command install and clean removal | Done on Windows for projects (Real, Auto); all projects only on redirected folders (Auto); a clean second PC is untested |
+| 1 | One-command install and clean removal | Done on Windows for one project and for all projects (Real, Auto; EXP-4.24); a clean second PC is untested |
 | 2 | Claude Code and Codex hooks | Partly: see the table above |
 | 3–5 | Common event format, no sensitive content, offline queue | Done (Real, Auto) |
 | 6 | Heartbeat every 30 s | Done (Real, Auto) |
@@ -99,7 +99,8 @@ Done = verified with recorded evidence. Real = with real agents; Auto = automate
 | 19–21 | Alerts | V1.1 |
 
 ## Blockers
-1. **One real all-projects installation** with Codex's `/hooks` review. It changes global Claude Code and Codex settings.
+1. **Codex's `/hooks` review**, which every Codex user has to do once. It stores a lasting trust entry in the user's Codex
+   settings, so the user does it (step 3 of the manual test).
 
 Before calling it a general release, or stated as limitations:
 
@@ -110,7 +111,7 @@ Before calling it a general release, or stated as limitations:
 ## Manual test (about 15 minutes)
 1. Deploy with `docs/DEPLOYMENT.md`; create the first admin; sign in.
 2. Set up a device with `--project <test folder>`; check `status`.
-3. Start Claude Code and Codex in that folder together. Both appear with your name and device; a permission question shows
+3. Start `codex` in that folder, enter `/hooks` and trust the A2A entries. Then start Claude Code and Codex there together. Both appear with your name and device; a permission question shows
    **Needs approval**, a finished answer **Your turn**, closing the session **Ended**.
 4. Stop the server (`docker compose stop server`), keep working, start it: the missed events arrive once, in order.
 5. `a2a.js stop`: after 90 seconds open sessions show **Lost contact**; the agent keeps working. `a2a.js start` recovers.
