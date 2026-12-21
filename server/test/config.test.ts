@@ -11,7 +11,7 @@ describe('loadConfig', () => {
   it('binds to 127.0.0.1:8787 by default', () => {
     assert.deepEqual(loadConfig({ A2A_DEV_TOKEN: TOKEN, A2A_DATABASE_URL: DB }), {
       ok: true,
-      config: { mode: 'development', host: DEFAULT_HOST, port: DEFAULT_PORT, devToken: TOKEN, databaseUrl: DB, transport: { kind: 'plain' } },
+      config: { mode: 'development', host: DEFAULT_HOST, port: DEFAULT_PORT, devToken: TOKEN, databaseUrl: DB, retentionDays: 30, transport: { kind: 'plain' } },
     });
     assert.equal(DEFAULT_HOST, '127.0.0.1');
   });
@@ -31,6 +31,13 @@ describe('loadConfig', () => {
     }
   });
 
+  it('accepts a retention period of 1 to 3650 days', () => {
+    for (const days of [1, 90, 3650]) {
+      const result = loadConfig({ A2A_DEV_TOKEN: TOKEN, A2A_DATABASE_URL: DB, A2A_RETENTION_DAYS: String(days) });
+      assert.equal(result.ok && result.config.retentionDays, days);
+    }
+  });
+
   const failures: [string, Record<string, string>, string][] = [
     ['no token', {}, 'missing_dev_token'],
     ['an empty token', { A2A_DEV_TOKEN: '' }, 'missing_dev_token'],
@@ -45,6 +52,7 @@ describe('loadConfig', () => {
     ['a negative port', { A2A_DEV_TOKEN: TOKEN, A2A_SERVER_PORT: '-1' }, 'invalid_port'],
     ['a port too high', { A2A_DEV_TOKEN: TOKEN, A2A_SERVER_PORT: '65536' }, 'invalid_port'],
     ['a non-numeric port', { A2A_DEV_TOKEN: TOKEN, A2A_SERVER_PORT: '80a' }, 'invalid_port'],
+    ...['', '0', '-1', '030', '1.5', '30d', '3651', 'forever'].map((days): [string, Record<string, string>, string] => [`retention of "${days}" days`, { A2A_DEV_TOKEN: TOKEN, A2A_DATABASE_URL: DB, A2A_RETENTION_DAYS: days }, 'invalid_retention_days']),
     ['no database URL', { A2A_DEV_TOKEN: TOKEN }, 'missing_database_url'],
     ['an empty database URL', { A2A_DEV_TOKEN: TOKEN, A2A_DATABASE_URL: '' }, 'missing_database_url'],
     ['a database URL that is not a URL', { A2A_DEV_TOKEN: TOKEN, A2A_DATABASE_URL: `host=db password=${TOKEN}` }, 'invalid_database_url'],

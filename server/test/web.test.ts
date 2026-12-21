@@ -23,6 +23,7 @@ import { runAdmin } from '../scripts/admin.js';
 import { createAppDatabase } from './support/app-role.js';
 import { event } from './support/fixtures.js';
 import { createCluster, type TestCluster } from './support/pg-cluster.js';
+import { createUser } from './support/team.js';
 
 const HOST = 'a2a.test';
 const SAME = { host: HOST, origin: `https://${HOST}`, 'x-a2a': '1', 'sec-fetch-site': 'same-origin' };
@@ -146,8 +147,9 @@ describe('accounts and sign-in', () => {
     await admin.query("INSERT INTO teams (team_id, name) VALUES ($1, 'Team B')", [teamB]);
     const mine = event();
     const theirs = event();
-    await storeEvents(pool, teamA, [mine as unknown as NormalizedEvent]);
-    await storeEvents(pool, teamB, [theirs as unknown as NormalizedEvent]);
+    const ada = (await admin.query("SELECT user_id::text AS id FROM users WHERE login = 'ada'")).rows[0].id as string;
+    await storeEvents(pool, teamA, [mine as unknown as NormalizedEvent], ada);
+    await storeEvents(pool, teamB, [theirs as unknown as NormalizedEvent], (await createUser(pool, teamB, 'zed')).userId);
     const list = await get('/api/v1/sessions', adminCookie);
     assert.equal(list.statusCode, 200, list.body);
     assert.deepEqual(list.json().sessions.map((s: { session_ref: string }) => s.session_ref), [mine['session_ref']]);

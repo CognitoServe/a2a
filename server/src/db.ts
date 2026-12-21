@@ -7,7 +7,7 @@
  *   the process (EXP-2.2).
  * - Driver and server error messages can contain the database address and stored values (EXP-2.2), so they
  *   are never logged, returned or rethrown with their message: callers get one of two fixed codes.
- * - Every statement and connection attempt is time-limited, so a slow or unreachable database cannot hold a
+ * - Every statement and connection attempt is time-limited (maintenance work generously, on its own connection), so a slow or unreachable database cannot hold a
  *   request open indefinitely.
  */
 
@@ -16,6 +16,8 @@ import pg from 'pg';
 export const POOL_MAX_CONNECTIONS = 10;
 export const CONNECT_TIMEOUT_MS = 5_000;
 export const STATEMENT_TIMEOUT_MS = 5_000;
+/** Migrations, index rebuilds and retention may touch every row; requests never may. */
+export const MAINTENANCE_TIMEOUT_MS = 600_000;
 export const APPLICATION_NAME = 'a2a-server';
 
 export type DatabaseErrorCode = 'storage_unavailable' | 'internal_error';
@@ -23,14 +25,15 @@ export type DatabaseErrorCode = 'storage_unavailable' | 'internal_error';
 const ignore = (): void => {};
 
 /** Creates a pool for `databaseUrl` (never logged). Connections are opened lazily, on first use. */
-export function createPool(databaseUrl: string): pg.Pool {
+export function createPool(databaseUrl: string, purpose: 'requests' | 'maintenance' = 'requests'): pg.Pool {
+  const timeout = purpose === 'requests' ? STATEMENT_TIMEOUT_MS : MAINTENANCE_TIMEOUT_MS;
   const pool = new pg.Pool({
     connectionString: databaseUrl,
-    max: POOL_MAX_CONNECTIONS,
+    max: purpose === 'requests' ? POOL_MAX_CONNECTIONS : 1,
     connectionTimeoutMillis: CONNECT_TIMEOUT_MS,
     idleTimeoutMillis: 30_000,
-    statement_timeout: STATEMENT_TIMEOUT_MS,
-    query_timeout: STATEMENT_TIMEOUT_MS + 1_000,
+    statement_timeout: timeout,
+    query_timeout: timeout + 1_000,
     idle_in_transaction_session_timeout: 10_000,
     application_name: APPLICATION_NAME,
   });

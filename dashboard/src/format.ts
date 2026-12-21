@@ -97,7 +97,7 @@ export const formatDateTime = (iso: string) => `${formatDate(iso)} ${formatClock
 
 /** History notes: what is known to be missing or was ignored. Never a claim about unobserved activity. */
 export const NOTE_LABEL: Readonly<Record<HistoryNote, string>> = {
-  start_missing: 'Earlier events were not observed',
+  start_missing: 'Earlier events are not in the history (not observed, or deleted after the retention period)',
   prompt_missing: 'The start of this turn was not observed',
   after_turn: 'Not within an observed turn; status unchanged',
   after_end: 'Arrived after the session ended; status unchanged',

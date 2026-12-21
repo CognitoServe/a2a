@@ -94,9 +94,12 @@ only hooks you have reviewed and trusted). Verified with `codex exec` only; the 
 a permanent install are not verified yet. Codex sessions never show Failed (Codex has no failure hook).
 
 ## Team mode (D-037, in progress)
+To deploy with Docker, see `docs/DEPLOYMENT.md`; this section explains the settings and everyday use.
+
 `A2A_MODE=team` is for a server reached over a network: dashboard sign-in (step 7c) and reporter enrollment
 (step 7d), sharing levels, the audit log and rate limits (step 7e) work; the live end-to-end check is `node server/dist/server/test/live/team-live.js --cli <claude.exe>` (real sessions, uses quota). The review findings of EXP-4.17 are fixed (EXP-4.18). Build the dashboard first (`npm run build` in
 `dashboard/`): the server serves `dashboard/dist`. Settings, all checked at start-up:
+- `A2A_RETENTION_DAYS` (default 30, both modes): activity received longer ago is deleted.
 - No `A2A_DEV_TOKEN` (refused if set, even empty).
 - Exactly one transport: `A2A_TLS_CERT` + `A2A_TLS_KEY` (absolute paths to PEM files; any `A2A_SERVER_HOST`
   address), or `A2A_TRUSTED_PROXY=<proxy IP>` with `A2A_SERVER_HOST` a loopback or private address and the proxy

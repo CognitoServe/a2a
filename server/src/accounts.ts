@@ -10,7 +10,7 @@ import type pg from 'pg';
 
 import { audit } from './audit.js';
 import { dummyHash, hashPassword, inHashingSlot, passwordProblem, verifyPassword, type PasswordProblem } from './passwords.js';
-import { withTeams } from './scope.js';
+import { setTeams, withTeams } from './scope.js';
 import type { Queryable } from './state.js';
 
 export const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -133,7 +133,15 @@ export async function acceptInvitation(
         return { ok: false, code: 'login_taken' };
       }
     }
-    await client.query('INSERT INTO memberships (team_id, user_id, role) VALUES ($1, $2, $3)', [invitation.team_id, userId, invitation.role]);
+    // Someone who comes back to a team starts by sharing nothing if sessions of theirs are still stored there: the
+    // default would show the team what they may have chosen to hide before they left (their choice ended with the
+    // old membership). They can share again with one click.
+    await setTeams(client, [invitation.team_id]);
+    await client.query(
+      `INSERT INTO memberships (team_id, user_id, role, sharing)
+       SELECT $1, $2, $3, CASE WHEN EXISTS (SELECT 1 FROM session_owners WHERE team_id = $1 AND user_id = $2) THEN 'nothing' ELSE 'status_only' END`,
+      [invitation.team_id, userId, invitation.role],
+    );
     await client.query('UPDATE invitations SET used_at = now() WHERE token_hash = $1', [sha256(token)]);
     await audit(client, userId, 'invitation_accepted', invitation.team_id);
     await client.query('COMMIT');

@@ -7,10 +7,10 @@
  *   session is later than its indexed last event, the engine's fold continues from the stored state; otherwise
  *   (late or out-of-order delivery) the session is recomputed from all its stored events.
  * - `reconcileSessionIndex` recomputes every session whose row is missing, has no events left, counts a
- *   different number of events, or was written by another engine version. The server runs it at start-up and
- *   after retention purges, so the index can always be rebuilt from the events.
- * - Writers of one session are serialized by a transaction-scoped advisory lock taken after the events are
- *   inserted; each statement after it sees every committed event of the session (READ COMMITTED).
+ *   different number of events, or was written by another engine version. The server runs it at start-up, so the
+ *   index can always be rebuilt from the events. Retention recomputes the sessions it purges (`retention.ts`).
+ * - Writers of one session (ingestion, reconciliation, retention) are serialized by a transaction-scoped advisory
+ *   lock; each statement after it sees every committed event of the session (READ COMMITTED).
  * Lost contact is not stored: it depends on the current time and is applied when reading (`contact.ts`).
  * Every row belongs to one team (D-037 step 7b); every function works on one team, or reads the given teams.
  */
@@ -19,7 +19,7 @@ import { SHOWN_NAME } from './accounts.js';
 import type pg from 'pg';
 
 import type { NormalizedEvent } from './schema.js';
-import { allTeamIds, withTeams } from './scope.js';
+import { allTeamIds, LOCAL_TEAM_ID, withTeams } from './scope.js';
 import { compareEvents, continueSummary, deriveSessionStates, loadEvents, type Queryable, type SessionSummary } from './state.js';
 
 /** Bump when the state engine's rules change: every indexed session is then recomputed at start-up. */
@@ -50,7 +50,8 @@ const UPSERT = `INSERT INTO session_index (team_id, session_ref, provider, statu
     last_received_at = EXCLUDED.last_received_at, event_count = EXCLUDED.event_count,
     start_missing = EXCLUDED.start_missing, engine_version = EXCLUDED.engine_version`;
 
-async function lock(db: Queryable, teamId: string, refs: readonly string[]): Promise<void> {
+/** Serializes writers of these sessions until the transaction ends. */
+export async function lockSessions(db: Queryable, teamId: string, refs: readonly string[]): Promise<void> {
   // One order for every writer, so two transactions never wait on each other's locks.
   for (const ref of [...refs].sort()) {
     await db.query('SELECT pg_advisory_xact_lock($1, hashtext($2))', [LOCK_NAMESPACE, `${teamId}:${ref}`]);
@@ -58,7 +59,7 @@ async function lock(db: Queryable, teamId: string, refs: readonly string[]): Pro
 }
 
 /** Recomputes the given sessions from their stored events (the caller holds their locks). */
-async function recompute(db: Queryable, teamId: string, refs: readonly string[]): Promise<void> {
+export async function recomputeSessions(db: Queryable, teamId: string, refs: readonly string[]): Promise<void> {
   if (refs.length === 0) return;
   const events = await loadEvents(db, [teamId], refs);
   const states = new Map(deriveSessionStates(events).map((state) => [state.session_ref, state]));
@@ -88,7 +89,8 @@ interface StoredRow extends SessionSummary {
 
 /**
  * Brings the index up to date with `inserted`, the events this transaction has just stored. Must run inside
- * that transaction; throws on database failure (the caller rolls back, so events and index never diverge).
+ * that transaction, after `lockSessions` for their sessions; throws on database failure (the caller rolls back, so
+ * events and index never diverge).
  */
 export async function indexNewEvents(db: Queryable, teamId: string, inserted: readonly NormalizedEvent[]): Promise<void> {
   const bySession = new Map<string, NormalizedEvent[]>();
@@ -96,7 +98,6 @@ export async function indexNewEvents(db: Queryable, teamId: string, inserted: re
     bySession.set(event.session_ref, [...(bySession.get(event.session_ref) ?? []), event]);
   }
   if (bySession.size === 0) return;
-  await lock(db, teamId, [...bySession.keys()]);
   const rows = await db.query<StoredRow>(
     `SELECT session_ref, provider, status, ${ISO('status_since')} AS status_since, ${ISO('first_event_at')} AS first_event_at,
        ${ISO('last_event_at')} AS last_event_at, event_count AS events, start_missing, engine_version
@@ -123,7 +124,7 @@ export async function indexNewEvents(db: Queryable, teamId: string, inserted: re
       [ref, next.status, next.status_since, next.last_event_at, next.events, next.start_missing, teamId],
     );
   }
-  await recompute(db, teamId, full);
+  await recomputeSessions(db, teamId, full);
 }
 
 /**
@@ -149,8 +150,8 @@ export async function reconcileSessionIndex(pool: pg.Pool): Promise<number> {
     for (let start = 0; start < refs.length; start += RECONCILE_CHUNK) {
       const chunk = refs.slice(start, start + RECONCILE_CHUNK);
       await withTeams(pool, [teamId], async (client) => {
-        await lock(client, teamId, chunk);
-        await recompute(client, teamId, chunk);
+        await lockSessions(client, teamId, chunk);
+        await recomputeSessions(client, teamId, chunk);
       });
     }
     total += refs.length;
@@ -169,7 +170,8 @@ export interface IndexFilter {
   readonly activeTo?: string;
   /**
    * Team mode: the signed-in user. Leaves out sessions of others who share nothing with the team, or are no longer
-   * its members (D-010). Every session read goes through this query first.
+   * its members (D-010), and sessions with no known owner, except in the local team (development data has none).
+   * Every session read goes through this query first.
    */
   readonly viewer?: string;
 }
@@ -190,7 +192,7 @@ export async function loadIndexedSessions(db: Queryable, teamIds: readonly strin
   if (filter.refPrefix !== undefined) add((n) => `starts_with(i.session_ref, ${n})`, filter.refPrefix);
   if (filter.activeFrom !== undefined) add((n) => `i.last_event_at >= ${n}::timestamptz`, filter.activeFrom);
   if (filter.activeTo !== undefined) add((n) => `i.first_event_at <= ${n}::timestamptz`, filter.activeTo);
-  if (filter.viewer !== undefined) add((n) => `(o.user_id IS NULL OR o.user_id = ${n}::uuid OR m.sharing <> 'nothing')`, filter.viewer);
+  if (filter.viewer !== undefined) add((n) => `(o.user_id = ${n}::uuid OR m.sharing <> 'nothing' OR (o.user_id IS NULL AND i.team_id = '${LOCAL_TEAM_ID}'))`, filter.viewer);
   const result = await db.query<IndexedSession>(
     `SELECT i.team_id::text AS team_id, i.session_ref, i.provider, i.status, ${ISO('i.status_since')} AS status_since, ${ISO('i.first_event_at')} AS first_event_at,
        ${ISO('i.last_event_at')} AS last_event_at, ${ISO('i.last_received_at')} AS last_received_at, i.event_count AS events,
@@ -206,5 +208,12 @@ export async function loadIndexedSessions(db: Queryable, teamIds: readonly strin
      ORDER BY i.team_id, i.session_ref`,
     values,
   );
-  return result.rows;
+  // A session can be stored in two of the reader's teams (its device was enrolled for another team while it ran). It
+  // is one session: the part with the latest event is shown, everywhere the same.
+  const latest = new Map<string, IndexedSession>();
+  for (const row of result.rows) {
+    const other = latest.get(row.session_ref);
+    if (other === undefined || row.last_event_at > other.last_event_at) latest.set(row.session_ref, row);
+  }
+  return [...latest.values()];
 }

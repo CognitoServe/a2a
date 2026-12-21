@@ -7,3 +7,7 @@ dist/
 .env.*
 *.log
 .claude/settings.local.json
+
+# The deployment's certificate and private key
+deploy/tls/*
+!deploy/tls/README.md

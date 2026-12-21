@@ -21,7 +21,11 @@ import { createFixtureApi, type FixtureData } from './fixture-api.ts';
 const FILE = fileURLToPath(new URL('./responses.json', import.meta.url));
 
 /** What the server derives at the reference time, with the fixture reporters' heartbeats. */
-const contactStates = () => withContact(deriveSessionStates(FIXTURE_EVENTS), lastContacts(FIXTURE_EVENTS, FIXTURE_REPORTER_SEEN), Date.parse(REFERENCE_TIME));
+const contactStates = () =>
+  withContact(deriveSessionStates(FIXTURE_EVENTS), lastContacts(FIXTURE_EVENTS, FIXTURE_REPORTER_SEEN), Date.parse(REFERENCE_TIME)).map((state) => ({
+    ...state,
+    first_event_at: FIXTURE_EVENTS.filter((e) => e.session_ref === state.session_ref).map((e) => e.observed_at).sort()[0] ?? '',
+  }));
 
 function derive(): FixtureData {
   const states = contactStates();

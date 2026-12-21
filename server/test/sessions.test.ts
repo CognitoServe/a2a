@@ -22,7 +22,7 @@ import { createCluster, type TestCluster } from './support/pg-cluster.js';
 type Type = NormalizedEvent['event_type'];
 const TOKEN = newToken();
 const AUTH = { authorization: `Bearer ${TOKEN}` };
-const SESSION_KEYS = ['device', 'event_count', 'last_event_at', 'last_seen_at', 'needs_attention', 'owner', 'provider', 'session_ref', 'start_missing', 'status', 'status_since'];
+const SESSION_KEYS = ['device', 'event_count', 'first_event_at', 'last_event_at', 'last_seen_at', 'needs_attention', 'owner', 'provider', 'session_ref', 'start_missing', 'status', 'status_since'];
 const EVENT_KEYS = ['event_id', 'event_type', 'note', 'observed_at', 'received_at', 'status_after'];
 const SHAPES: Record<Exclude<SessionStatus, 'lost_contact'>, Type[]> = {
   needs_approval: ['session_start', 'prompt_submit', 'tool_use_start', 'permission_request'],

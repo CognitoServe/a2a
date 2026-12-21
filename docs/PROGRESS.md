@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-20
+Last updated: 2026-12-21
 
 | Item | State |
 |---|---|
@@ -595,6 +595,15 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 
 - Stages 4.3 and 4.4, the V1 audit and checkpoints 1–7 committed locally in one commit at the user's request (2026-12-21);
   the "not committed" notes above describe the state when each entry was written. Not pushed.
+- Checkpoint 8 executed (EXP-4.19, D-038): the server deletes expired activity by itself (`A2A_RETENTION_DAYS`, default
+  30); `compose.yaml` runs server and database with one command (`docs/DEPLOYMENT.md`). A race that could make a private
+  session visible to its team fixed. Server 359, reporter 587, dashboard 66; fresh deployment on Docker Desktop passed
+  19 checks. Linux host not tested. Awaiting review; not committed.
+
+- V1 completion, part 1 (EXP-4.20): full security review (no critical or high finding); sharing choice kept when someone
+  rejoins, sessions without an owner hidden, one session in two teams listed once, unused reporter rows deleted; the
+  dashboard filters by person and shows when a session started; the hook installer moved to the reporter
+  (`reporter/src/hook-install.ts`) and can write Codex's `hooks.json`. Committed locally; not pushed.
 
 ## Next step
-External review of Stages 4.2–4.4 and checkpoints 1–7. Checkpoint 8 (retention and Docker) is proposed, not approved.
+V1 completion: device command (D-039), live validation and release documents.

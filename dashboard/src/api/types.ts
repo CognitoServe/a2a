@@ -31,6 +31,8 @@ export interface SessionView {
   readonly status: SessionStatus;
   readonly needs_attention: boolean;
   readonly status_since: string;
+  /** The first event in the history: the session's start, unless `start_missing`. */
+  readonly first_event_at: string;
   readonly last_event_at: string;
   /** Server time of the latest contact: an event of the session or a heartbeat of its reporter (D-033). */
   readonly last_seen_at: string;

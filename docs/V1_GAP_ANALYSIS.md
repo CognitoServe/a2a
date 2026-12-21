@@ -52,7 +52,7 @@ implemented · MI = missing · DF = defective · BL = blocked by a provider limi
 | 5 | P1 | (done, EXP-4.10; real user-level run pending approval) Installer hardening: version check, `status` command, optional user-level install with explicit approval, uninstall report | Real CLI + desktop session with installed hooks |
 | 6 | P1 | (done for `codex exec`, EXP-4.11; install and TUI/desktop pending) Codex investigation (EXP) then adapter through the same reporter and privacy rules | Real Codex sessions, leakage scan |
 | 7 | P2 | (design accepted: D-037, docs/TEAM_SECURITY_DESIGN.md; steps 7a–7f pending) Team security design (enrollment, per-reporter credentials, dashboard login, team scoping, TLS) — design for approval first | Security review; cross-team read tests |
-| 8 | P2 | Server-side configurable retention job; Docker Compose deployment with persistent PostgreSQL | Fresh-deployment test from docs |
+| 8 | P2 | (done, EXP-4.19; Linux host pending) Server-side configurable retention job; Docker Compose deployment with persistent PostgreSQL | Fresh-deployment test from docs |
 
 ## 4. Regression and live-validation matrix
 
@@ -67,7 +67,7 @@ implemented · MI = missing · DF = defective · BL = blocked by a provider limi
 | Install / uninstall | `local-stack.test.ts` | real CLI and desktop session; settings restored byte-identical |
 | Codex | adapter tests from recorded fixtures | real Codex sessions |
 | Team isolation | cross-team API tests | two reporters, two dashboards |
-| Deployment | — | fresh Docker Compose deploy from docs |
+| Deployment | — | fresh Docker Compose deploy (done on Docker Desktop, EXP-4.19) |
 
 ## 5. Decisions requiring approval
 1. **Heartbeat design** (checkpoint 3): new event or endpoint, 30 s interval, 90 s Lost-contact timeout, and

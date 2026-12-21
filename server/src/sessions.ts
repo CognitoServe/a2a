@@ -157,13 +157,15 @@ function compareSessions(a: { rank: number; since: string; ref: string }, b: { r
 const keyOf = (state: SessionSummary) => ({ rank: ATTENTION_RANK[state.status], since: state.status_since, ref: state.session_ref });
 
 /** The session fields the API returns. */
-export function sessionView(state: ContactState & { readonly owner?: string | null; readonly device?: string | null }) {
+export function sessionView(state: ContactState & { readonly first_event_at: string; readonly owner?: string | null; readonly device?: string | null }) {
   return {
     session_ref: state.session_ref,
     provider: state.provider,
     status: state.status,
     needs_attention: NEEDS_ATTENTION.has(state.status),
     status_since: state.status_since,
+    /** The first event in the history; the session's start unless `start_missing`. */
+    first_event_at: state.first_event_at,
     last_event_at: state.last_event_at,
     last_seen_at: state.last_seen_at,
     event_count: state.events,
@@ -173,7 +175,7 @@ export function sessionView(state: ContactState & { readonly owner?: string | nu
   };
 }
 
-export function sessionPage(states: readonly (ContactState & { readonly owner?: string | null; readonly device?: string | null })[], query: SessionListQuery) {
+export function sessionPage(states: readonly (ContactState & { readonly first_event_at: string; readonly owner?: string | null; readonly device?: string | null })[], query: SessionListQuery) {
   const matching = states
     .filter((state) => (query.provider === undefined || state.provider === query.provider) && (query.status === undefined || state.status === query.status))
     .sort((a, b) => compareSessions(keyOf(a), keyOf(b)));

@@ -14,6 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 
+import { acceptInvitation, createInvitation, removeMember } from '../src/accounts.js';
 import { purgeAuditLog } from '../src/audit.js';
 import { buildApp } from '../src/app.js';
 import { createPool } from '../src/db.js';
@@ -21,7 +22,7 @@ import { migrate } from '../src/migrate.js';
 import { createRateLimiter } from '../src/rate-limit.js';
 import { createEnrollmentCode, enrollReporter } from '../src/reporter-credentials.js';
 import type { NormalizedEvent } from '../src/schema.js';
-import { withTeams } from '../src/scope.js';
+import { LOCAL_TEAM_ID, withTeams } from '../src/scope.js';
 import { storeEvents } from '../src/store.js';
 import { COOKIE } from '../src/web.js';
 import { createAppDatabase } from './support/app-role.js';
@@ -137,7 +138,7 @@ describe('sharing and identity', () => {
     assert.deepEqual((await get(grace, '/v1/auth/me')).json().teams.map((t: { sharing: string }) => t.sharing), ['status_only', 'status_only']);
   });
 
-  it('hides the sessions of someone who left the team, and shows sessions that have no owner', async () => {
+  it('hides the sessions of someone who left the team, and sessions whose owner is unknown', async () => {
     const eve = await createUser(pool, teamA, 'eve');
     const ref = await session((await device(eve, teamA)).credential);
     assert.ok((await refs(bob)).includes(ref));
@@ -145,8 +146,48 @@ describe('sharing and identity', () => {
     assert.ok(!(await refs(bob)).includes(ref));
     const e = event() as unknown as NormalizedEvent;
     await storeEvents(pool, teamA, [e]);
-    const view = (await get(bob, `/v1/sessions/${e.session_ref}`)).json().session;
+    assert.ok(!(await refs(bob)).includes(e.session_ref));
+    assert.equal((await get(bob, `/v1/sessions/${e.session_ref}`)).statusCode, 404);
+    // Development data in the local team never had owners.
+    await addMember(pool, LOCAL_TEAM_ID, bob.userId);
+    const local = event() as unknown as NormalizedEvent;
+    await storeEvents(pool, LOCAL_TEAM_ID, [local]);
+    const view = (await get(bob, `/v1/sessions/${local.session_ref}`)).json().session;
     assert.deepEqual([view.owner, view.device], [null, null]);
+    await admin.query('DELETE FROM memberships WHERE team_id = $1', [LOCAL_TEAM_ID]);
+  });
+});
+
+describe('sharing after the V1 review (EXP-4.20)', () => {
+  it('stays "nothing" for someone who was removed and joins again, until they choose otherwise', async () => {
+    const hal = await createUser(pool, teamA, 'hal');
+    const ref = await session((await device(hal, teamA)).credential);
+    assert.equal((await post(hal, '/v1/sharing', { team_id: teamA, sharing: 'nothing' })).statusCode, 200);
+    assert.equal(await removeMember(pool, ada.userId, teamA, 'hal'), 'removed');
+    const invitation = await createInvitation(pool, teamA, 'member', ada.userId);
+    assert.ok((await acceptInvitation(pool, invitation.token, { existingUserId: hal.userId })).ok);
+    assert.ok(!(await refs(ada)).includes(ref));
+    assert.ok((await refs(hal)).includes(ref));
+    assert.equal((await post(hal, '/v1/sharing', { team_id: teamA, sharing: 'status_only' })).statusCode, 200);
+    assert.ok((await refs(ada)).includes(ref));
+    // Joining a team without earlier sessions there keeps the approved default.
+    const other = await createInvitation(pool, teamB, 'member', undefined);
+    assert.ok((await acceptInvitation(pool, other.token, { existingUserId: hal.userId })).ok);
+    assert.equal((await get(hal, '/v1/auth/me')).json().teams.find((t: { team_id: string }) => t.team_id === teamB).sharing, 'status_only');
+  });
+
+  it('shows a session stored in two of the reader’s teams once, with the contact time of the part shown', async () => {
+    const shared = 'f'.repeat(64);
+    const at = (ms: number) => event({ session_ref: shared, event_type: 'prompt_submit', observed_at: new Date(Date.now() - ms).toISOString() }) as unknown as NormalizedEvent;
+    await storeEvents(pool, teamA, [at(60_000)], grace.userId);
+    await storeEvents(pool, teamB, [at(1_000)], grace.userId);
+    await admin.query("UPDATE session_index SET last_received_at = now() - interval '2 hours' WHERE team_id = $1 AND session_ref = $2", [teamB, shared]);
+    const listed = (await get(grace, `/v1/sessions?ref=${shared}`)).json().sessions;
+    assert.equal(listed.length, 1);
+    // Team B's part is the latest and lost contact two hours ago; team A's recent contact must not hide that.
+    assert.equal(listed[0].status, 'lost_contact');
+    assert.deepEqual((await get(grace, `/v1/sessions/${shared}`)).json().session, listed[0]);
+    assert.equal((await get(grace, `/v1/sessions/${shared}/events`)).json().events.length, 1);
   });
 });
 
@@ -257,10 +298,17 @@ describe('rate limits', () => {
 
   it('refuse a login session beyond 120 requests a minute; another session of the same user continues', async () => {
     const zoe = await createUser(pool, teamA, 'zoe');
-    const codes = [];
-    for (let i = 0; i < 125; i++) codes.push((await get(zoe, i % 2 === 0 ? '/v1/sessions?limit=1' : '/v1/auth/me')).statusCode);
-    assert.ok(codes.slice(0, 120).every((c) => c === 200));
-    assert.ok(codes.slice(120).includes(429));
+    // The allowance refills by 2 a second meanwhile, so the exact number allowed depends on how long this takes.
+    const started = performance.now();
+    let allowed = 0;
+    let code = 200;
+    while (code === 200 && allowed < 1000) {
+      code = (await get(zoe, allowed % 2 === 0 ? '/v1/sessions?limit=1' : '/v1/auth/me')).statusCode;
+      if (code === 200) allowed++;
+    }
+    const refilled = (2 * (performance.now() - started)) / 1000;
+    assert.equal(code, 429);
+    assert.ok(allowed >= 120 && allowed <= 121 + refilled, `${allowed} allowed, ${refilled} refilled`);
     assert.equal((await get(bob, '/v1/auth/me')).statusCode, 200);
     const denied = await post(zoe, '/v1/sharing', { team_id: teamA, sharing: 'full' });
     assert.ok([400, 429].includes(denied.statusCode));

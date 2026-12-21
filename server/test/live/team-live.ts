@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 
 import { cleanEnv, codexHookArgs, hookSettings, REPO, REPORTER_MAIN, SERVER_MAIN } from '../../scripts/dev-stack.js';
-import { describeEnrollment } from '../../scripts/hooks.js';
+import { describeEnrollment } from '../../../reporter/src/hook-install.js';
 import { createAppDatabase } from '../support/app-role.js';
 import { createCluster, freePort } from '../support/pg-cluster.js';
 import { makeCertificate } from '../support/tls.js';

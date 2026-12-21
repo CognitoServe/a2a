@@ -1,0 +1,85 @@
+# A2A team server with its database: `docker compose up -d --build` (docs/DEPLOYMENT.md).
+# Needs deploy/tls/server.crt and deploy/tls/server.key. Optional settings, in the environment or a .env file:
+#   A2A_PORT            port on this machine (default 8443)
+#   A2A_RETENTION_DAYS  days that activity is kept (default 30)
+name: a2a
+
+x-common: &common
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options: { max-size: 10m, max-file: "3" }
+
+services:
+  prepare:
+    image: postgres:18-bookworm
+    entrypoint: ["sh", "/prepare.sh"]
+    network_mode: none
+    volumes:
+      - ./deploy/prepare.sh:/prepare.sh:ro
+      - ./deploy/tls:/tls:ro
+      - db-secrets:/db-secrets
+      - server-secrets:/server-secrets
+    # The image declares this path a volume; without this every run would leave an unnamed volume behind.
+    tmpfs: /var/lib/postgresql
+
+  db:
+    <<: *common
+    image: postgres:18-bookworm
+    depends_on:
+      prepare: { condition: service_completed_successfully }
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/a2a/superuser-password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - database:/var/lib/postgresql
+      - db-secrets:/run/a2a:ro
+      - ./deploy/init-database.sh:/docker-entrypoint-initdb.d/10-a2a.sh:ro
+    # Reachable by the server only: no published port and no route out.
+    networks: [database]
+    healthcheck:
+      # Over TCP: the temporary server that runs the first-start script listens on a socket only.
+      test: ["CMD", "pg_isready", "-q", "-h", "127.0.0.1", "-U", "a2a", "-d", "a2a"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    stop_grace_period: 60s
+
+  server:
+    <<: *common
+    build: .
+    image: a2a-server
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      A2A_MODE: team
+      A2A_SERVER_HOST: 0.0.0.0
+      A2A_SERVER_PORT: "8443"
+      A2A_TLS_CERT: /run/a2a/server.crt
+      A2A_TLS_KEY: /run/a2a/server.key
+      A2A_DATABASE_URL_FILE: /run/a2a/database-url
+      A2A_RETENTION_DAYS: ${A2A_RETENTION_DAYS:-30}
+    volumes:
+      - server-secrets:/run/a2a:ro
+    networks: [database, public]
+    ports: ["${A2A_PORT:-8443}:8443"]
+    read_only: true
+    cap_drop: [ALL]
+    init: true
+    healthcheck:
+      test: ["CMD", "node", "/app/deploy/healthcheck.mjs"]
+      interval: 15s
+      timeout: 6s
+      retries: 3
+      start_period: 60s
+
+networks:
+  database: { internal: true }
+  public: {}
+
+volumes:
+  database: {}
+  db-secrets: {}
+  server-secrets: {}

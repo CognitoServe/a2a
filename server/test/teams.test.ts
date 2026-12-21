@@ -127,8 +127,8 @@ describe('two teams (ordinary database role)', () => {
     }
     const searched = (await get(TOKENS.a, `/v1/sessions?ref=${refB.slice(0, 8)}`)).json<{ sessions: { session_ref: string }[] }>().sessions;
     assert.ok(searched.every((s) => s.session_ref === refA), 'search never reaches another team');
-    const both = (await get(TOKENS.both, '/v1/sessions')).json<{ sessions: unknown[] }>().sessions;
-    assert.equal(both.length, 3, 'a user of both teams sees both');
+    const both = (await get(TOKENS.both, '/v1/sessions')).json<{ sessions: { session_ref: string }[] }>().sessions;
+    assert.deepEqual(both.map((s) => s.session_ref).sort(), [refA, refB].sort(), 'a user of both teams sees both; a session stored in both appears once');
   });
 
   it('a cursor from one team gives another team only its own sessions', async () => {

@@ -69,7 +69,10 @@ export function SessionDetails({
                 </span>
               </Field>
               <Field label="Events">{value.value.session.event_count}</Field>
-              <Field label="Session start">{value.value.session.start_missing ? 'Not observed' : 'Observed'}</Field>
+              <Field label={value.value.session.start_missing ? 'First event' : 'Started'}>
+                <span className="tabular-nums">{formatDateTime(value.value.session.first_event_at)}</span>
+                {value.value.session.start_missing && <span className="block text-xs text-zinc-500">The start is not in the history.</span>}
+              </Field>
             </dl>
             <div className="mt-6 flex items-center justify-between gap-3">
               <h3 className="text-xs font-medium tracking-wide text-zinc-500 uppercase">Event timeline</h3>

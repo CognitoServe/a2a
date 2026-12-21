@@ -17,7 +17,7 @@ import pg from 'pg';
 
 import type { NormalizedEvent } from './schema.js';
 import { setTeams } from './scope.js';
-import { indexNewEvents } from './session-index.js';
+import { indexNewEvents, lockSessions } from './session-index.js';
 
 /** `foreign`: the session belongs to another user, so nothing was stored (D-037 step 7e). */
 export type StoreOutcome = 'new' | 'duplicate' | 'conflict' | 'foreign';
@@ -99,7 +99,10 @@ async function storeOnce(pool: pg.Pool, teamId: string, batch: readonly Normaliz
   try {
     await client.query('BEGIN');
     await setTeams(client, [teamId]);
-    const foreign = ownerId === undefined ? new Set<string>() : await claimSessions(client, teamId, ownerId, [...new Set(batch.map((e) => e.session_ref))]);
+    const refs = [...new Set(batch.map((e) => e.session_ref))];
+    // Before anything else: retention holds the same locks, so it never deletes the owner of a session being reported.
+    await lockSessions(client, teamId, refs);
+    const foreign = ownerId === undefined ? new Set<string>() : await claimSessions(client, teamId, ownerId, refs);
     const events = batch.filter((e) => !foreign.has(e.session_ref));
     const inserted = new Set((await client.query<{ event_id: string }>(INSERT, [...columns(events), teamId])).rows.map((row) => row.event_id));
     const outcomes = new Map<string, StoreOutcome>();

@@ -28,6 +28,27 @@ const cards = () => within(screen.getByRole('region', { name: 'Sessions list' })
 
 afterEach(cleanup);
 
+describe('people (team mode)', () => {
+  const owned: StatusApi = {
+    ...factory('fixtures'),
+    listSessions: async () => ({ ok: true, data: { sessions: data.sessions.map((s, i) => ({ ...s, owner: i % 3 === 0 ? 'Ada' : 'Grace' })), next_cursor: null } }),
+  };
+  it('filters list and counters by person, and offers no person filter without owners', async () => {
+    renderApp({ api: owned });
+    const select = await screen.findByLabelText('Person');
+    fireEvent.change(select, { target: { value: 'Ada' } });
+    const adas = data.sessions.filter((_, i) => i % 3 === 0);
+    expect(cards()).toHaveLength(adas.length);
+    expect(screen.getByTestId('count-working').textContent).toBe(String(adas.filter((s) => s.status === 'working').length));
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(cards()).toHaveLength(data.sessions.length);
+    cleanup();
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    expect(screen.queryByLabelText('Person')).toBeNull();
+  });
+});
+
 describe('rendering', () => {
   it('shows the sidebar, the overview counters and every session card in API order', async () => {
     renderApp();
@@ -161,7 +182,7 @@ describe('session selection', () => {
     const panel = screen.getByRole('complementary', { name: 'Session details' });
     const timeline = await within(panel).findByRole('list', { name: 'Event timeline' });
     expect(panel.textContent).toContain(session.session_ref);
-    expect(panel.textContent).toContain('Not observed');
+    expect(panel.textContent).toContain('The start is not in the history.');
     expect(within(timeline).getAllByRole('listitem')).toHaveLength(data.timelines[session.session_ref]?.length ?? -1);
     fireEvent.click(within(panel).getByRole('button', { name: 'Close details' }));
     expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull();
@@ -200,7 +221,7 @@ describe('session selection', () => {
     panel = await open((t) => t.some((e) => e.note === 'after_end'));
     expect(within(panel).getAllByTestId('timeline-note').map((n) => n.textContent)).toEqual(['Arrived after the session ended; status unchanged']);
     panel = await open((t) => t[0]?.note === 'start_missing');
-    expect(within(panel).getAllByTestId('timeline-note')[0]?.textContent).toBe('Earlier events were not observed');
+    expect(within(panel).getAllByTestId('timeline-note')[0]?.textContent).toBe('Earlier events are not in the history (not observed, or deleted after the retention period)');
     // A session with a gap of 10 minutes or more on its first timeline page and no notes.
     const gap = (t: readonly { observed_at: string }[]) => t.slice(0, 20).map((e, i) => (i === 0 ? 0 : Date.parse(e.observed_at) - Date.parse(t[i - 1]?.observed_at ?? ''))).find((g) => g >= 600_000);
     const quiet = Object.values(data.timelines).find((t) => gap(t) !== undefined && t.every((e) => e.note === null)) ?? [];
@@ -283,7 +304,7 @@ describe('states', () => {
   it('shows an empty state when no session exists', async () => {
     renderApp({ scenario: 'empty' });
     expect(await screen.findByText('No sessions yet')).toBeTruthy();
-    expect(screen.getByText(/working in a project where the hooks are installed/)).toBeTruthy();
+    expect(screen.getByText(/Set up the hooks for Claude Code or Codex/)).toBeTruthy();
     expect(screen.getByTestId('count-working').textContent).toBe('0');
   });
 

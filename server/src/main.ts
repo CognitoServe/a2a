@@ -8,12 +8,15 @@ import { fileURLToPath } from 'node:url';
 
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
-import { createPool } from './db.js';
+import { classifyDatabaseError, createPool } from './db.js';
 import { migrate } from './migrate.js';
 import { purgeEndedAccess } from './accounts.js';
 import { purgeAuditLog } from './audit.js';
+import { purgeExpiredActivity } from './retention.js';
 import { roleBypassesRls } from './scope.js';
 import { reconcileSessionIndex } from './session-index.js';
+
+const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
 async function main(): Promise<void> {
   const loaded = loadConfig(process.env);
@@ -22,36 +25,39 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const { mode, host, port, devToken, databaseUrl, transport } = loaded.config;
+  const { mode, host, port, devToken, databaseUrl, retentionDays, transport } = loaded.config;
   const pool = createPool(databaseUrl);
+  // Start-up work and retention may take longer than any request is allowed to.
+  const maintenance = createPool(databaseUrl, 'maintenance');
+  const endPools = () => Promise.allSettled([pool.end(), maintenance.end()]);
   // Team isolation relies on row-level security, which superusers and BYPASSRLS roles skip (D-037). Checked before
   // migrating, so a refused role never creates or changes the schema.
   if (mode === 'team') {
     let code: string | undefined;
     try {
-      if (await roleBypassesRls(pool)) code = 'database_role_bypasses_rls';
+      if (await roleBypassesRls(maintenance)) code = 'database_role_bypasses_rls';
     } catch {
       code = 'database_unavailable';
     }
     if (code !== undefined) {
-      await pool.end().catch(() => {});
+      await endPools();
       process.stderr.write(`a2a-server: start-up failed (${code})\n`);
       process.exitCode = 1;
       return;
     }
   }
-  const migrated = await migrate(pool);
+  const migrated = await migrate(maintenance);
   if (!migrated.ok) {
-    await pool.end().catch(() => {});
+    await endPools();
     process.stderr.write(`a2a-server: start-up failed (${migrated.code})\n`);
     process.exitCode = 1;
     return;
   }
   // Rebuilds index rows that disagree with stored events (first start after migration 0003, engine change).
   try {
-    await reconcileSessionIndex(pool);
+    await reconcileSessionIndex(maintenance);
   } catch {
-    await pool.end().catch(() => {});
+    await endPools();
     process.stderr.write('a2a-server: start-up failed (index_failed)\n');
     process.exitCode = 1;
     return;
@@ -63,27 +69,41 @@ async function main(): Promise<void> {
     await app.listen({ host, port });
   } catch {
     await app.close().catch(() => {});
+    await endPools();
     process.stderr.write('a2a-server: start-up failed (listen_failed)\n');
     process.exitCode = 1;
     return;
-  }
-  if (mode === 'team') {
-    // The audit log is kept for one year; ended sign-ins, invitations and codes go daily. A failed purge is retried
-    // the next day.
-    const purge = () => {
-      void purgeAuditLog(pool).catch(() => {});
-      void purgeEndedAccess(pool).catch(() => {});
-    };
-    purge();
-    setInterval(purge, 24 * 60 * 60 * 1000).unref();
   }
   const address = app.server.address();
   const bound = typeof address === 'object' && address !== null ? `${address.address}:${address.port}` : 'unknown';
   // Development keeps its original line; team mode names its transport (never a path or address of the proxy).
   process.stderr.write(`a2a-server: listening on ${bound}${mode === 'team' ? ` (team mode, ${transport.kind === 'tls' ? 'TLS' : 'behind trusted proxy'})` : ''}\n`);
-  // Graceful stop: no new requests, in-flight ones finish, then the database pool is closed.
+  // Deletes expired activity now and every hour; in team mode also the audit log after a year and ended sign-ins,
+  // invitations and codes. A failure is reported and retried an hour later; requests are served meanwhile.
+  const stopping = new AbortController();
+  let purging = false;
+  const purge = async () => {
+    if (purging || stopping.signal.aborted) return;
+    purging = true;
+    try {
+      await purgeExpiredActivity(maintenance, retentionDays, stopping.signal);
+      if (mode === 'team') {
+        await purgeAuditLog(maintenance);
+        await purgeEndedAccess(maintenance);
+      }
+    } catch (error) {
+      if (!stopping.signal.aborted) process.stderr.write(`a2a-server: retention failed (${classifyDatabaseError(error)})\n`);
+    } finally {
+      purging = false;
+    }
+  };
+  void purge();
+  const timer = setInterval(() => void purge(), PURGE_INTERVAL_MS);
+  // Graceful stop: no new requests, in-flight ones finish, then the database pools are closed.
   const stop = () => {
-    void app.close().then(
+    stopping.abort();
+    clearInterval(timer);
+    void app.close().then(() => endPools()).then(
       () => process.stderr.write('a2a-server: stopped\n'),
       () => {
         process.stderr.write('a2a-server: stop failed\n');

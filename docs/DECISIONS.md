@@ -651,6 +651,23 @@ Proposed technology choices are never recorded as Accepted.
   equal display names are shown as `name @login`; new names may not contain `@`. Names that only look alike in
   another alphabet are not detected.
 
+## D-038 — Server-side retention and Docker Compose deployment (V1 checkpoint 8)
+- **Context:** V1 requires automatic, configurable 30-day retention and a one-command Docker deployment. Retention ran
+  only in the persistent local stack.
+- **Decision:** the server itself deletes expired activity (every mode, so the local stack's own purge is gone), and
+  `compose.yaml` runs the server with PostgreSQL. No new packages; the images are the official `node` and `postgres`.
+- **Choices for review:** (1) Age counts from when the server received an event, not from the device's clock.
+  (2) One period for the whole deployment, set by the operator (`A2A_RETENTION_DAYS`); team admins cannot change it in
+  the dashboard, so retention changes are still not audited. (3) The certificate is supplied by the operator. Bundling a
+  proxy with automatic certificates was rejected as an extra component. (4) Database passwords are generated and
+  kept in volumes, so there is nothing to choose or leak in a settings file; anyone who controls Docker can read them.
+  (5) Images follow the tags `node:24-bookworm-slim` and `postgres:18-bookworm`, to pick up security updates on rebuild,
+  instead of fixed digests. (6) No separate migration role: the server's role owns the schema, as before.
+- **Fixed on the way:** retention could delete the owner of a session that received an event at the same moment, leaving
+  it visible to the whole team even if its owner shares nothing; migrations were limited to 5 s, which could
+  have made upgrades of large databases fail.
+- **Status:** Implemented (EXP-4.19), awaiting review.
+
 ---
 
 ## Proposed (not approved)

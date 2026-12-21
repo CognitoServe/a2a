@@ -9,10 +9,13 @@ import { after, describe, test } from 'node:test';
 
 import pg from 'pg';
 
-import { addHooks, changeHooks, claudeConfigDir, compareVersions, describeFile, MIN_CLAUDE_VERSION, removeHooks, status, type Target } from '../scripts/hooks.js';
-import { openLocalCluster, purgeExpiredEvents } from '../scripts/local-store.js';
+import { addHooks, changeHooks, claudeConfigDir, codexConfigDir, compareVersions, describeFile, hookSet, MIN_VERSION, removeHooks, type Target } from '../../reporter/src/hook-install.js';
+import { HOOK } from '../scripts/dev-stack.js';
+import { status } from '../scripts/hooks.js';
+import { openLocalCluster } from '../scripts/local-store.js';
 import { createPool } from '../src/db.js';
 import { migrate } from '../src/migrate.js';
+import { purgeExpiredActivity } from '../src/retention.js';
 import { reconcileSessionIndex } from '../src/session-index.js';
 
 const scratch = mkdtempSync(join(tmpdir(), 'a2a-local-test-'));
@@ -22,25 +25,27 @@ after(() => {
 });
 
 const data = 'C:\\Users\\someone\\.a2a\\local\\reporter';
+const set = hookSet('claude-code', data, HOOK);
+const elsewhereSet = hookSet('claude-code', 'C:\\another\\reporter', HOOK);
 const other = { type: 'command', command: 'echo mine' };
 const original = { permissions: { allow: ['Read'] }, hooks: { Stop: [{ hooks: [other] }], Notification: [{ matcher: 'x', hooks: [other] }] } };
 
 describe('hook merging', () => {
   test('install keeps other settings and hooks, is idempotent, and uninstall restores the original', () => {
-    const once = addHooks(original, data);
-    assert.deepEqual(addHooks(once, data), once);
+    const once = addHooks(original, set);
+    assert.deepEqual(addHooks(once, set), once);
     const hooks = once['hooks'] as Record<string, { hooks: unknown[] }[]>;
     assert.equal(Object.keys(hooks).length, 10);
     assert.equal(hooks['Stop']?.length, 2);
     assert.deepEqual(once['permissions'], original.permissions);
-    assert.deepEqual(removeHooks(once, data), original);
+    assert.deepEqual(removeHooks(once, set), original);
   });
 
   test('removes only its own command from a shared group', () => {
-    const [ours] = (addHooks({}, data)['hooks'] as Record<string, { hooks: unknown[] }[]>)['Stop']![0]!.hooks;
-    assert.deepEqual(removeHooks({ hooks: { Stop: [{ hooks: [other, ours] }] } }, data), { hooks: { Stop: [{ hooks: [other] }] } });
-    const elsewhere = addHooks({}, 'C:\\another\\reporter');
-    assert.equal(removeHooks(elsewhere, data), elsewhere);
+    const [ours] = (addHooks({}, set)['hooks'] as Record<string, { hooks: unknown[] }[]>)['Stop']![0]!.hooks;
+    assert.deepEqual(removeHooks({ hooks: { Stop: [{ hooks: [other, ours] }] } }, set), { hooks: { Stop: [{ hooks: [other] }] } });
+    const elsewhere = addHooks({}, elsewhereSet);
+    assert.equal(removeHooks(elsewhere, set), elsewhere);
   });
 });
 
@@ -51,7 +56,7 @@ describe('hook installer files', () => {
   const userFile = join(config, 'settings.json');
   mkdirSync(project);
   mkdirSync(config);
-  const opts = (write: boolean, version: string | undefined = MIN_CLAUDE_VERSION) => ({ dataDir: data, configDir: config, write, version });
+  const opts = (write: boolean, version: string | undefined = MIN_VERSION['claude-code']) => ({ set, configDir: config, write, version });
   const here: Target = { kind: 'project', project };
   const user: Target = { kind: 'user' };
 
@@ -92,7 +97,7 @@ describe('hook installer files', () => {
     assert.deepEqual([installed.file, installed.written], [userFile, true]);
     const after = JSON.parse(readFileSync(userFile, 'utf8')) as typeof mine;
     assert.deepEqual([after.env, after.model], [mine.env, mine.model]);
-    assert.match(describeFile(userFile, data), /^installed for 9 of 9 events$/);
+    assert.match(describeFile(userFile, set), /^installed for 9 of 9 events$/);
     const removed = changeHooks('uninstall', user, opts(true));
     assert.deepEqual(removed.notes, []);
     assert.deepEqual(JSON.parse(readFileSync(userFile, 'utf8')), mine);
@@ -113,19 +118,19 @@ describe('hook installer files', () => {
   });
 
   test('refuses hooks that would report twice, allows identical ones, and reports what uninstall leaves', () => {
-    const stale = addHooks({}, data);
+    const stale = addHooks({}, set);
     const stop = (stale['hooks'] as Record<string, { hooks: { command: string }[] }[]>)['Stop']![0]!.hooks[0]!;
     stop.command = stop.command.replace(/^"[^"]+"/, '"C:/old/node.exe"');
     writeFileSync(userFile, JSON.stringify(stale));
-    assert.match(describeFile(userFile, data), /outdated or partial/);
+    assert.match(describeFile(userFile, set), /outdated or partial/);
     assert.throws(() => changeHooks('install', here, opts(true)), /reported twice/);
     assert.equal(existsSync(file), false);
-    writeFileSync(userFile, JSON.stringify(addHooks({}, data)));
+    writeFileSync(userFile, JSON.stringify(addHooks({}, set)));
     const both = changeHooks('install', here, opts(true));
     assert.match(both.notes.join(), /runs identical hooks once/);
     const left = changeHooks('uninstall', here, opts(true));
     assert.match(left.notes.join(), /still has A2A hooks/);
-    writeFileSync(userFile, JSON.stringify(addHooks(addHooks({}, data), 'C:\\another\\reporter')));
+    writeFileSync(userFile, JSON.stringify(addHooks(addHooks({}, set), elsewhereSet)));
     const foreign = changeHooks('uninstall', user, opts(true));
     assert.match(foreign.notes.join(' '), /9 A2A hook entries for another data folder were left in place/);
     assert.match(foreign.notes.join(' '), /standard JSON formatting/);
@@ -133,7 +138,7 @@ describe('hook installer files', () => {
   });
 
   test('status reports versions, launcher, stack and every settings file without contents', () => {
-    writeFileSync(userFile, JSON.stringify({ env: { SOME_TOKEN: 'secret-value' }, ...addHooks({}, data) }));
+    writeFileSync(userFile, JSON.stringify({ env: { SOME_TOKEN: 'secret-value' }, ...addHooks({}, set) }));
     const lines = status(project, data, config, '2.1.100');
     assert.match(lines[0] ?? '', /2\.1\.100 \(older than 2\.1\.168: not supported\)/);
     assert.equal(lines[1], 'Hook launcher: present');
@@ -143,6 +148,40 @@ describe('hook installer files', () => {
     assert.match(lines.at(-1) ?? '', /settings\.local\.json: no file$/);
     assert.equal(lines.join('\n').includes('secret-value'), false);
     rmSync(userFile);
+  });
+});
+
+describe('Codex hooks file', () => {
+  const codexHome = join(scratch, 'codex');
+  const file = join(codexHome, 'hooks.json');
+  const codex = hookSet('codex', data, HOOK);
+  const opts = (version: string | undefined = MIN_VERSION.codex) => ({ set: codex, configDir: codexHome, write: true, version });
+  mkdirSync(codexHome);
+
+  test('is created and deleted again, or keeps the hooks that were there', () => {
+    assert.equal(changeHooks('install', { kind: 'user' }, opts()).file, file);
+    const hooks = (JSON.parse(readFileSync(file, 'utf8')) as { hooks: Record<string, { hooks: { command: string; async?: boolean }[] }[]> }).hooks;
+    assert.deepEqual(Object.keys(hooks).sort(), ['PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
+    assert.match(hooks['SessionStart']?.[0]?.hooks[0]?.command ?? '', /^& ".*hook\.js" --root "C:\/Users\/someone\/\.a2a\/local\/reporter" --provider codex$/);
+    assert.deepEqual([hooks['SessionStart']?.[0]?.hooks[0]?.async, hooks['PreToolUse']?.[0]?.hooks[0]?.async], [undefined, true]);
+    assert.equal(changeHooks('install', { kind: 'user' }, opts()).changed, false);
+    changeHooks('uninstall', { kind: 'user' }, opts());
+    assert.equal(existsSync(file), false);
+    const mine = { hooks: { Stop: [{ hooks: [other] }] } };
+    writeFileSync(file, `${JSON.stringify(mine, null, 2)}\n`);
+    changeHooks('install', { kind: 'user' }, opts());
+    changeHooks('uninstall', { kind: 'user' }, opts());
+    assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), mine);
+    rmSync(file);
+  });
+
+  test('refuses older versions and paths PowerShell would change, and never mixes the providers up', () => {
+    assert.throws(() => changeHooks('install', { kind: 'user' }, opts('0.178.9')), /Codex 0\.178\.9 is older/);
+    assert.throws(() => hookSet('codex', 'C:\\Users\\o$x', HOOK), /cannot be used/);
+    const both = addHooks(addHooks({}, set), codex);
+    assert.deepEqual(removeHooks(both, codex), addHooks({}, set));
+    assert.deepEqual(removeHooks(both, set), addHooks({}, codex));
+    assert.equal(codexConfigDir({ CODEX_HOME: codexHome }), codexHome);
   });
 });
 
@@ -186,7 +225,9 @@ describe('persistent storage', () => {
       cluster = await openLocalCluster(root);
       assert.equal(cluster.password, password);
       url = await cluster.createDatabase();
-      assert.equal(await purgeExpiredEvents(url), 2);
+      const purgePool = createPool(url);
+      assert.equal(await purgeExpiredActivity(purgePool, 30), 2);
+      await purgePool.end();
       assert.deepEqual(await query(url, 'SELECT event_type FROM events'), [{ event_type: 'prompt_submit' }]);
       assert.deepEqual(await query(url, 'SELECT count(*)::int AS n FROM contact_gaps'), [{ n: 1 }]);
       assert.deepEqual(await query(url, 'SELECT session_ref FROM session_reporters'), [{ session_ref: kept }]);

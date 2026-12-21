@@ -59,7 +59,7 @@ export async function runAdmin(args: readonly string[], env: Readonly<Record<str
   if (origin === undefined) return fail('--url must be the server’s https:// address (no path)');
   const database = loadDatabaseUrl(env);
   if (!database.ok) return fail(`failed (${database.code})`);
-  const pool = createPool(database.url);
+  const pool = createPool(database.url, 'maintenance');
   try {
     // Like the server: a role that skips row-level security must not create or change the schema.
     if (await roleBypassesRls(pool)) return fail('failed (database_role_bypasses_rls)');

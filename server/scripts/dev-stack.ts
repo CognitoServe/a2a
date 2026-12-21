@@ -26,8 +26,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { hookSet } from '../../reporter/src/hook-install.js';
 import { createCluster, type TestCluster } from '../test/support/pg-cluster.js';
-import { defaultLocalRoot, openLocalCluster, purgeExpiredEvents, reporterRoot } from './local-store.js';
+import { defaultLocalRoot, openLocalCluster, reporterRoot } from './local-store.js';
 
 export const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 export const SERVER_MAIN = join(REPO, 'server', 'dist', 'server', 'src', 'main.js');
@@ -35,9 +36,6 @@ export const REPORTER_MAIN = join(REPO, 'reporter', 'dist', 'src', 'reporter-mai
 export const HOOK = join(REPO, 'reporter', 'dist', 'src', 'hook.js');
 export const PROXY_MAIN = join(REPO, 'dashboard', 'proxy', 'main.ts');
 export const DASHBOARD_INDEX = join(REPO, 'dashboard', 'dist', 'index.html');
-
-const HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'Stop', 'StopFailure', 'SessionEnd'] as const;
-const SYNC_EVENTS: readonly string[] = ['Stop', 'StopFailure', 'SessionEnd']; // D-023
 
 const fwd = (path: string) => path.replaceAll('\\', '/');
 
@@ -47,28 +45,18 @@ export function cleanEnv(): NodeJS.ProcessEnv {
 }
 
 /** The `hooks` settings value that reports to the reporter at `dataDir` (hybrid strategy, D-023). */
-export function hookSettings(dataDir: string) {
-  const command = `"${fwd(process.execPath)}" "${fwd(HOOK)}" --root "${fwd(dataDir)}"`;
-  return Object.fromEntries(
-    HOOK_EVENTS.map((event) => [event, [{ hooks: [{ type: 'command', command, timeout: 10, ...(SYNC_EVENTS.includes(event) ? {} : { async: true }) }] }]]),
-  );
-}
-
-/** Codex hook events A2A registers (reporter `providers/codex.ts`). Stop and SessionEnd synchronous as for Claude Code; SessionStart too, so that it is not overtaken by the first prompt (EXP-4.11). */
-const CODEX_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd'] as const;
-const CODEX_SYNC: readonly string[] = ['SessionStart', 'Stop', 'SessionEnd'];
+export const hookSettings = (dataDir: string) => hookSet('claude-code', dataDir, HOOK).events;
 
 /**
  * `-c` arguments that give one Codex invocation the A2A hooks (EXP-4.11): nothing is written to Codex's
  * configuration. Codex runs hooks only after their definitions are trusted; for `codex exec` add
  * `--dangerously-bypass-hook-trust`, which skips that review for the one invocation.
- * On Windows Codex runs hook commands with PowerShell (EXP-4.11): the call operator `&` is required, and
- * paths with `$`, a backtick or an apostrophe are refused because PowerShell or TOML would alter them.
  */
 export function codexHookArgs(dataDir: string): string[] {
-  const command = `& "${fwd(process.execPath)}" "${fwd(HOOK)}" --root "${fwd(dataDir)}" --provider codex`;
-  if (/[$`']/.test(command)) throw new Error('paths containing $, ` or \' cannot be used in a Codex hook command');
-  return CODEX_EVENTS.flatMap((event) => ['-c', `hooks.${event}=[{hooks=[{type="command",command='${command}',timeout=10${CODEX_SYNC.includes(event) ? '' : ',async=true'}}]}]`]);
+  return Object.entries(hookSet('codex', dataDir, HOOK).events).flatMap(([event, groups]) => {
+    const hook = groups[0]?.hooks[0];
+    return hook === undefined ? [] : ['-c', `hooks.${event}=[{hooks=[{type="command",command='${hook.command}',timeout=${hook.timeout}${hook.async === true ? ',async=true' : ''}}]}]`];
+  });
 }
 
 export interface Managed {
@@ -171,11 +159,9 @@ export async function startStack(options: StackOptions): Promise<Stack> {
   let cluster: TestCluster | undefined;
   const processes: Managed[] = [];
   let stopped = false;
-  let purge: NodeJS.Timeout | undefined;
   const stop = async () => {
     if (stopped) return;
     stopped = true;
-    clearInterval(purge);
     for (const p of [...processes].reverse()) await p.kill();
     await cluster?.destroy();
     // The reporter protects its directories with explicit ACLs (D-019); reset them so they can be deleted.
@@ -198,12 +184,6 @@ export async function startStack(options: StackOptions): Promise<Stack> {
     for (const p of [server, reporter, proxy]) {
       processes.push(p);
       await p.start();
-    }
-    if (persistRoot !== undefined) {
-      // After the server has migrated the database; repeated while a long-running stack stays up.
-      await purgeExpiredEvents(databaseUrl);
-      purge = setInterval(() => void purgeExpiredEvents(databaseUrl).catch(() => {}), 3_600_000);
-      purge.unref();
     }
     const settingsFile = join(workspace, 'a2a-hooks.settings.json');
     writeFileSync(settingsFile, `${JSON.stringify({ hooks: hookSettings(dataDir) }, null, 2)}\n`);

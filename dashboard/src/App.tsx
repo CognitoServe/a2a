@@ -26,20 +26,25 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
   const [status, setStatus] = useState<SessionStatus | undefined>();
   const [search, setSearch] = useState('');
   const [activeWithinMs, setActiveWithinMs] = useState<number | undefined>();
+  const [owner, setOwner] = useState<string | undefined>();
   const [selected, setSelected] = useState<string | undefined>();
   const ref = refSearch(search).ref;
   const sessions = useSessions(api, { provider, ref, activeWithinMs }, refreshMs, now);
-  /** Filters applied by the server: an empty answer then means "no match", not "no sessions". */
-  const serverFiltered = provider !== undefined || ref !== undefined || activeWithinMs !== undefined;
+  /** Filters applied before counting: an empty answer then means "no match", not "no sessions". */
+  const filtered = provider !== undefined || ref !== undefined || activeWithinMs !== undefined || owner !== undefined;
   const clearFilters = () => {
     setProvider(undefined);
     setStatus(undefined);
     setSearch('');
     setActiveWithinMs(undefined);
+    setOwner(undefined);
   };
   const time = useNow(now, tickMs);
 
-  const all = sessions.state === 'ready' ? sessions.value.sessions : undefined;
+  const loaded = sessions.state === 'ready' ? sessions.value.sessions : undefined;
+  /** People whose sessions are loaded (team mode); a chosen person stays listed while none of theirs match. */
+  const owners = useMemo(() => [...new Set([...(loaded ?? []).flatMap((s) => (s.owner === null ? [] : [s.owner])), ...(owner === undefined ? [] : [owner])])].sort((a, b) => a.localeCompare(b)), [loaded, owner]);
+  const all = useMemo(() => (owner === undefined ? loaded : loaded?.filter((s) => s.owner === owner)), [loaded, owner]);
   const truncated = sessions.state === 'ready' && sessions.value.truncated;
   const counts = useMemo(() => {
     if (all === undefined) return undefined;
@@ -65,6 +70,9 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
             <Overview counts={counts} selected={status} onSelect={setStatus} />
             <Filters
               provider={provider}
+              owner={owner}
+              owners={owners}
+              onOwner={setOwner}
               status={status}
               search={search}
               activeWithinMs={activeWithinMs}
@@ -84,8 +92,8 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
             <section aria-label="Sessions list">
               {sessions.state === 'loading' && <Notice title="Loading sessions…" />}
               {sessions.state === 'failed' && <FailureNotice failure={sessions.failure} />}
-              {all !== undefined && all.length === 0 && !serverFiltered && <Notice title="No sessions yet" detail="Only sessions that load the A2A hooks report here: those started with the printed “claude --settings” command, or working in a project where the hooks are installed." />}
-              {all !== undefined && (all.length > 0 || serverFiltered) && shown?.length === 0 && (
+              {all !== undefined && all.length === 0 && !filtered && <Notice title="No sessions yet" detail="Only sessions that load the A2A hooks report here. Set up the hooks for Claude Code or Codex, then start a new session." />}
+              {all !== undefined && (all.length > 0 || filtered) && shown?.length === 0 && (
                 <Notice title="No sessions match these filters">
                   <button type="button" className="text-sm text-zinc-300 underline underline-offset-2" onClick={clearFilters}>
                     Clear filters

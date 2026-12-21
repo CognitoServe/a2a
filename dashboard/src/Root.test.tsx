@@ -147,7 +147,7 @@ describe('sharing', () => {
       },
     };
     show(fakeAuth({ mode: 'signed_in', account: ACCOUNT }), { api });
-    expect((await screen.findByText('Grace')).textContent).toBe('Grace · desktop');
+    expect((await screen.findByText('Grace', { selector: 'div' })).textContent).toBe('Grace · desktop');
   });
 });
 

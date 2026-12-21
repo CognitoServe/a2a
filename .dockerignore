@@ -1,0 +1,12 @@
+# Only what the image build needs; never local settings, certificates, data or build output.
+*
+!server
+!reporter/package.json
+!reporter/src
+!dashboard
+!deploy/healthcheck.mjs
+**/node_modules
+**/dist
+**/.env*
+**/*.log
+server/test

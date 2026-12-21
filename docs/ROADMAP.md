@@ -63,8 +63,8 @@ Stage acceptance criteria:
       duplicates in 216 events).
 - [x] Events queued during a server outage are delivered after recovery (Stage 2.3 tests; EXP-2.4 live:
       server, database and reporter outages; loopback development only).
-- [ ] Event history is retained for 30 days by default and purged after (test with controlled clock).
-      **Not implemented; carried forward.**
+- [x] Event history is retained for 30 days by default and purged after (EXP-4.19, awaiting review; tested with
+      aged rows, not real elapsed time).
 - **Carried forward from EXP-2.4 (not yet verified live):** desktop and interactive sessions, permission
       prompts, tool failures and `StopFailure` through the full pipeline, graceful (signal) shutdowns, events
       produced while no reporter runs (known loss, Stage 1.5.3). Re-run `server/test/live/e2e-live.ts` only
@@ -73,10 +73,10 @@ Stage acceptance criteria:
       (approved).
 - [x] 2.2 PostgreSQL persistence, versioned migrations, transactional batches and deduplication
       (approved). Covers the deduplication criterion above for the server side; outage
-      delivery and retention remain.
+      delivery remains (2.3); retention: checkpoint 8.
 - [x] 2.3 Reporter-to-server delivery: background sender, acknowledgement-based deletion, backoff,
       permanent rejections set aside (approved). Covers "events queued during a
-      server outage are delivered after recovery" for loopback development; retention remains.
+      server outage are delivered after recovery" for loopback development.
 - [x] 2.4 End-to-end tests with real Claude Code sessions and production components (approved;
       EXP-2.4).
 
@@ -128,7 +128,8 @@ Stage acceptance criteria:
 - Alerts and coordination features are observational only; no agent control paths exist (review).
 
 ## Stage 9 — Packaging and validation (F1, F11)
-- Server deploys with a single Docker command on a clean machine from documented steps.
+- Server deploys with a single Docker command on a clean machine from documented steps. (Fresh checkout on Docker
+  Desktop verified, EXP-4.19; a clean Linux machine is not.)
 - Reporter one-command install and clean uninstall verified on clean machines.
 - Full privacy, failure-isolation, security review and acceptance suites pass.
 - All V1 acceptance criteria in `docs/PRODUCT.md` are met with evidence.

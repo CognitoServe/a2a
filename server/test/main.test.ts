@@ -207,6 +207,27 @@ describe('server process (real listener on loopback, real database)', () => {
     assert.equal(await count(databaseUrl, 'SELECT count(*)::int AS n FROM schema_migrations'), 7, 'migrations applied once');
   });
 
+  it('deletes expired activity by itself after starting, using A2A_RETENTION_DAYS', async () => {
+    const databaseUrl = await cluster.createDatabase();
+    const env = { A2A_DEV_TOKEN: TOKEN, A2A_DATABASE_URL: databaseUrl };
+    const first = await startServer(env);
+    assert.ok('url' in first, JSON.stringify(first));
+    assert.equal((await ingest(first.url, [event(), event()])).status, 200);
+    await first.kill();
+    await count(databaseUrl, "WITH aged AS (UPDATE events SET received_at = now() - interval '8 days' WHERE event_id = (SELECT min(event_id::text)::uuid FROM events) RETURNING 1) SELECT count(*)::int AS n FROM aged");
+    const remaining = async (expected: number) => {
+      for (let i = 0; i < 100 && (await count(databaseUrl, 'SELECT count(*)::int AS n FROM events')) !== expected; i++) await new Promise((resolve) => setTimeout(resolve, 50));
+      return count(databaseUrl, 'SELECT count(*)::int AS n FROM events');
+    };
+    for (const [days, expected] of [['30', 2], ['7', 1]] as const) {
+      const started = await startServer({ ...env, A2A_RETENTION_DAYS: days });
+      assert.ok('url' in started, JSON.stringify(started));
+      if (expected === 2) await new Promise((resolve) => setTimeout(resolve, 1000));
+      assert.equal(await remaining(expected), expected, `${days} days`);
+      assert.match((await started.kill()).stderr, /^a2a-server: listening on 127\.0\.0\.1:\d+\n$/);
+    }
+  });
+
   it('refuses to start when the database is unreachable, printing only a fixed code', async () => {
     const port = await freePort();
     const password = randomBytes(12).toString('hex');

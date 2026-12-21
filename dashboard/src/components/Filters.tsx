@@ -19,6 +19,9 @@ export function refSearch(text: string): { readonly ref: string | undefined; rea
 }
 
 export function Filters({
+  owner,
+  owners,
+  onOwner,
   provider,
   status,
   search,
@@ -31,6 +34,10 @@ export function Filters({
   onActive,
   onClear,
 }: {
+  owner: string | undefined;
+  /** Empty in development mode, which has no people. */
+  owners: readonly string[];
+  onOwner: (owner: string | undefined) => void;
   provider: Provider | undefined;
   status: SessionStatus | undefined;
   search: string;
@@ -60,6 +67,19 @@ export function Filters({
           className={`w-40 font-mono ${SELECT} ${invalid ? 'border-amber-600' : ''}`}
         />
       </label>
+      {owners.length > 0 && (
+        <label className="flex items-center gap-2 text-zinc-400">
+          Person
+          <select className={`max-w-44 ${SELECT}`} value={owner ?? ''} onChange={(e) => onOwner(e.target.value === '' ? undefined : e.target.value)}>
+            <option value="">Everyone</option>
+            {owners.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="flex items-center gap-2 text-zinc-400">
         Provider
         <select className={SELECT} value={provider ?? ''} onChange={(e) => onProvider(e.target.value === '' ? undefined : (e.target.value as Provider))}>
@@ -93,7 +113,7 @@ export function Filters({
           ))}
         </select>
       </label>
-      {(provider !== undefined || status !== undefined || search !== '' || activeWithinMs !== undefined) && (
+      {(owner !== undefined || provider !== undefined || status !== undefined || search !== '' || activeWithinMs !== undefined) && (
         <button type="button" className="text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline" onClick={onClear}>
           Clear filters
         </button>

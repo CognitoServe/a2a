@@ -5,7 +5,6 @@
  * - The root is restricted to the current user before anything is put in it, and checked on every start.
  * - The database password is random, created once and kept in that directory; the API token is not stored.
  * - A named pipe is held while the stack runs, so a second stack cannot open the same data.
- * - Events older than 30 days are deleted (docs/PRODUCT.md, F10).
  */
 
 import { spawnSync } from 'node:child_process';
@@ -19,11 +18,8 @@ import { isAbsolute, join } from 'node:path';
 import pg from 'pg';
 
 import { windowsProtection } from '../../reporter/src/key-store-windows.js';
-import { allTeamIds, setTeams } from '../src/scope.js';
-import { reconcileSessionIndex } from '../src/session-index.js';
 import { freePort, pgToolPath, runPgTool, type TestCluster } from '../test/support/pg-cluster.js';
 
-export const RETENTION_DAYS = 30;
 const USER = 'a2a';
 const DATABASE = 'a2a';
 
@@ -127,35 +123,4 @@ async function withClient<T>(connectionString: string, use: (client: pg.Client) 
   } finally {
     await client.end();
   }
-}
-
-/**
- * Deletes events received more than the retention period ago, and contact records with them, then recomputes
- * the session index for the sessions that lost events. Returns how many events.
- */
-export async function purgeExpiredEvents(databaseUrl: string): Promise<number> {
-  const deleted = await withClient(databaseUrl, async (client) => {
-    // Retention applies to every team: one transaction scoped to all of them (row-level security, D-037).
-    await client.query('BEGIN');
-    try {
-      await setTeams(client, await allTeamIds(client));
-      const result = await client.query('DELETE FROM events WHERE received_at < now() - make_interval(days => $1)', [RETENTION_DAYS]);
-      await client.query('DELETE FROM contact_gaps WHERE restored_at < now() - make_interval(days => $1)', [RETENTION_DAYS]);
-      await client.query('DELETE FROM session_reporters s WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.team_id = s.team_id AND e.session_ref = s.session_ref)');
-      await client.query('DELETE FROM session_owners s WHERE NOT EXISTS (SELECT 1 FROM events e WHERE e.team_id = s.team_id AND e.session_ref = s.session_ref)');
-      await client.query('COMMIT');
-      return result.rowCount ?? 0;
-    } catch (error) {
-      await client.query('ROLLBACK').catch(() => {});
-      throw error;
-    }
-  });
-  const pool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
-  pool.on('error', () => {});
-  try {
-    await reconcileSessionIndex(pool);
-  } finally {
-    await pool.end();
-  }
-  return deleted;
 }

@@ -40,7 +40,7 @@ payloads never reach disk or network.
 | Local reporter | Deliver queued events to the server; send a heartbeat every 30 s (F6). One-command install and clean uninstall (F1). | Runs independently of the agent process; retries with backoff; failures never affect agents. |
 | Server ingestion | Authenticate reporters, validate, deduplicate and accept events (F8). | Strict input validation; idempotent ingestion. |
 | Session state engine | Derive each session's status: Working, Needs approval, Your turn, Failed, Lost contact, Ended (F9). | Deterministic; tolerant of out-of-order and missing events; `Stop` is never task success; missing heartbeats → Lost contact. |
-| Database | Persist event history and session state (F10). | Default 30-day retention (not implemented). PostgreSQL (D-026); events only so far (Stage 2.2). |
+| Database | Persist event history and session state (F10). | 30-day retention by default, `A2A_RETENTION_DAYS` (`server/src/retention.ts`, D-038). PostgreSQL (D-026). |
 | Live dashboard | Prioritized live agent list, agent cards, session timeline, filters (F12–F15). | Read-only in V1; fields limited by sharing level. |
 | Team permissions | Teams, invitation links, member removal, admin/member roles, sharing levels (F16–F18). | Enforced server-side on every query, in addition to local enforcement. |
 | Alert engine | Alerts for excessive approval wait, failure or lost contact, potential overlapping file modifications (F19–F21) to Slack or Discord. | Observational only; no actions on agents. |
@@ -504,8 +504,17 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
   the pool.
 - **Errors and logging:** every error is `{"error": <fixed code>}`; Fastify's logger is disabled; database
   errors are never logged or returned; the process prints only fixed status lines to stderr.
-- **Not implemented:** retention cleanup, per-reporter credentials, TLS, rate limiting,
-  database health reporting, state engine, dashboard, teams.
+- **Not implemented:** database health reporting. (Retention, credentials, TLS, rate limits, teams: see D-037, D-038.)
+
+## Retention and deployment (V1 checkpoint 8, D-038)
+- **Retention** (`server/src/retention.ts`): at start-up and hourly, deletes events by `received_at`, 50 sessions per
+  transaction, under the same per-session locks as ingestion, and recomputes the index in that transaction. A session
+  without events loses its index, owner and reporter rows. Ingestion takes these locks before claiming the session.
+- **Maintenance connection:** migrations, index rebuilds and retention use one connection with a 10-minute statement
+  limit; requests keep 5 s.
+- **Compose** (`compose.yaml`, `Dockerfile`, `deploy/`): `prepare` (one-off: creates database passwords, hands over the
+  certificate), `db` (PostgreSQL 18, internal network, no published port) and `server` (team mode, TLS, not root,
+  read-only file system, no capabilities). The server uses the ordinary role `a2a`. Use: `docs/DEPLOYMENT.md`.
 
 ## State engine (Stage 3.1, D-029)
 `server/src/state.ts`. Derives each session's status from its stored normalized events; nothing derived is

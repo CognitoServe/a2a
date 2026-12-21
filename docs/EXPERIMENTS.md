@@ -1425,3 +1425,64 @@ existing dependencies (needs the network).
 Claude Code settings unchanged.
 **Not verified:** the question at a real terminal (tests inject the answer; without a terminal it deletes); a second
 security review of these fixes; a real browser in team mode; a real reverse proxy; macOS and Linux.
+
+## EXP-4.19 — Automatic retention and Docker deployment (2026-12-21, D-038)
+**Retention [Verified]:** `retention.test.ts` (4), `config.test.ts` (9 new cases), `main.test.ts` (1 new, real process).
+- Deleted by receipt time, in every team; an event with a 1999 device clock received now is kept. A session with events
+  left keeps its owner and an exact index; an emptied one leaves no row in events, index, owners or reporters.
+- **Defect found while designing it:** the old purge could delete the owner row of a session that was receiving an event
+  at that moment, which makes the session visible to the whole team whatever its owner shares. Ingestion and retention
+  now take the same per-session lock; the race is reproduced with a table lock and fails without the fix.
+- Mutation checks 3/3 caught (no lock in ingestion; `observed_at` instead of `received_at`; index not recomputed).
+- 200,000 events in 2,000 sessions: 0.2 s when nothing has expired, 0.7 s to delete 28,500 events. No new index needed.
+
+**Deployment [Verified]** on Docker Desktop 29.4 (Linux containers, Windows 11), from a fresh checkout with Windows line
+endings, project `a2a-test`, port 18443. Built image 350 MB; start with an existing image about 15 s. All 19 checks passed,
+twice: health over verified TLS; `admin.js bootstrap`; joining; dashboard page and script; real `enroll-main.js`, reporter
+and hooks; session shown with owner and device; `docker compose down` with a hook still exiting 0, then `up`: history and
+sign-in kept, queued event delivered; backup, damage, restore; retention by itself at start; a database from a newer
+version refused (`migration_mismatch`); no token, password, code, cookie, prompt marker, path or session ID in any log.
+- Server: uid 1000, read-only file system, role neither superuser nor BYPASSRLS. Database: no published port, no route out.
+- A replaced certificate is served after `up -d --force-recreate --wait server`.
+
+**Problems found and fixed:** (1) the image build lacked `reporter/package.json`; (2) a private key readable by root only
+(the normal case) could not be read by the server, so the `prepare` step hands it over and names a missing file; (3) each
+`down` left an unnamed empty volume; (4) the test of the 120-a-minute limit ignored the refill during the test and failed
+on a busy machine.
+**Environment:** this PC's clock was 5 minutes behind the Docker VM's, so a certificate made in a container was "not yet
+valid" on the PC. `docker desktop stop` left dead socket files that made Docker Desktop fail to start; moving them aside
+fixed it. Both are outside A2A.
+
+**Full suites:** server 359/359 (306 + 53), reporter 587/587, dashboard 66/66 and build.
+**Not verified:** a Linux host; a browser against the container; a reverse proxy; an upgrade between two released versions
+(no new migration exists yet); 30 days of real elapsed time; vulnerability scan of the images; a security review of this
+checkpoint.
+
+## EXP-4.20 — V1 security review, visibility fixes (2026-12-21)
+**Scope:** whole implementation, read-only (`/a2a-security-review`), then each suspected defect reproduced on a throwaway
+database. No critical or high finding.
+
+| ID | Severity | Finding | State |
+|---|---|---|---|
+| R1 | Medium | A member who shared "nothing", was removed and joined again got the default sharing: their stored private sessions became visible to the team. Reproduced. `accounts.ts` `acceptInvitation` | Fixed: starts with "nothing" if sessions of theirs are stored in that team |
+| R2 | Low | Visibility failed open: a session without an owner row was shown to the whole team (what turned the checkpoint 8 race into a leak). Reproduced. `session-index.ts` | Fixed: only the built-in local team, which has no owners, shows them |
+| R3 | Low | One session stored in two of a reader's teams was listed twice, both with the newest contact time of either. Reproduced. `session-index.ts` | Fixed: listed once, from the part with the latest event |
+| R4 | Low | `reporters` rows (device ID, last contact) were never deleted | Fixed: deleted by retention when unused and older than the limit |
+| R5 | Low | Docker base images follow tags, not digests | Open (release decision) |
+| R6 | Low | Anyone who knows a login can keep it locked (10 attempts per 15 minutes); by design of the lockout | Accepted limitation |
+| R7 | Info | A revoked device ID can be enrolled again by another user; labels and sessions stay with their owners | No change |
+| R8 | Info | Enrollment endpoints have no rate limit; codes are 128-bit, single use, 15 minutes | No change |
+| R9 | Info | An unused invitation made by another admin still works for a removed member | Documented; cancel by waiting for expiry |
+
+**No issue found in** (code read): hook isolation, field allow-list, bounded parsing, IPC proof and pipe ACLs, credential
+storage and rotation, TLS verification, SQL parameters, CSRF, cookies, CSP, static paths, proxy checks, cross-team 404s,
+installer file handling, cursors.
+**Regression tests:** `sharing.test.ts` (2 new, 1 changed), `retention.test.ts`. Mutation checks: removing R1, R2 or R3 from
+the build makes exactly its own test fail (3/3).
+**Tests that had to change:** three server tests stored team sessions without an owner, or expected one session twice: the
+exact behaviour R2 and R3 forbid. They now store owners as the server does. Three dashboard tests expected replaced wording
+or a single element with a person's name.
+**Suites:** reporter 587/587, dashboard 67/67, server 363 tests: 4 failed in the full parallel run on a busy PC. Two were
+real: the installer move shared one hook object between settings (now copied). Two were a 9 s database wait under load and
+passed when run alone. All four passed on the rerun.
+**Not covered:** scan of dependencies and images for known vulnerabilities; an independent reviewer.

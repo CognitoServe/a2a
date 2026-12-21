@@ -15,7 +15,8 @@
  *   Until reporter and user credentials exist (steps 7c, 7d), every authenticated route answers 401.
  *
  * In both modes: `A2A_SERVER_PORT` (default `8787`, 0–65535) and the database URL, given either directly in
- * `A2A_DATABASE_URL` or in a file named by `A2A_DATABASE_URL_FILE` (absolute path), never both.
+ * `A2A_DATABASE_URL` or in a file named by `A2A_DATABASE_URL_FILE` (absolute path), never both; and
+ * `A2A_RETENTION_DAYS` (default `30`, 1–3650): activity received longer ago is deleted (`retention.ts`).
  *
  * Errors carry a fixed code only, never a configured value or file content.
  */
@@ -27,6 +28,8 @@ import { createSecureContext } from 'node:tls';
 
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 8787;
+export const DEFAULT_RETENTION_DAYS = 30;
+export const MAX_RETENTION_DAYS = 3650;
 
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '::1', 'localhost']);
 const TOKEN = /^[\x21-\x7e]{32,512}$/;
@@ -48,6 +51,7 @@ export interface ServerConfig {
   /** Development mode only. */
   readonly devToken: string | undefined;
   readonly databaseUrl: string;
+  readonly retentionDays: number;
   readonly transport: Transport;
 }
 
@@ -67,6 +71,7 @@ export type ConfigErrorCode =
   | 'invalid_trusted_proxy'
   | 'public_host_behind_proxy'
   | 'invalid_port'
+  | 'invalid_retention_days'
   | 'missing_database_url'
   | 'conflicting_database_url'
   | 'unreadable_database_url_file'
@@ -166,11 +171,18 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, re
     return fail('invalid_port');
   }
 
+  // An unusable value must never silently shorten or extend how long data is kept.
+  const retentionText = env['A2A_RETENTION_DAYS'] ?? String(DEFAULT_RETENTION_DAYS);
+  const retentionDays = /^[1-9]\d{0,3}$/.test(retentionText) ? Number(retentionText) : NaN;
+  if (!(retentionDays <= MAX_RETENTION_DAYS)) {
+    return fail('invalid_retention_days');
+  }
+
   const database = loadDatabaseUrl(env, read);
   if (!database.ok) {
     return fail(database.code);
   }
-  return { ok: true, config: { mode, host, port, devToken, databaseUrl: database.url, transport } };
+  return { ok: true, config: { mode, host, port, devToken, databaseUrl: database.url, retentionDays, transport } };
 }
 
 /** The database URL from `A2A_DATABASE_URL` or `A2A_DATABASE_URL_FILE` (also used by the admin command). */
