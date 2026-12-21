@@ -1532,3 +1532,25 @@ are added beside existing ones for both providers, a second install changes noth
 byte, no content is printed. A preview against the real user settings (nothing written) found nothing that blocks it.
 **Not verified:** a real `--user` installation and Codex's `/hooks` review: both change the user's global settings.
 **Full suites:** server 368/368, reporter 589/589, dashboard 67/67; no failures.
+
+## EXP-4.23 — Repository and branch labels (2026-12-21)
+D-040, approved as P-022.
+- **Real agents [Verified]:** Claude Code (`-p`, Haiku) and Codex (`exec`) in two Git folders labelled with `a2a.js label`, on a
+  throwaway team server. Cards, details and the repository filter showed "Web shop · fix/checkout-button" and "Billing API"
+  (no branch, not chosen). A search of every database table found no folder path or prompt text.
+- **Hook time [Measured, idle PC, 40 runs each, no reporter]:** median 284 ms without labels, 293 ms with repository and branch;
+  maximum 383 and 409 ms.
+- **Lost event under load:** in the first run, while a test suite loaded the PC, one `session_start` hook reached its 2 s limit and
+  gave up (`lifetime_exceeded`); the session showed "Start not observed". The agent was unaffected. Repeated on the idle PC: all
+  events arrived.
+- **Automated:** `labels.test.ts` (path matching, closest folder, damaged file, real Git with switch, worktree and detached
+  commit, nested repository, network pointers refused although readable, size limits), `device-command.test.ts` (installed hook
+  commands of both providers through reporter, TLS server and database; forged `repository` in the payload ignored; path in no
+  table and, once the label is removed, in no file), random labelled histories in the session index.
+- **Docker Desktop, upgrade in place [Verified]:** commit `06bc809` deployed, two events stored, then this version started on the same
+  volume: database version 7 to 8, events and session kept, labels empty. All 19 end-to-end checks passed afterwards (sign-in,
+  device, outage, backup and restore, retention, refusal of a newer database, no secret in logs).
+- **Not verified:** network drives with a drive letter; interactive sessions with labels.
+
+**Suites:** server 373, reporter 601, dashboard 68. The full server run had two failures, tests that count the database
+migrations (now 8); corrected, and both files then passed completely.

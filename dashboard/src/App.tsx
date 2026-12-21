@@ -27,24 +27,28 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
   const [search, setSearch] = useState('');
   const [activeWithinMs, setActiveWithinMs] = useState<number | undefined>();
   const [owner, setOwner] = useState<string | undefined>();
+  const [repository, setRepository] = useState<string | undefined>();
   const [selected, setSelected] = useState<string | undefined>();
   const ref = refSearch(search).ref;
   const sessions = useSessions(api, { provider, ref, activeWithinMs }, refreshMs, now);
   /** Filters applied before counting: an empty answer then means "no match", not "no sessions". */
-  const filtered = provider !== undefined || ref !== undefined || activeWithinMs !== undefined || owner !== undefined;
+  const filtered = provider !== undefined || ref !== undefined || activeWithinMs !== undefined || owner !== undefined || repository !== undefined;
   const clearFilters = () => {
     setProvider(undefined);
     setStatus(undefined);
     setSearch('');
     setActiveWithinMs(undefined);
     setOwner(undefined);
+    setRepository(undefined);
   };
   const time = useNow(now, tickMs);
 
   const loaded = sessions.state === 'ready' ? sessions.value.sessions : undefined;
   /** People whose sessions are loaded (team mode); a chosen person stays listed while none of theirs match. */
   const owners = useMemo(() => [...new Set([...(loaded ?? []).flatMap((s) => (s.owner === null ? [] : [s.owner])), ...(owner === undefined ? [] : [owner])])].sort((a, b) => a.localeCompare(b)), [loaded, owner]);
-  const all = useMemo(() => (owner === undefined ? loaded : loaded?.filter((s) => s.owner === owner)), [loaded, owner]);
+  /** Repository labels of loaded sessions, likewise. */
+  const repositories = useMemo(() => [...new Set([...(loaded ?? []).flatMap((s) => (s.repository === null ? [] : [s.repository])), ...(repository === undefined ? [] : [repository])])].sort((a, b) => a.localeCompare(b)), [loaded, repository]);
+  const all = useMemo(() => loaded?.filter((s) => (owner === undefined || s.owner === owner) && (repository === undefined || s.repository === repository)), [loaded, owner, repository]);
   const truncated = sessions.state === 'ready' && sessions.value.truncated;
   const counts = useMemo(() => {
     if (all === undefined) return undefined;
@@ -73,6 +77,9 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
               owner={owner}
               owners={owners}
               onOwner={setOwner}
+              repository={repository}
+              repositories={repositories}
+              onRepository={setRepository}
               status={status}
               search={search}
               activeWithinMs={activeWithinMs}

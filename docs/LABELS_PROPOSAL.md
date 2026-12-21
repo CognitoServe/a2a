@@ -1,6 +1,6 @@
 # Proposal P-022: repository and branch labels
 
-Status: **waiting for approval. Nothing here is implemented.** Reviewed 2026-12-21.
+Status: **approved 2026-12-21 (repository and opt-in branch) and implemented:** D-040, EXP-4.23.
 
 ## Can it be done safely?
 Yes for repository labels, if a person types the label. Branch names are riskier and should be a separate choice.
@@ -44,7 +44,7 @@ its card and details, with a repository filter. Retention deletes them with the 
 - With `--branch`, future branch names are shared without being shown first.
 - Removing a label stops new events from carrying it; labels already sent stay until retention deletes them.
 
-## Decisions needed
+## Decisions (1: yes; 2: opt-in; 3: visible to everyone who sees the session)
 1. May the hook read `cwd`, in memory only, for labelled folders?
 2. Branch names: opt-in with `--branch` (recommended), or leave them out of V1?
 3. Should labels be visible to everyone who sees the session (recommended), or need a further choice?

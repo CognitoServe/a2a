@@ -29,6 +29,12 @@ export function SessionCard({ session, now, selected, onSelect }: { session: Ses
           {session.device !== null && <span className="text-zinc-500"> · {session.device}</span>}
         </div>
       )}
+      {session.repository !== null && (
+        <div className="mt-1 truncate text-xs text-zinc-300" title={session.branch === null ? session.repository : `${session.repository} · ${session.branch}`}>
+          {session.repository}
+          {session.branch !== null && <span className="font-mono text-zinc-500"> · {session.branch}</span>}
+        </div>
+      )}
       <div className="mt-1.5 flex items-center gap-3 text-xs text-zinc-500">
         <span className="tabular-nums">Last event {elapsedSince(session.last_event_at, now)} ago</span>
         <span className="tabular-nums">{session.event_count} events</span>

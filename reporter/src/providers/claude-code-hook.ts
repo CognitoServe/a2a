@@ -1,5 +1,5 @@
 /**
- * Hook input → normalized event (minimal, schema v1 fields only), for Claude Code and Codex (same payload
+ * Hook input → normalized event (lifecycle fields, plus labels handed in by the caller), for Claude Code and Codex (same payload
  * convention: `hook_event_name` and a UUID `session_id` on every event; EXP-4.11).
  *
  * Privacy and failure rules:
@@ -15,8 +15,9 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { SCHEMA_VERSION, type EventType, type NormalizedEvent, type Provider } from '../event.js';
+import { LABELLED_SCHEMA_VERSION, SCHEMA_VERSION, type EventType, type NormalizedEvent, type Provider } from '../event.js';
 import { parseHookInput, type ParseErrorCode } from '../input.js';
+import type { EventLabels } from '../labels.js';
 import { isSessionKey } from '../session-key.js';
 import { deriveSessionRef } from '../session-ref.js';
 import { validateEvent } from '../validate.js';
@@ -108,9 +109,10 @@ export function extractClaudeCodeMetadata(payload: unknown, provider: Provider =
 
 /**
  * Turns raw Claude Code hook input (bytes or string) into a validated normalized event.
- * `now` is the observation time; it is injectable for tests. Never throws.
+ * `now` is the observation time; it is injectable for tests. `labels` (D-040) come from the caller, never from the
+ * input. Never throws.
  */
-export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: Date = new Date(), provider: Provider = 'claude-code'): HookResult {
+export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: Date = new Date(), provider: Provider = 'claude-code', labels: EventLabels = {}): HookResult {
   try {
     if (!isSessionKey(key)) {
       return fail('invalid_key');
@@ -142,12 +144,13 @@ export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: 
 
     // Validate the assembled event as a final, fail-closed check.
     const validated = validateEvent({
-      schema_version: SCHEMA_VERSION,
+      schema_version: labels.repository === undefined ? SCHEMA_VERSION : LABELLED_SCHEMA_VERSION,
       event_id: randomUUID(),
       provider,
       session_ref: derived.sessionRef,
       event_type: eventType,
       observed_at: now.toISOString(),
+      ...labels,
     });
     return validated.ok ? { ok: true, event: validated.event } : fail('internal_error');
   } catch {

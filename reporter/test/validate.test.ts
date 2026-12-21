@@ -111,7 +111,7 @@ describe('invalid inputs', () => {
 
 describe('invalid field types and values', () => {
   const cases: [EventField, unknown][] = [
-    ['schema_version', 2],
+    ['schema_version', 3],
     ['schema_version', 0],
     ['schema_version', '1'],
     ['schema_version', 1.5],

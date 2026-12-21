@@ -1,5 +1,5 @@
 /**
- * A2A normalized event schema, version 1.
+ * A2A normalized event schema, versions 1 and 2.
  *
  * A normalized event carries lifecycle metadata only. By design it has no field for prompts,
  * transcripts, file paths, working directories, tool names, tool arguments, tool responses or any
@@ -10,8 +10,10 @@
  * checked at runtime with `validateEvent` (`src/validate.ts`).
  */
 
-/** Current schema version. Incremented on any incompatible schema change. */
+/** An event without labels. Incremented on any incompatible schema change. */
 export const SCHEMA_VERSION = 1;
+/** Version 1 plus the labels a person chose for the folder (D-040): `repository`, and optionally `branch`. */
+export const LABELLED_SCHEMA_VERSION = 2;
 
 /** Supported providers (Codex since V1 checkpoint 6, EXP-4.11). */
 export const PROVIDERS = ['claude-code', 'codex'] as const;
@@ -42,7 +44,7 @@ export type EventType = (typeof EVENT_TYPES)[number];
 
 export interface NormalizedEvent {
   /** Always `SCHEMA_VERSION`. */
-  readonly schema_version: typeof SCHEMA_VERSION;
+  readonly schema_version: typeof SCHEMA_VERSION | typeof LABELLED_SCHEMA_VERSION;
   /** Unique event identifier: a lowercase RFC 9562 UUID version 4. */
   readonly event_id: string;
   readonly provider: Provider;
@@ -54,9 +56,13 @@ export interface NormalizedEvent {
   readonly event_type: EventType;
   /** When the reporter observed the event: UTC, ISO 8601 with milliseconds (`YYYY-MM-DDTHH:mm:ss.sssZ`). */
   readonly observed_at: string;
+  /** Version 2 only: the name a person gave the folder. Never derived from a path or a remote address. */
+  readonly repository?: string;
+  /** Version 2 only, and only if chosen: the current branch. */
+  readonly branch?: string;
 }
 
-/** The complete, closed set of fields a normalized event may contain. */
+/** The fields every normalized event has: all of version 1. With `LABEL_FIELDS` the complete, closed set. */
 export const EVENT_FIELDS = [
   'schema_version',
   'event_id',
@@ -65,9 +71,10 @@ export const EVENT_FIELDS = [
   'event_type',
   'observed_at',
 ] as const;
-export type EventField = (typeof EVENT_FIELDS)[number];
+export const LABEL_FIELDS = ['repository', 'branch'] as const;
+export type EventField = (typeof EVENT_FIELDS)[number] | (typeof LABEL_FIELDS)[number];
 
-// Compile-time check that EVENT_FIELDS and NormalizedEvent list exactly the same fields.
+// Compile-time check that the field lists and NormalizedEvent list exactly the same fields.
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;
 const fieldsMatchInterface: Exact<EventField, keyof NormalizedEvent> = true;
 void fieldsMatchInterface;

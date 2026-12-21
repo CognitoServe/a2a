@@ -58,6 +58,12 @@ export function SessionDetails({
               <Field label="Provider">{PROVIDER_LABEL[value.value.session.provider]}</Field>
               {value.value.session.owner !== null && <Field label="Owner">{value.value.session.owner}</Field>}
               {value.value.session.device !== null && <Field label="Device">{value.value.session.device}</Field>}
+              {value.value.session.repository !== null && <Field label="Repository">{value.value.session.repository}</Field>}
+              {value.value.session.branch !== null && (
+                <Field label="Branch">
+                  <span className="font-mono text-xs break-all">{value.value.session.branch}</span>
+                </Field>
+              )}
               <Field label="In status since">
                 <span className="tabular-nums">
                   {formatDateTime(value.value.session.status_since)} <span className="text-zinc-500">({elapsedSince(value.value.session.status_since, now)})</span>

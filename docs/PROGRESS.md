@@ -614,5 +614,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - V1 completion, part 3 (EXP-4.22): interactive Codex verified, two defects fixed (cancelled approval, double Codex
   hooks), all-projects installation tested on redirected folders. Labels reviewed: `docs/LABELS_PROPOSAL.md` (P-022).
 
+- Repository and branch labels approved and implemented (D-040, EXP-4.23): `a2a.js label`, event schema version 2,
+  migration 0008, cards, details and filter.
+
 ## Next step
-Approval of P-022, and permission for one real `--user` installation with Codex's `/hooks` review.
+Permission for one real `--user` installation with Codex's `/hooks` review.

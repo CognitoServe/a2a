@@ -21,7 +21,7 @@ import { createCluster, type TestCluster } from './support/pg-cluster.js';
 const T0 = Date.parse('2026-12-20T10:00:00.000Z');
 const iso = (ms: number) => new Date(T0 + ms).toISOString();
 const state = (status: SessionState['status'], ref = 'a'): SessionState => ({
-  session_ref: ref, provider: 'claude-code', status, status_since: iso(0), last_event_at: iso(0), events: 1, unchanged: 0, duplicates: 0, start_missing: false,
+  session_ref: ref, provider: 'claude-code', status, status_since: iso(0), last_event_at: iso(0), events: 1, unchanged: 0, duplicates: 0, start_missing: false, repository: null, branch: null,
 });
 
 describe('contact rules', () => {

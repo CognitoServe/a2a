@@ -13,7 +13,9 @@
       "event_count": 12,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "b8cfebac728edcbc5917ae67ec4d4b4072f17e17761b7b23d6ff5ef4b562d849",
@@ -27,7 +29,9 @@
       "event_count": 8,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "4f2e5370b20138506ac9da89621f0d772c9141daea4253227ec46677046b77c9",
@@ -41,7 +45,9 @@
       "event_count": 9,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "bb75727bccd8b4846f45dfccfa95c88f2af115c5c8d297404cdc1475c1eb1707",
@@ -55,7 +61,9 @@
       "event_count": 14,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "65bd84661c8e451c464bfe513688d91b3f0aa636ed3a25225cb40fd3853d830a",
@@ -69,7 +77,9 @@
       "event_count": 9,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "9a852b6eaf1473362f2634b4c14dc747ca91b2f09c972af368c5487c2a912314",
@@ -83,7 +93,9 @@
       "event_count": 5,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "f5b8f52e2509e8040b355d298135ec8de6e0ce0b1739f852de43ac39ffa32b93",
@@ -97,7 +109,9 @@
       "event_count": 13,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "3a1c39cc019f272a7bf91943254e9357e8648304a8f0b6b550a98b9686686970",
@@ -111,7 +125,9 @@
       "event_count": 3,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "24fc94de94e775efefef7b091c39dd56209382ec3f3daa2c5a8771d4396b45dd",
@@ -125,7 +141,9 @@
       "event_count": 8,
       "start_missing": true,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "ffb360d830fac88e6f69a0a39bf2af73d9cec116329c831f9fb121d041160dcf",
@@ -139,7 +157,9 @@
       "event_count": 63,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "ed9258816c613648f33bd9cb63dccacf1b6234405542b990e96c5934f5c26040",
@@ -153,7 +173,9 @@
       "event_count": 10,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "2cdc36b0ca2f4dfb643abbab6911bf19e53f931204c22ab882d8808b72a13da9",
@@ -167,7 +189,9 @@
       "event_count": 4,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     },
     {
       "session_ref": "fc17fc6628b48c15b3eda19061b8ab35a977417817cbb1d1f33bff9b3ba125ee",
@@ -181,7 +205,9 @@
       "event_count": 9,
       "start_missing": false,
       "owner": null,
-      "device": null
+      "device": null,
+      "repository": null,
+      "branch": null
     }
   ],
   "timelines": {

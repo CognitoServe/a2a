@@ -22,7 +22,7 @@ import { createCluster, type TestCluster } from './support/pg-cluster.js';
 type Type = NormalizedEvent['event_type'];
 const TOKEN = newToken();
 const AUTH = { authorization: `Bearer ${TOKEN}` };
-const SESSION_KEYS = ['device', 'event_count', 'first_event_at', 'last_event_at', 'last_seen_at', 'needs_attention', 'owner', 'provider', 'session_ref', 'start_missing', 'status', 'status_since'];
+const SESSION_KEYS = ['branch', 'device', 'event_count', 'first_event_at', 'last_event_at', 'last_seen_at', 'needs_attention', 'owner', 'provider', 'repository', 'session_ref', 'start_missing', 'status', 'status_since'];
 const EVENT_KEYS = ['event_id', 'event_type', 'note', 'observed_at', 'received_at', 'status_after'];
 const SHAPES: Record<Exclude<SessionStatus, 'lost_contact'>, Type[]> = {
   needs_approval: ['session_start', 'prompt_submit', 'tool_use_start', 'permission_request'],
@@ -199,9 +199,9 @@ describe('sessions and timelines', () => {
     }
   });
 
-  it('returns no person, repository, branch, task or other unavailable metadata', async () => {
+  it('returns no person, task or other unavailable metadata', async () => {
     const text = (await get('/v1/sessions')).body.toLowerCase();
-    for (const term of ['person', 'user', 'repo', 'branch', 'task', 'cwd', 'path', 'prompt', 'tool_name', 'received_at', 'schema_version']) {
+    for (const term of ['person', 'user', 'task', 'cwd', 'path', 'prompt', 'tool_name', 'received_at', 'schema_version']) {
       assert.ok(!text.includes(term), `response mentions ${term}`);
     }
   });

@@ -411,7 +411,7 @@ export function createSender(options: SenderOptions): Sender {
     if (events.length === 0) {
       return 'idle'; // held until a heartbeat confirms the credential
     }
-    // Only the six normalized fields are sent (queue records hold nothing else; copied explicitly anyway).
+    // Only the normalized fields are sent (queue records hold nothing else; copied explicitly anyway).
     const payload = Buffer.from(
       JSON.stringify({
         events: events.map((e) => ({
@@ -421,6 +421,8 @@ export function createSender(options: SenderOptions): Sender {
           session_ref: e.session_ref,
           event_type: e.event_type,
           observed_at: e.observed_at,
+          ...(e.repository === undefined ? {} : { repository: e.repository }),
+          ...(e.branch === undefined ? {} : { branch: e.branch }),
         })),
         ...(reporterId === undefined ? {} : { reporter_id: reporterId }),
       }),

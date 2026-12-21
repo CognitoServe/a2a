@@ -30,7 +30,7 @@ before(async () => {
   cluster = await createCluster();
   databaseUrl = await cluster.createDatabase();
   const pool = createPool(databaseUrl);
-  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7] });
+  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8] });
   shared = buildApp({ devToken: TOKEN, pool });
 });
 
@@ -102,7 +102,10 @@ describe('POST /v1/events: invalid event schemas', () => {
   const cases: [string, unknown, unknown[]][] = [
     ['an unknown field', event({ prompt: 'x' }), [{ code: 'unknown_field' }]],
     ['a missing field', (({ observed_at: _, ...rest }) => rest)(event()), [{ code: 'missing_field', field: 'observed_at' }]],
-    ['a wrong schema version', event({ schema_version: 2 }), [{ code: 'invalid_value', field: 'schema_version' }]],
+    ['a wrong schema version', event({ schema_version: 3 }), [{ code: 'invalid_value', field: 'schema_version' }]],
+    ['version 2 without a repository', event({ schema_version: 2 }), [{ code: 'missing_field', field: 'repository' }]],
+    ['labels in version 1', event({ repository: 'Web shop' }), [{ code: 'unknown_field' }]],
+    ['a path as a repository', event({ schema_version: 2, repository: 'C:\\work' }), [{ code: 'invalid_value', field: 'repository' }]],
     ['an unknown provider', event({ provider: 'openai-codex' }), [{ code: 'invalid_value', field: 'provider' }]],
     ['an unsupported event type', event({ event_type: 'notification' }), [{ code: 'unsupported_event_type', field: 'event_type' }]],
     ['a raw session ID as session_ref', event({ session_ref: randomUUID() }), [{ code: 'invalid_value', field: 'session_ref' }]],

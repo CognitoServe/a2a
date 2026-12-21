@@ -70,6 +70,7 @@ import {
   type Credential,
 } from './credential.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
+import { isBranchName, isRepositoryLabel } from './validate.js';
 
 export { REJECTION_REASONS, type Counters, type RejectionReason } from './ipc.js';
 
@@ -166,10 +167,9 @@ const STAGING_PREFIX = '.reporter.staging-';
 
 const HELLO_KEYS = ['v', 'type', 'nonce'] as const;
 const EVENT_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id'] as const;
-/** An event of another provider than Claude Code names it (checkpoint 6). */
-const PROVIDER_EVENT_KEYS = [...EVENT_KEYS, 'provider'] as const;
 const STATUS_KEYS = ['v', 'type', 'proof'] as const;
-const REQUEST_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id', 'provider'] as const;
+/** An event may also name its provider (Codex, checkpoint 6) and carry labels (D-040). */
+const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch'] as const;
 
 /** Starts the reporter. Never throws; nothing is left listening if it fails. */
 export async function startReporter(options: ReporterOptions = {}): Promise<{ readonly ok: true; readonly reporter: Reporter } | StartFailure> {
@@ -574,11 +574,9 @@ function createService(options: ServiceOptions) {
       const request = parseFrame(line, REQUEST_KEYS);
       const keys =
         request?.['type'] === 'event'
-          ? request['provider'] === undefined
-            ? EVENT_KEYS
-            : request['provider'] === 'codex'
-              ? PROVIDER_EVENT_KEYS
-              : undefined
+          ? (request['provider'] === undefined || request['provider'] === 'codex') && (request['branch'] === undefined || request['repository'] !== undefined)
+            ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch'] as const).filter((key) => request[key] !== undefined)]
+            : undefined
           : request?.['type'] === 'status' || (request?.['type'] === 'stop' && options.onStop !== undefined)
             ? STATUS_KEYS
             : undefined;
@@ -614,8 +612,14 @@ function createService(options: ServiceOptions) {
         setImmediate(() => options.onStop?.());
         return;
       }
+      const { repository, branch } = request;
+      if ((repository !== undefined && !isRepositoryLabel(repository)) || (branch !== undefined && !isBranchName(branch))) {
+        reject('invalid_metadata');
+        return;
+      }
+      const labels = { ...(repository === undefined ? {} : { repository }), ...(branch === undefined ? {} : { branch }) };
       // The frame's other keys are ignored by the normalizer, which reads only the two allow-listed fields.
-      const normalized = normalizeClaudeCodeHookInput(line, options.key, new Date(), request['provider'] === 'codex' ? 'codex' : 'claude-code');
+      const normalized = normalizeClaudeCodeHookInput(line, options.key, new Date(), request['provider'] === 'codex' ? 'codex' : 'claude-code', labels);
       if (!normalized.ok) {
         const code = normalized.error.code;
         reject(code === 'unsupported_event' ? 'unsupported_event' : code === 'invalid_key' || code === 'internal_error' ? 'internal_error' : 'invalid_metadata');

@@ -36,7 +36,7 @@ import {
 } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
-import { EVENT_FIELDS, type NormalizedEvent } from './event.js';
+import { EVENT_FIELDS, LABEL_FIELDS, type NormalizedEvent } from './event.js';
 import { defaultKeyStoreRoot, protectionFor } from './key-store.js';
 import type { StorageProtection } from './key-store-windows.js';
 import { validateEvent } from './validate.js';
@@ -463,7 +463,7 @@ export function parseRecord(content: Buffer): NormalizedEvent | undefined {
 }
 
 function canonicalEvent(event: NormalizedEvent): string {
-  return JSON.stringify(Object.fromEntries(EVENT_FIELDS.map((field) => [field, event[field]])));
+  return JSON.stringify(Object.fromEntries([...EVENT_FIELDS, ...LABEL_FIELDS.filter((field) => event[field] !== undefined)].map((field) => [field, event[field]])));
 }
 
 function digest(text: string): string {

@@ -127,6 +127,6 @@ Reporting from a device to a team server:
 Admins remove a member under "Members" in the dashboard header: access and devices stop at once, and that member's
 open codes and invitations for the team are cancelled. A team keeps at least one admin.
 
-Each member chooses in the dashboard header what a team sees of their sessions: status, name and device label (the
+Each member chooses in the dashboard header what a team sees of their sessions: status, name, device label and folder labels (the
 default), or nothing. The audit log is in the database (operators only):
 `SELECT at, actor_user_id, action, target_id FROM audit_log ORDER BY at DESC;`

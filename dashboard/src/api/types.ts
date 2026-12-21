@@ -41,6 +41,9 @@ export interface SessionView {
   /** Team mode: the owner's display name, and the label they gave the device; null in development or if unset. */
   readonly owner: string | null;
   readonly device: string | null;
+  /** The names the owner chose to share for the folder and its current branch (D-040), or null. */
+  readonly repository: string | null;
+  readonly branch: string | null;
 }
 
 export interface SessionList {

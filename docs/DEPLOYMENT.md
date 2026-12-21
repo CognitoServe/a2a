@@ -96,6 +96,8 @@ docker compose up -d --wait
 ## Upgrade and rollback
 **Upgrade:** make a backup, get the new version of this repository, and run the command of step 2. The database is
 brought up to date at start-up. While the server is down, devices queue their events and deliver them afterwards.
+Update the server before the devices: an older server rejects events that carry labels, and they are not delivered again.
+After updating a device, run `a2a.js stop` and `a2a.js start` there.
 
 **Rollback:** database changes are not reversible, and an older server refuses a newer database (`migration_mismatch`).
 Check out the previous version, restore the backup made before the upgrade, and run the command of step 2. Activity

@@ -124,10 +124,19 @@ export interface SessionState {
   readonly duplicates: number;
   /** The session has no `session_start` (missed or not yet delivered). */
   readonly start_missing: boolean;
+  /** Labels of the newest event that has any (D-040), or null. */
+  readonly repository: string | null;
+  readonly branch: string | null;
 }
 
 /** What the status API needs of a session's state (also what the session index stores). */
-export type SessionSummary = Pick<SessionState, 'session_ref' | 'provider' | 'status' | 'status_since' | 'last_event_at' | 'events' | 'start_missing'>;
+export type SessionSummary = Pick<SessionState, 'session_ref' | 'provider' | 'status' | 'status_since' | 'last_event_at' | 'events' | 'start_missing' | 'repository' | 'branch'>;
+
+/** The labels of the newest labelled event, both from that one event: never a branch with another event's repository. */
+function newestLabels(ordered: readonly NormalizedEvent[]): Pick<SessionState, 'repository' | 'branch'> | undefined {
+  const event = ordered.findLast((e) => typeof e.repository === 'string');
+  return event === undefined ? undefined : { repository: event.repository ?? null, branch: event.branch ?? null };
+}
 
 /**
  * Applies `ordered` events (engine order, all later than every event already in `summary`) to a summary: the
@@ -151,6 +160,7 @@ export function continueSummary(summary: SessionSummary, ordered: readonly Norma
     last_event_at: last?.observed_at ?? summary.last_event_at,
     events: summary.events + ordered.length,
     start_missing: summary.start_missing && !ordered.some((event) => event.event_type === 'session_start'),
+    ...newestLabels(ordered),
   };
 }
 
@@ -217,6 +227,7 @@ export function deriveSessionStates(events: readonly NormalizedEvent[]): Session
       unchanged,
       duplicates: duplicates.get(ref) ?? 0,
       start_missing: !ordered.some((event) => event.event_type === 'session_start'),
+      ...(newestLabels(ordered) ?? { repository: null, branch: null }),
     });
   }
   return states;
@@ -227,7 +238,7 @@ export interface StoredEvent extends NormalizedEvent {
   readonly received_at: string;
 }
 
-const SELECT_EVENTS = `SELECT event_id::text AS event_id, schema_version, provider, session_ref, event_type,
+const SELECT_EVENTS = `SELECT event_id::text AS event_id, schema_version, provider, session_ref, event_type, repository, branch,
   to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS observed_at,
   to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS received_at
   FROM events`;

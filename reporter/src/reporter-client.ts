@@ -25,6 +25,7 @@ import {
 } from './ipc.js';
 import { defaultKeyStoreRoot } from './key-store.js';
 import type { Counters, RejectionReason } from './ipc.js';
+import { isBranchName, isRepositoryLabel } from './validate.js';
 
 export const DEFAULT_CLIENT_TIMEOUT_MS = 1_000;
 
@@ -50,6 +51,9 @@ export interface EventMetadata {
   readonly sessionId: string;
   /** Omitted for Claude Code (the original frame format). */
   readonly provider?: 'codex';
+  /** Labels of the session's folder (D-040); `branch` only with `repository`. */
+  readonly repository?: string;
+  readonly branch?: string;
 }
 
 /** Submits one event's allow-listed metadata. Never rejects: invalid arguments give `invalid_argument`. */
@@ -73,12 +77,20 @@ async function sendEventUnchecked(
     metadata === null ||
     typeof metadata.hookEventName !== 'string' ||
     typeof metadata.sessionId !== 'string' ||
-    (metadata.provider !== undefined && metadata.provider !== 'codex')
+    (metadata.provider !== undefined && metadata.provider !== 'codex') ||
+    (metadata.repository !== undefined && !isRepositoryLabel(metadata.repository)) ||
+    (metadata.branch !== undefined && (metadata.repository === undefined || !isBranchName(metadata.branch)))
   ) {
     return { ok: false, code: 'invalid_argument' };
   }
-  const request = { type: 'event', hook_event_name: metadata.hookEventName, session_id: metadata.sessionId };
-  const response = await exchange(options, metadata.provider === undefined ? request : { ...request, provider: metadata.provider });
+  const response = await exchange(options, {
+    type: 'event',
+    hook_event_name: metadata.hookEventName,
+    session_id: metadata.sessionId,
+    ...(metadata.provider === undefined ? {} : { provider: metadata.provider }),
+    ...(metadata.repository === undefined ? {} : { repository: metadata.repository }),
+    ...(metadata.branch === undefined ? {} : { branch: metadata.branch }),
+  });
   if (!response.ok) {
     return response;
   }

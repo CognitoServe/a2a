@@ -150,7 +150,7 @@ describe('server process (real listener on loopback, real database)', () => {
         });
       assert.equal((await call('/health')).status, 200);
       assert.equal((await call('/v1/sessions', { authorization: `Bearer ${TOKEN}` })).status, 401);
-      assert.equal(await count(databaseUrl, 'SELECT count(*)::int AS n FROM schema_migrations'), 7);
+      assert.equal(await count(databaseUrl, 'SELECT count(*)::int AS n FROM schema_migrations'), 8);
       // The built dashboard, on the API's origin, under the strict policy.
       const page = await call('/');
       assert.equal(page.status, 200);
@@ -204,7 +204,7 @@ describe('server process (real listener on loopback, real database)', () => {
       await second.kill();
     }
     assert.equal(await count(databaseUrl, 'SELECT count(*)::int AS n FROM events'), 51);
-    assert.equal(await count(databaseUrl, 'SELECT count(*)::int AS n FROM schema_migrations'), 7, 'migrations applied once');
+    assert.equal(await count(databaseUrl, 'SELECT count(*)::int AS n FROM schema_migrations'), 8, 'migrations applied once');
   });
 
   it('deletes expired activity by itself after starting, using A2A_RETENTION_DAYS', async () => {

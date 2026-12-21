@@ -668,6 +668,22 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-040 — Repository and branch labels (V1 completion; approved 2026-12-21 as P-022)
+- **Context:** V1 keeps optional repository and branch labels; paths and other raw data must never be sent.
+- **Decision:** a person names a folder with `a2a.js label <folder> --name "..." [--branch]`. The hook compares the session's
+  `cwd` with the labelled folders in memory and passes on only the name, plus the branch from that folder's `.git/HEAD` if
+  chosen. Event schema version 2 adds `repository` and `branch`; unlabelled events stay version 1. The server keeps the
+  newest labels per session and shows them to whoever may see the session.
+- **Privacy boundary changed:** the hook reads `cwd` (only when a folder is labelled) and `.git/HEAD` (only with `--branch`).
+  The labels file in the owner-only reporter folder holds the paths the person entered; it is never sent.
+- **Safeguards:** no path separators in a repository label; another repository inside the folder gives no branch instead of
+  a wrong one; Git pointers to network paths are refused, since opening one would send the user's Windows sign-in to
+  that computer; a slow disk costs at most 250 ms; every failure means an event without a label.
+- **Alternatives rejected:** folder names, paths and Git remote addresses as labels (customer names, hosts, tokens).
+- **Trade-offs:** future branch names are shared unseen once `--branch` is chosen; labels already sent stay until retention; a server
+  older than this version rejects labelled events, so the server is updated before devices.
+- **Status:** Accepted.
+
 ## D-039 — One device command for setup and removal (V1 completion)
 - **Context:** V1 requires a one-command install and a clean uninstall for Claude Code and Codex. Before, a device needed
   three programs and Codex had no installation at all.

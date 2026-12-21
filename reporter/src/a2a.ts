@@ -5,13 +5,15 @@
  *        [--label <device label>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
  *   node reporter/dist/src/a2a.js hooks  <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
  *   node reporter/dist/src/a2a.js start | stop | status [--project <folder>]
+ *   node reporter/dist/src/a2a.js label  <folder> (--name <label> [--branch] | --remove) [--yes]
  *   node reporter/dist/src/a2a.js remove [--project <folder>] [--delete-data] [--yes]
  *
- * - `setup`, `hooks` and `remove` change nothing without `--yes`: they say what they would do. The scope is always
+ * - `setup`, `hooks`, `label` and `remove` change nothing without `--yes`: they say what they would do. The scope is always
  *   named: `--user` (every session of this user) or `--project` (sessions working in that folder).
  * - `setup` checks every settings file before it uses the code, then enrolls (`enroll-main.ts`), starts the reporter
  *   in the background and adds the hooks (`hook-install.ts`).
  * - `--autostart` starts the reporter when this user signs in to Windows: one script in the user's Startup folder.
+ * - `label` names a folder: sessions working in it carry that name, and with `--branch` the current branch (D-040).
  * - `remove` takes away the hooks (user settings, and the named project's), the start-up script and the running
  *   reporter. The session key, queue and credential stay unless `--delete-data` is given. The server keeps the device
  *   until it is revoked in the dashboard.
@@ -19,7 +21,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -29,8 +31,11 @@ import type { Provider } from './event.js';
 import { QUEUE_DIRECTORY } from './event-queue.js';
 import { changeHooks, claudeConfigDir, codexConfigDir, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
 import { REPORTER_DIRECTORY_NAME, SECRET_FILE_NAME } from './ipc.js';
-import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME } from './key-store.js';
+import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME, protectionFor } from './key-store.js';
+import { isNetworkPath, LABELS_FILE_NAME, MAX_LABELS, normalizeFolder, readLabels, samePath, serializeLabels } from './labels.js';
+import { loadOrCreateReporterId, openReporterDirectory, REPORTER_ID_FILE_NAME, writeAtomically } from './reporter.js';
 import { requestStatus, requestStop } from './reporter-client.js';
+import { isRepositoryLabel } from './validate.js';
 
 const HOOK = fileURLToPath(new URL('./hook.js', import.meta.url));
 const REPORTER_MAIN = fileURLToPath(new URL('./reporter-main.js', import.meta.url));
@@ -43,6 +48,7 @@ const USAGE = `usage:
   a2a.js setup <https://server> <enrollment code> [--claude] [--codex] (--user | --project <folder>) [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
   a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
   a2a.js start | stop | status [--project <folder>]
+  a2a.js label <folder> (--name <label> [--branch] | --remove) [--yes]
   a2a.js remove [--project <folder>] [--delete-data] [--yes]`;
 
 export interface Io {
@@ -55,7 +61,7 @@ export interface Io {
 
 class UsageError extends Error {}
 
-const VALUES: readonly string[] = ['--project', '--label', '--ca', '--root'];
+const VALUES: readonly string[] = ['--project', '--label', '--ca', '--root', '--name'];
 /** Each command's flags, besides `--root`. */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   setup: ['--claude', '--codex', '--user', '--project', '--label', '--ca', '--keep-queued', '--discard-queued', '--autostart', '--yes'],
@@ -63,6 +69,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   start: [],
   stop: [],
   status: ['--project'],
+  label: ['--name', '--branch', '--remove', '--yes'],
   remove: ['--project', '--delete-data', '--yes'],
 };
 type Flags = ReadonlyMap<string, string>;
@@ -216,7 +223,55 @@ async function status(io: Io, root: string, project: string | undefined): Promis
       io.say(`  ${settings}: ${describeFile(settings, set)}`);
     }
   }
+  const labels = readLabels(root);
+  io.say(`Folder labels: ${labels === undefined ? 'the file cannot be read, so no labels are sent' : labels.length === 0 ? 'none' : ''}`.trimEnd());
+  for (const l of labels ?? []) io.say(`  ${l.folder}: "${l.repository}"${l.branch ? ' and the current branch' : ''}`);
   return 0;
+}
+
+function label(io: Io, root: string, words: readonly string[], flags: Flags): number {
+  const [given, ...extra] = words;
+  const name = flags.get('--name');
+  if (given === undefined || extra.length > 0 || (name === undefined) !== flags.has('--remove') || (flags.has('--remove') && flags.has('--branch'))) throw new UsageError(USAGE);
+  const folder = normalizeFolder(resolve(given));
+  if (folder === undefined || isNetworkPath(folder)) throw new Error('the folder must be on this computer');
+  const labels = readLabels(root);
+  if (labels === undefined) throw new Error(`${join(root, REPORTER_DIRECTORY_NAME, LABELS_FILE_NAME)} cannot be read; left unchanged`);
+  const others = labels.filter((l) => !samePath(l.folder, folder));
+  const write = flags.has('--yes');
+  if (name === undefined) {
+    if (others.length === labels.length) {
+      io.say(`${folder} has no label.`);
+      return 0;
+    }
+    if (write) saveLabels(root, others);
+    io.say(`${write ? 'Removed' : 'Would remove'} the label of ${folder}. Sessions that already sent it keep it until the server deletes them.`);
+  } else {
+    if (!isRepositoryLabel(name)) throw new Error('a label has 1 to 40 characters, no slashes and no invisible characters');
+    if (!(statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false)) throw new Error('that folder does not exist');
+    if (others.length >= MAX_LABELS) throw new Error(`at most ${MAX_LABELS} folders can have a label`);
+    if (write) saveLabels(root, [...others, { folder, repository: name, branch: flags.has('--branch') }]);
+    io.say(`${write ? 'Labelled' : 'Would label'} ${folder} as "${name}".`);
+    io.say('  Everyone who can see your sessions sees this name, from the next event on. The folder path is not sent.');
+    if (flags.has('--branch')) io.say('  They also see the name of the current branch, including every branch you create later. Branch names can reveal what you work on.');
+  }
+  if (!write) io.say(NOTHING_CHANGED);
+  return 0;
+}
+
+function saveLabels(root: string, labels: Parameters<typeof serializeLabels>[0]): void {
+  const directory = join(root, REPORTER_DIRECTORY_NAME);
+  const protection = protectionFor(process.platform);
+  if (protection === undefined) throw new Error('this operating system is not supported yet');
+  // The file holds folder paths, so the folder must be this user's only before anything is written into it.
+  if (
+    !openReporterDirectory(root, directory, protection) ||
+    loadOrCreateReporterId(directory) === undefined ||
+    protection.verifyAll(directory, [join(directory, REPORTER_ID_FILE_NAME)]) !== 'ok' ||
+    !writeAtomically(directory, LABELS_FILE_NAME, serializeLabels(labels))
+  ) {
+    throw new Error(`the labels could not be stored safely in ${directory}`);
+  }
 }
 
 async function remove(io: Io, root: string, flags: Flags): Promise<number> {
@@ -246,7 +301,7 @@ async function remove(io: Io, root: string, flags: Flags): Promise<number> {
   // Exactly the folders the reporter creates: the data folder can hold others (the local development stack's).
   const data = [KEY_DIRECTORY_NAME, QUEUE_DIRECTORY, REPORTER_DIRECTORY_NAME].map((name) => join(root, name)).filter((path) => existsSync(path));
   if (data.length > 0) {
-    if (!flags.has('--delete-data')) io.say(`Kept in ${root}: session key, credential and events not sent yet. Delete them with --delete-data.`);
+    if (!flags.has('--delete-data')) io.say(`Kept in ${root}: session key, credential, folder labels and events not sent yet. Delete them with --delete-data.`);
     else if (failed) io.say('Data was not deleted because some hooks could not be removed.');
     else {
       if (write) for (const path of data) rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
@@ -284,6 +339,7 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
     const root = resolve(given);
     if (command === 'setup') return await setup(io, root, words, flags);
     if (command === 'hooks') return hooks(io, root, words, flags);
+    if (command === 'label') return label(io, root, words, flags);
     if (words.length > 0) throw new UsageError(USAGE);
     if (command === 'status') return await status(io, root, flags.get('--project'));
     if (command === 'remove') return await remove(io, root, flags);

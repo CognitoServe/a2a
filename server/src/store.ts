@@ -25,18 +25,18 @@ export type StoreOutcome = 'new' | 'duplicate' | 'conflict' | 'foreign';
 const MAX_ATTEMPTS = 3;
 const RETRYABLE: ReadonlySet<string> = new Set(['40P01', '40001']);
 
-const INPUT = 'unnest($1::uuid[], $2::smallint[], $3::text[], $4::text[], $5::text[], $6::timestamptz[])';
+const INPUT = 'unnest($1::uuid[], $2::smallint[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $8::text[], $9::text[])';
 
 // $7 is the team: events are unique per team, so another team's event IDs are neither visible nor in conflict.
-const INSERT = `INSERT INTO events (team_id, event_id, schema_version, provider, session_ref, event_type, observed_at)
+const INSERT = `INSERT INTO events (team_id, event_id, schema_version, provider, session_ref, event_type, observed_at, repository, branch)
 SELECT $7::uuid, i.* FROM ${INPUT} AS i ORDER BY 2
 ON CONFLICT (team_id, event_id) DO NOTHING
 RETURNING event_id::text`;
 
 const COMPARE = `SELECT i.event_id::text AS event_id,
-  (e.schema_version, e.provider, e.session_ref, e.event_type, e.observed_at)
-    IS NOT DISTINCT FROM (i.schema_version, i.provider, i.session_ref, i.event_type, i.observed_at) AS identical
-FROM ${INPUT} AS i (event_id, schema_version, provider, session_ref, event_type, observed_at)
+  (e.schema_version, e.provider, e.session_ref, e.event_type, e.observed_at, e.repository, e.branch)
+    IS NOT DISTINCT FROM (i.schema_version, i.provider, i.session_ref, i.event_type, i.observed_at, i.repository, i.branch) AS identical
+FROM ${INPUT} AS i (event_id, schema_version, provider, session_ref, event_type, observed_at, repository, branch)
 JOIN events e ON e.team_id = $7::uuid AND e.event_id = i.event_id`;
 
 /**
@@ -48,7 +48,8 @@ export function isStorable(event: NormalizedEvent): boolean {
   return !event.observed_at.startsWith('0000-');
 }
 
-function columns(events: readonly NormalizedEvent[]): unknown[][] {
+/** The values of $1 to $9. */
+function parameters(events: readonly NormalizedEvent[], teamId: string): unknown[] {
   return [
     events.map((e) => e.event_id),
     events.map((e) => e.schema_version),
@@ -56,6 +57,9 @@ function columns(events: readonly NormalizedEvent[]): unknown[][] {
     events.map((e) => e.session_ref),
     events.map((e) => e.event_type),
     events.map((e) => e.observed_at),
+    teamId,
+    events.map((e) => e.repository ?? null),
+    events.map((e) => e.branch ?? null),
   ];
 }
 
@@ -104,11 +108,11 @@ async function storeOnce(pool: pg.Pool, teamId: string, batch: readonly Normaliz
     await lockSessions(client, teamId, refs);
     const foreign = ownerId === undefined ? new Set<string>() : await claimSessions(client, teamId, ownerId, refs);
     const events = batch.filter((e) => !foreign.has(e.session_ref));
-    const inserted = new Set((await client.query<{ event_id: string }>(INSERT, [...columns(events), teamId])).rows.map((row) => row.event_id));
+    const inserted = new Set((await client.query<{ event_id: string }>(INSERT, parameters(events, teamId))).rows.map((row) => row.event_id));
     const outcomes = new Map<string, StoreOutcome>();
     const existing = events.filter((e) => !inserted.has(e.event_id));
     if (existing.length > 0) {
-      for (const row of (await client.query<{ event_id: string; identical: boolean }>(COMPARE, [...columns(existing), teamId])).rows) {
+      for (const row of (await client.query<{ event_id: string; identical: boolean }>(COMPARE, parameters(existing, teamId))).rows) {
         outcomes.set(row.event_id, row.identical ? 'duplicate' : 'conflict');
       }
       if (outcomes.size !== existing.length) {

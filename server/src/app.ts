@@ -473,7 +473,9 @@ function sameEvent(a: NormalizedEvent, b: NormalizedEvent): boolean {
     a.provider === b.provider &&
     a.session_ref === b.session_ref &&
     a.event_type === b.event_type &&
-    a.observed_at === b.observed_at
+    a.observed_at === b.observed_at &&
+    a.repository === b.repository &&
+    a.branch === b.branch
   );
 }
 

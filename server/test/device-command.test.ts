@@ -179,6 +179,65 @@ describe('device command', { skip: !WINDOWS }, () => {
     assert.deepEqual([claudeFile, codexFile].map((file) => readFileSync(file, 'utf8')), before);
   });
 
+  it('labels a folder: both providers send the name and branch, and never the path', { timeout: 120_000 }, async () => {
+    const shop = join(BASE, 'client-acme-secret');
+    const file = join(root, 'reporter', 'labels.json');
+    mkdirSync(join(shop, '.git'), { recursive: true });
+    mkdirSync(join(shop, 'src'));
+    writeFileSync(join(shop, '.git', 'HEAD'), 'ref: refs/heads/fix/one\n');
+    for (const args of [[shop], [shop, '--name', 'a/b'], [shop, '--name', 'x', '--remove'], [shop, '--remove', '--branch'], [join(BASE, 'missing'), '--name', 'x'], ['\\\\localhost\\c$', '--name', 'x']]) {
+      assert.notEqual((await a2a('label', ...args, '--yes')).code, 0, args.join(' '));
+    }
+    const preview = await a2a('label', shop, '--name', 'Web shop', '--branch');
+    assert.match(preview.text, /Would label[\s\S]*Everyone who can see your sessions[\s\S]*every branch you create later[\s\S]*Nothing was changed/);
+    assert.equal(existsSync(file), false);
+
+    const enrolled = await a2a('setup', url, await code(), '--claude', '--codex', '--user', '--ca', tls.certPath, '--yes');
+    assert.equal(enrolled.code, 0, enrolled.text);
+    assert.equal((await a2a('label', shop, '--name', 'Web shop', '--branch', '--yes')).code, 0);
+    assert.match((await a2a('status')).text, /client-acme-secret: "Web shop" and the current branch/);
+
+    const send = (settings: string, session: string, event: string, cwd: string) => {
+      const command = (json(settings).hooks[event] as { hooks: { command: string }[] }[]).at(-1)?.hooks[0]?.command ?? '';
+      const input = JSON.stringify({ session_id: session, hook_event_name: event, cwd, prompt: 'private words', repository: 'forged' });
+      const hook = settings === codexFile
+        ? spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { input, encoding: 'utf8', windowsHide: true })
+        : spawnSync(command, { input, encoding: 'utf8', windowsHide: true, shell: true });
+      assert.deepEqual([hook.status, hook.stdout, hook.stderr], [0, '', '']);
+    };
+    const [one, two, three] = [randomUUID(), randomUUID(), randomUUID()];
+    const since = (await admin.query<{ now: Date }>('SELECT now()')).rows[0]?.now;
+    send(claudeFile, one, 'SessionStart', join(shop, 'src'));
+    send(codexFile, two, 'SessionStart', shop);
+    send(claudeFile, three, 'SessionStart', BASE);
+    await a2a('label', shop, '--remove', '--yes');
+    assert.match((await a2a('status')).text, /Folder labels: none/);
+    send(claudeFile, one, 'Stop', shop);
+
+    const stored = () => admin.query('SELECT provider, event_type, schema_version, repository, branch FROM events WHERE received_at >= $1 ORDER BY observed_at', [since]);
+    for (const deadline = Date.now() + 20_000; (await stored()).rowCount !== 4 && Date.now() < deadline; ) await new Promise((resolve) => setTimeout(resolve, 200));
+    const labelled = { schema_version: 2, repository: 'Web shop', branch: 'fix/one' };
+    const plain = { schema_version: 1, repository: null, branch: null };
+    assert.deepEqual((await stored()).rows, [
+      { provider: 'claude-code', event_type: 'session_start', ...labelled },
+      { provider: 'codex', event_type: 'session_start', ...labelled },
+      { provider: 'claude-code', event_type: 'session_start', ...plain },
+      { provider: 'claude-code', event_type: 'agent_stop', ...plain },
+    ]);
+    // A session keeps the label it already sent.
+    const index = await admin.query("SELECT status, repository, branch FROM session_index WHERE last_received_at >= $1 AND repository IS NOT NULL ORDER BY event_count DESC", [since]);
+    assert.deepEqual(index.rows[0], { status: 'your_turn', repository: 'Web shop', branch: 'fix/one' });
+    // Neither the path nor any other payload text is anywhere in the database or in the device's data folder.
+    const tables = (await admin.query<{ t: string }>("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = 'public'")).rows;
+    let everything = '';
+    for (const { t } of tables) everything += JSON.stringify((await admin.query(`SELECT * FROM "${t}"`)).rows);
+    await a2a('stop');
+    for (const entry of readdirSync(root, { recursive: true, withFileTypes: true })) if (entry.isFile()) everything += readFileSync(join(entry.parentPath, entry.name), 'utf8');
+    for (const term of ['client-acme', 'private words', 'forged']) assert.ok(!everything.includes(term), term);
+    assert.equal((await a2a('remove', '--delete-data', '--yes')).code, 0);
+    assert.equal(existsSync(file), false);
+  });
+
   it('refuses unclear commands', async () => {
     for (const args of [['setup', url, 'c', '--claude'], ['setup', url, 'c', '--user'], ['setup', url, 'c', '--claude', '--user', '--project', BASE], ['hooks', 'install', '--user'], ['remove', '--user'], ['start', 'x'], ['toString'], ['stop', '--yes']]) {
       assert.equal((await a2a(...args)).code, 2, args.join(' '));

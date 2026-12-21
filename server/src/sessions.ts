@@ -4,8 +4,8 @@
  *
  * Rules:
  * - Responses carry only what the stored normalized events contain or the state engine derives from them
- *   (D-029). Person, repository, branch, task and every other card field are not collected and are not
- *   returned, not even as empty placeholders.
+ *   (D-029), plus the labels people chose (device; repository and branch, D-040), null where there are none. Tasks and
+ *   every other card field are not collected and are not returned.
  * - Query parameters are a closed set; any unknown, repeated or malformed parameter is rejected with a fixed
  *   code. Input values are never echoed.
  * - Cursors are opaque to clients but carry only values already present in the response (a status rank, a
@@ -172,6 +172,8 @@ export function sessionView(state: ContactState & { readonly first_event_at: str
     start_missing: state.start_missing,
     owner: state.owner ?? null,
     device: state.device ?? null,
+    repository: state.repository,
+    branch: state.branch,
   };
 }
 

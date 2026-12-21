@@ -1,7 +1,7 @@
 # A2A V1 release guide and readiness
 
 **State on 2026-12-21: not ready to release as V1.** Everything in the reduced V1 scope works and is verified below, except
-repository/branch labels (waiting for approval) and one real all-projects installation (see Blockers).
+one real all-projects installation (see Blockers).
 
 Moved to V1.1 or later (decided 2026-12-21): alerts, task descriptions, "full detail" sharing.
 
@@ -33,11 +33,19 @@ every event twice (`a2a.js` refuses where it can tell).
 
 Check it with `node reporter/dist/src/a2a.js status`. New sessions are monitored; sessions already open may not be.
 
+## Repository and branch labels (optional)
+Nothing about folders is sent unless you name one:
+```powershell
+node reporter/dist/src/a2a.js label <folder> --name "Web shop" --yes
+```
+Sessions in that folder then show "Web shop" to everyone who can see your sessions. Add `--branch` to share the current
+branch too; branch names can reveal what you work on. `--remove` stops it. The folder path itself is never sent.
+
 ## Remove it
 ```powershell
 node reporter/dist/src/a2a.js remove --delete-data --yes
 ```
-Takes away the hooks from your user settings, the start-up script, the reporter, and its key, credential and queue. Other
+Takes away the hooks from your user settings, the start-up script, the reporter, and its key, credential, folder labels and queue. Other
 settings and hooks are kept. Hooks added with `--project` need `--project <folder>` too. Without `--yes` it only shows what it
 would do. Then revoke the device in the dashboard.
 
@@ -60,8 +68,9 @@ Failed.
 - Statuses come from hooks. An agent process that is killed while the reporter runs keeps its last status.
 - Claude Code 2.1.168 does not send a permission event in every case.
 - Events are lost while the reporter is not running. While only the server is unreachable they wait (up to 10,000).
-- Repository and branch are not collected yet; task descriptions are not part of V1.
-- Sharing has two levels, "status, name and device" and "nothing". The server enforces them, not the reporter.
+- Repository and branch appear only for folders someone labelled. A session inside another repository within a labelled
+  folder (such as a worktree) shows no branch; label that folder as well. Task descriptions are not part of V1.
+- Sharing has two levels, "status, name, device and labels" and "nothing". The server enforces them, not the reporter.
 - Cancelling a turn in Claude Code is untested: A2A has no event for it there, so the session may keep its last status until
   the next prompt or its end.
 - Roles cannot be changed later; people cannot leave a team themselves; an unused invitation cannot be cancelled except by
@@ -83,21 +92,20 @@ Done = verified with recorded evidence. Real = with real agents; Auto = automate
 | 10 | History, 30-day retention | Done (Auto; 30 real days have not passed) |
 | 11 | One-command Docker deployment | Done on Docker Desktop; Linux host untested |
 | 12, 14 | Live list, timeline | Done (Real, browser) |
-| 13 | Cards | Person, device, agent, status, time: done. Repository/branch: **waiting for approval**. Task: V1.1 |
-| 15 | Filters | Person, agent, status: done. Repository: **waiting for approval** |
+| 13 | Cards | Person, device, agent, status, time: done. Repository/branch: done, optional (Real, Auto). Task: V1.1 |
+| 15 | Filters | Done: person, repository, agent, status (Auto, browser) |
 | 16–17 | Teams, invitations, removal, roles | Done (Real, Auto) |
 | 18 | Sharing levels | "Nothing" and "status only": done, enforced by the server. "Full detail": V1.1 |
 | 19–21 | Alerts | V1.1 |
 
 ## Blockers
-1. **Labels:** the three decisions in `docs/LABELS_PROPOSAL.md`, then their implementation.
-2. **One real all-projects installation** with Codex's `/hooks` review. It changes global Claude Code and Codex settings.
+1. **One real all-projects installation** with Codex's `/hooks` review. It changes global Claude Code and Codex settings.
 
 Before calling it a general release, or stated as limitations:
 
-3. A Linux host for the server; a second clean Windows PC for a device; a real sign-in with `--autostart`.
-4. An independent security review; a vulnerability scan of the two Docker images (`npm audit`: 0 known).
-5. An upgrade between two released versions.
+2. A Linux host for the server; a second clean Windows PC for a device; a real sign-in with `--autostart`.
+3. An independent security review; a vulnerability scan of the two Docker images (`npm audit`: 0 known).
+4. An upgrade between two released versions (between two commits it is verified, EXP-4.23).
 
 ## Manual test (about 15 minutes)
 1. Deploy with `docs/DEPLOYMENT.md`; create the first admin; sign in.

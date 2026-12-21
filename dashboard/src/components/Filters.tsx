@@ -22,6 +22,9 @@ export function Filters({
   owner,
   owners,
   onOwner,
+  repository,
+  repositories,
+  onRepository,
   provider,
   status,
   search,
@@ -38,6 +41,10 @@ export function Filters({
   /** Empty in development mode, which has no people. */
   owners: readonly string[];
   onOwner: (owner: string | undefined) => void;
+  repository: string | undefined;
+  /** Empty while no loaded session has a repository label. */
+  repositories: readonly string[];
+  onRepository: (repository: string | undefined) => void;
   provider: Provider | undefined;
   status: SessionStatus | undefined;
   search: string;
@@ -80,6 +87,19 @@ export function Filters({
           </select>
         </label>
       )}
+      {repositories.length > 0 && (
+        <label className="flex items-center gap-2 text-zinc-400">
+          Repository
+          <select className={`max-w-44 ${SELECT}`} value={repository ?? ''} onChange={(e) => onRepository(e.target.value === '' ? undefined : e.target.value)}>
+            <option value="">All repositories</option>
+            {repositories.map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
       <label className="flex items-center gap-2 text-zinc-400">
         Provider
         <select className={SELECT} value={provider ?? ''} onChange={(e) => onProvider(e.target.value === '' ? undefined : (e.target.value as Provider))}>
@@ -113,7 +133,7 @@ export function Filters({
           ))}
         </select>
       </label>
-      {(owner !== undefined || provider !== undefined || status !== undefined || search !== '' || activeWithinMs !== undefined) && (
+      {(owner !== undefined || repository !== undefined || provider !== undefined || status !== undefined || search !== '' || activeWithinMs !== undefined) && (
         <button type="button" className="text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline" onClick={onClear}>
           Clear filters
         </button>

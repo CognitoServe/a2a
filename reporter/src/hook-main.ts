@@ -3,7 +3,8 @@
  *
  * Reads the hook payload from stdin (at most 1 MiB, enforced while reading), extracts only the validated
  * `hook_event_name` and `session_id`, and hands them to the running reporter through the authenticated IPC
- * client. It never loads the session key, never opens the queue and never stores the payload.
+ * client. If the person labelled folders on this device (D-040), it also compares the session's `cwd` with them in
+ * memory and hands over only the label. It never loads the session key, never opens the queue and never stores the payload.
  *
  * Failure isolation (R1–R3): it writes nothing to stdout or stderr, exits with code 0 on every path, and ends
  * itself after `LIFETIME_MS` whatever stdin or the reporter do. Failures the reporter cannot see (no reporter,
@@ -19,6 +20,7 @@ import { isAbsolute, join } from 'node:path';
 import { MAX_INPUT_BYTES, parseHookInput } from './input.js';
 import { REPORTER_DIRECTORY_NAME } from './ipc.js';
 import { defaultKeyStoreRoot } from './key-store.js';
+import { labelsFor } from './labels.js';
 import { CLAUDE_CODE_ALLOWED_FIELDS, extractClaudeCodeMetadata } from './providers/claude-code-hook.js';
 import { sendEvent } from './reporter-client.js';
 
@@ -94,8 +96,9 @@ async function deliver(input: Buffer): Promise<void> {
     finish(extracted.error.code === 'unsupported_event' ? 'unsupported_event' : 'invalid_input');
     return;
   }
+  const labels = await labelsFor(root as string, parsed.value);
   const remaining = LIFETIME_MS - EXIT_RESERVE_MS - (Date.now() - started);
-  const result = await sendEvent(provider === 'codex' ? { ...extracted.metadata, provider } : extracted.metadata, { root: root as string, timeoutMs: Math.max(1, Math.min(1_000, remaining)) });
+  const result = await sendEvent({ ...extracted.metadata, ...(provider === 'codex' ? { provider } : {}), ...labels }, { root: root as string, timeoutMs: Math.max(1, Math.min(1_000, remaining)) });
   if (result.ok) {
     finish();
     return;

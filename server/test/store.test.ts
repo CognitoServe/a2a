@@ -30,7 +30,7 @@ before(async () => {
   cluster = await createCluster();
   const databaseUrl = await cluster.createDatabase();
   const pool = createPool(databaseUrl);
-  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7] });
+  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8] });
   app = buildApp({ devToken: TOKEN, pool });
   admin = new pg.Client({ connectionString: databaseUrl });
   admin.on('error', () => {});
@@ -72,9 +72,18 @@ describe('event persistence', () => {
     assert.deepEqual(await stored(ids(events)), events);
   });
 
+  it('stores labels, and compares them when an event is delivered again', async () => {
+    const labelled = event({ schema_version: 2, repository: 'Web shop', branch: 'fix/one' });
+    assert.equal((await ingest([labelled])).accepted, 1);
+    assert.equal((await ingest([labelled])).duplicates, 1);
+    assert.equal((await ingest([{ ...labelled, branch: 'fix/two' }])).rejected, 1);
+    const row = (await admin.query('SELECT repository, branch FROM events WHERE event_id = $1', [labelled['event_id']])).rows[0];
+    assert.deepEqual(row, { repository: 'Web shop', branch: 'fix/one' });
+  });
+
   it('keeps the schema to the normalized fields plus the receipt time, and reporter contact with no other data', async () => {
     const columns = (await admin.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'events' ORDER BY ordinal_position")).rows.map((r) => r.column_name);
-    assert.deepEqual(columns, ['event_id', 'schema_version', 'provider', 'session_ref', 'event_type', 'observed_at', 'received_at', 'team_id']);
+    assert.deepEqual(columns, ['event_id', 'schema_version', 'provider', 'session_ref', 'event_type', 'observed_at', 'received_at', 'team_id', 'repository', 'branch']);
     const tables = (await admin.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
     assert.deepEqual(tables, ['audit_log', 'contact_gaps', 'enrollment_codes', 'events', 'invitations', 'login_sessions', 'memberships', 'reporter_credentials', 'reporters', 'schema_migrations', 'session_index', 'session_owners', 'session_reporters', 'teams', 'users']);
     const contact = (await admin.query("SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_name IN ('reporters', 'session_reporters', 'contact_gaps') ORDER BY 1")).rows.map((r) => r.c);

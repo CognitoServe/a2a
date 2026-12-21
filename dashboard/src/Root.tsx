@@ -226,7 +226,7 @@ function SharingChoice({ auth, account }: { auth: AuthApi; account: Account }) {
               setProblem(result.ok ? undefined : result.code);
             }}
           >
-            <option value="status_only">Status, name and device</option>
+            <option value="status_only">Status, name, device and labels</option>
             <option value="nothing">Nothing (only you see your sessions)</option>
           </select>
         </label>

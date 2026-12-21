@@ -12,6 +12,8 @@
 import {
   EVENT_FIELDS,
   EVENT_TYPES,
+  LABEL_FIELDS,
+  LABELLED_SCHEMA_VERSION,
   PROVIDERS,
   SCHEMA_VERSION,
   type EventField,
@@ -42,6 +44,14 @@ const SESSION_REF = /^[0-9a-f]{64}$/;
 const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 const ALLOWED_FIELDS: ReadonlySet<string> = new Set(EVENT_FIELDS);
+const LABELLED_FIELDS: ReadonlySet<string> = new Set([...EVENT_FIELDS, ...LABEL_FIELDS]);
+const BRANCH = /^[A-Za-z0-9._/-]{1,80}$/;
+
+/** A name a person typed: 1 to 40 characters, no control or invisible ones, and no slashes, so it is not a path or address. */
+export const isRepositoryLabel = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim() === value && [...value].length >= 1 && [...value].length <= 40 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}/\\]/u.test(value);
+
+export const isBranchName = (value: unknown): value is string => matches(value, BRANCH);
 
 /** Validates untrusted input against the normalized event schema. Never throws. */
 export function validateEvent(input: unknown): ValidationResult {
@@ -60,14 +70,18 @@ function validate(input: unknown): ValidationResult {
 
   const errors: ValidationError[] = [];
 
-  if (Reflect.ownKeys(input).some((key) => typeof key !== 'string' || !ALLOWED_FIELDS.has(key))) {
+  // Labels exist in version 2 only: version 1 stays exactly its six fields.
+  const labelled = Object.getOwnPropertyDescriptor(input, 'schema_version')?.value === LABELLED_SCHEMA_VERSION;
+  const allowed = labelled ? LABELLED_FIELDS : ALLOWED_FIELDS;
+  if (Reflect.ownKeys(input).some((key) => typeof key !== 'string' || !allowed.has(key))) {
     errors.push({ code: 'unknown_field' });
   }
 
   const values = new Map<EventField, unknown>();
-  for (const field of EVENT_FIELDS) {
+  for (const field of labelled ? [...EVENT_FIELDS, ...LABEL_FIELDS] : EVENT_FIELDS) {
     const descriptor = Object.getOwnPropertyDescriptor(input, field);
     if (descriptor === undefined) {
+      if (field === 'branch') continue; // optional
       errors.push({ code: 'missing_field', field });
     } else if (!('value' in descriptor)) {
       errors.push({ code: 'invalid_value', field }); // accessor property: not read
@@ -77,7 +91,7 @@ function validate(input: unknown): ValidationResult {
   }
 
   const schemaVersion = values.get('schema_version');
-  if (values.has('schema_version') && schemaVersion !== SCHEMA_VERSION) {
+  if (values.has('schema_version') && schemaVersion !== SCHEMA_VERSION && !labelled) {
     errors.push({ code: 'invalid_value', field: 'schema_version' });
   }
 
@@ -110,6 +124,16 @@ function validate(input: unknown): ValidationResult {
     errors.push({ code: 'invalid_value', field: 'observed_at' });
   }
 
+  const repository = values.get('repository');
+  if (values.has('repository') && !isRepositoryLabel(repository)) {
+    errors.push({ code: 'invalid_value', field: 'repository' });
+  }
+
+  const branch = values.get('branch');
+  if (values.has('branch') && !isBranchName(branch)) {
+    errors.push({ code: 'invalid_value', field: 'branch' });
+  }
+
   if (
     errors.length > 0 ||
     typeof eventId !== 'string' ||
@@ -122,12 +146,14 @@ function validate(input: unknown): ValidationResult {
   }
 
   const event: NormalizedEvent = Object.freeze({
-    schema_version: SCHEMA_VERSION,
+    schema_version: labelled ? LABELLED_SCHEMA_VERSION : SCHEMA_VERSION,
     event_id: eventId,
     provider,
     session_ref: sessionRef,
     event_type: eventType,
     observed_at: observedAt,
+    ...(isRepositoryLabel(repository) ? { repository } : {}),
+    ...(isBranchName(branch) ? { branch } : {}),
   });
   return { ok: true, event };
 }

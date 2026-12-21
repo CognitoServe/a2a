@@ -73,7 +73,9 @@ reporter/
 ```
 
 ### Normalized event schema, version 1
-A closed set of six fields; any other field is rejected. All values are bounded by their format.
+A closed set of six fields (version 1); any other field is rejected. All values are bounded by their format. Version 2 adds
+only `repository` (1 to 40 characters, no slashes) and optionally `branch` (1 to 80 of `A-Z a-z 0-9 . _ - /`): labels a
+person chose for a folder on their device (D-040). Events without a label stay version 1.
 
 | Field | Type and format |
 |---|---|
@@ -140,7 +142,8 @@ error code; it never returns both.
    including escaped spellings (`duplicate_field`), because `JSON.parse` silently keeps the last value. After
    `JSON.parse` has accepted the text, a linear scan skips string tokens, tracks bracket depth and collects
    the top-level keys (D-017); no regular expressions are used.
-4. Read only `hook_event_name` and `session_id`, as own data properties. `hook_event_name` must be one of the
+4. Read only `hook_event_name` and `session_id`, as own data properties. (Only if this device has labelled folders, the hook
+   also compares `cwd` with them in memory and passes on the label, never the path; D-040.) `hook_event_name` must be one of the
    nine supported events (`unsupported_event` otherwise); `session_id` must be UUID-formatted
    (`invalid_field`) and is lowercased before derivation. Every other field, at any depth, is ignored and
    never copied.
@@ -300,7 +303,7 @@ handle with `enqueue`, `readBatch`, `acknowledge` and `status`, or a code. One f
   mutual authentication with the per-run secret: the client sends a nonce, the server proves the secret
   (HMAC over both nonces, server label), and only then does the client send its request with its own proof
   (client label). A process that occupies the pipe name (e.g. after a crash) never receives event data.
-- **Requests:** `event` carries exactly `hook_event_name` and `session_id` (no other key is accepted, so raw
+- **Requests:** `event` carries exactly `hook_event_name` and `session_id`, optionally `provider`, `repository` and `branch` (no other key is accepted, so raw
   payloads cannot be sent); it is normalized by `normalizeClaudeCodeHookInput` (session ID turned into
   `session_ref`, observation time = receipt) and stored with `enqueue`. `status` returns counters and queue
   size. Responses carry fixed codes only.

@@ -49,6 +49,31 @@ describe('people (team mode)', () => {
   });
 });
 
+describe('repository and branch labels', () => {
+  const sessions = data.sessions.map((s, i) => ({ ...s, repository: i % 3 === 0 ? 'Web shop' : i % 3 === 1 ? 'API' : null, branch: i % 3 === 0 ? 'fix/one' : null }));
+  const labelled: StatusApi = {
+    ...factory('fixtures'),
+    listSessions: async () => ({ ok: true, data: { sessions, next_cursor: null } }),
+    getSession: async (ref) => ({ ok: true, data: { session: sessions.find((s) => s.session_ref === ref) as (typeof sessions)[number] } }),
+  };
+  it('shows them on cards and details only where they exist, and filters list and counters', async () => {
+    renderApp({ api: labelled });
+    const select = await screen.findByLabelText('Repository');
+    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All repositories', 'API', 'Web shop']);
+    expect(cards()[0]?.textContent).toContain('Web shop · fix/one');
+    expect(cards()[1]?.textContent).toContain('API');
+    expect(cards()[2]?.textContent).not.toMatch(/API|Web shop| · /);
+    fireEvent.change(select, { target: { value: 'Web shop' } });
+    const matching = sessions.filter((s) => s.repository === 'Web shop');
+    expect(cards()).toHaveLength(matching.length);
+    expect(screen.getByTestId('count-working').textContent).toBe(String(matching.filter((s) => s.status === 'working').length));
+    fireEvent.click(cards()[0] as HTMLElement);
+    expect((await screen.findByText('Branch')).parentElement?.textContent).toContain('fix/one');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear filters' }));
+    expect(cards()).toHaveLength(sessions.length);
+  });
+});
+
 describe('rendering', () => {
   it('shows the sidebar, the overview counters and every session card in API order', async () => {
     renderApp();
@@ -75,7 +100,7 @@ describe('rendering', () => {
     }
   });
 
-  it('shows only API fields: no person, repository, branch or task', async () => {
+  it('shows only what the API returned: no person, repository, branch or task', async () => {
     const { container } = renderApp();
     await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
     fireEvent.click(cards()[0] as HTMLElement);

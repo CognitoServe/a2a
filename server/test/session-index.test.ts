@@ -54,8 +54,8 @@ describe('session index (real PostgreSQL)', () => {
 
   /** Index rows and engine results for `refs`, in the fields both have. */
   async function compare(refs: readonly string[]) {
-    const pick = (s: { session_ref: string; provider: string; status: string; status_since: string; last_event_at: string; events: number; start_missing: boolean }) =>
-      [s.session_ref, s.provider, s.status, s.status_since, s.last_event_at, s.events, s.start_missing];
+    const pick = (s: { session_ref: string; provider: string; status: string; status_since: string; last_event_at: string; events: number; start_missing: boolean; repository: string | null; branch: string | null }) =>
+      [s.session_ref, s.provider, s.status, s.status_since, s.last_event_at, s.events, s.start_missing, s.repository, s.branch];
     const indexed = (await loadIndexedSessions(pool, [LOCAL_TEAM_ID], { refs })).map(pick).sort();
     const derived = (await loadSessionStates(pool, [LOCAL_TEAM_ID], refs)).map(pick).sort();
     assert.deepEqual(indexed, derived);
@@ -69,7 +69,9 @@ describe('session index (real PostgreSQL)', () => {
     for (const r of refs) {
       for (let i = 0; i < 30; i++) {
         // Coarse times so that equal milliseconds occur, exercising the tie order.
-        all.push(ev(r, EVENT_TYPES[Math.floor(next() * EVENT_TYPES.length)] as NormalizedEvent['event_type'], Math.floor(next() * 40) * 1000));
+        const e = ev(r, EVENT_TYPES[Math.floor(next() * EVENT_TYPES.length)] as NormalizedEvent['event_type'], Math.floor(next() * 40) * 1000);
+        const label = Math.floor(next() * 4); // none, repository only, or with one of two branches
+        all.push(label === 0 ? e : { ...e, schema_version: 2, repository: `Shop ${label}`, ...(label === 1 ? {} : { branch: `b/${label}` }) });
       }
     }
     // Mostly in order (the incremental path), with a share of late events and repeats.

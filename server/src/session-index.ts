@@ -43,12 +43,13 @@ export interface IndexedSession extends SessionSummary {
 const ISO = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
 const UPSERT = `INSERT INTO session_index (team_id, session_ref, provider, status, status_since, first_event_at, last_event_at,
-    last_received_at, event_count, start_missing, engine_version)
-  VALUES ($11, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+    last_received_at, event_count, start_missing, engine_version, repository, branch)
+  VALUES ($11, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13)
   ON CONFLICT (team_id, session_ref) DO UPDATE SET provider = EXCLUDED.provider, status = EXCLUDED.status,
     status_since = EXCLUDED.status_since, first_event_at = EXCLUDED.first_event_at, last_event_at = EXCLUDED.last_event_at,
     last_received_at = EXCLUDED.last_received_at, event_count = EXCLUDED.event_count,
-    start_missing = EXCLUDED.start_missing, engine_version = EXCLUDED.engine_version`;
+    start_missing = EXCLUDED.start_missing, engine_version = EXCLUDED.engine_version,
+    repository = EXCLUDED.repository, branch = EXCLUDED.branch`;
 
 /** Serializes writers of these sessions until the transaction ends. */
 export async function lockSessions(db: Queryable, teamId: string, refs: readonly string[]): Promise<void> {
@@ -78,7 +79,7 @@ export async function recomputeSessions(db: Queryable, teamId: string, refs: rea
       await db.query('DELETE FROM session_index WHERE team_id = $1 AND session_ref = $2', [teamId, ref]);
       continue;
     }
-    await db.query(UPSERT, [ref, state.provider, state.status, state.status_since, bound.first, state.last_event_at, bound.received, state.events, state.start_missing, ENGINE_VERSION, teamId]);
+    await db.query(UPSERT, [ref, state.provider, state.status, state.status_since, bound.first, state.last_event_at, bound.received, state.events, state.start_missing, ENGINE_VERSION, teamId, state.repository, state.branch]);
   }
 }
 
@@ -100,7 +101,7 @@ export async function indexNewEvents(db: Queryable, teamId: string, inserted: re
   if (bySession.size === 0) return;
   const rows = await db.query<StoredRow>(
     `SELECT session_ref, provider, status, ${ISO('status_since')} AS status_since, ${ISO('first_event_at')} AS first_event_at,
-       ${ISO('last_event_at')} AS last_event_at, event_count AS events, start_missing, engine_version
+       ${ISO('last_event_at')} AS last_event_at, event_count AS events, start_missing, engine_version, repository, branch
      FROM session_index WHERE team_id = $2 AND session_ref = ANY($1::text[])`,
     [[...bySession.keys()], teamId],
   );
@@ -119,9 +120,9 @@ export async function indexNewEvents(db: Queryable, teamId: string, inserted: re
     // `now()` is this transaction's start: the `received_at` of the events it inserted.
     await db.query(
       `UPDATE session_index SET status = $2, status_since = $3, last_event_at = $4, event_count = $5, start_missing = $6,
-         last_received_at = greatest(last_received_at, now())
+         repository = $8, branch = $9, last_received_at = greatest(last_received_at, now())
        WHERE team_id = $7 AND session_ref = $1`,
-      [ref, next.status, next.status_since, next.last_event_at, next.events, next.start_missing, teamId],
+      [ref, next.status, next.status_since, next.last_event_at, next.events, next.start_missing, teamId, next.repository, next.branch],
     );
   }
   await recomputeSessions(db, teamId, full);
@@ -196,7 +197,7 @@ export async function loadIndexedSessions(db: Queryable, teamIds: readonly strin
   const result = await db.query<IndexedSession>(
     `SELECT i.team_id::text AS team_id, i.session_ref, i.provider, i.status, ${ISO('i.status_since')} AS status_since, ${ISO('i.first_event_at')} AS first_event_at,
        ${ISO('i.last_event_at')} AS last_event_at, ${ISO('i.last_received_at')} AS last_received_at, i.event_count AS events,
-       i.start_missing, ${ISO('r.last_seen_at')} AS reporter_seen_at, ${SHOWN_NAME('i.team_id')} AS owner, c.label AS device
+       i.start_missing, i.repository, i.branch, ${ISO('r.last_seen_at')} AS reporter_seen_at, ${SHOWN_NAME('i.team_id')} AS owner, c.label AS device
      FROM session_index i
      LEFT JOIN session_reporters s ON s.team_id = i.team_id AND s.session_ref = i.session_ref
      LEFT JOIN reporters r ON r.team_id = s.team_id AND r.reporter_id = s.reporter_id
