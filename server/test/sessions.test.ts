@@ -22,8 +22,8 @@ import { createCluster, type TestCluster } from './support/pg-cluster.js';
 type Type = NormalizedEvent['event_type'];
 const TOKEN = newToken();
 const AUTH = { authorization: `Bearer ${TOKEN}` };
-const SESSION_KEYS = ['event_count', 'last_event_at', 'needs_attention', 'provider', 'session_ref', 'start_missing', 'status', 'status_since'];
-const EVENT_KEYS = ['event_id', 'event_type', 'observed_at', 'status_after'];
+const SESSION_KEYS = ['device', 'event_count', 'last_event_at', 'last_seen_at', 'needs_attention', 'owner', 'provider', 'session_ref', 'start_missing', 'status', 'status_since'];
+const EVENT_KEYS = ['event_id', 'event_type', 'note', 'observed_at', 'received_at', 'status_after'];
 const SHAPES: Record<Exclude<SessionStatus, 'lost_contact'>, Type[]> = {
   needs_approval: ['session_start', 'prompt_submit', 'tool_use_start', 'permission_request'],
   failed: ['session_start', 'prompt_submit', 'agent_turn_failure'],
@@ -71,7 +71,8 @@ interface SessionList {
 }
 interface EventList {
   session_ref: string;
-  events: { event_id: string; event_type: Type; observed_at: string; status_after: SessionStatus }[];
+  contact_gaps: unknown[];
+  events: { event_id: string; event_type: Type; observed_at: string; received_at: string; status_after: SessionStatus; note: string | null }[];
   next_cursor: string | null;
 }
 
@@ -282,10 +283,13 @@ describe('sessions and timelines', () => {
       const response = await get(`/v1/sessions/${ref}/events`);
       assert.equal(response.statusCode, 200);
       const body = response.json<EventList>();
-      assert.deepEqual(Object.keys(body).sort(), ['events', 'next_cursor', 'session_ref']);
+      assert.deepEqual(Object.keys(body).sort(), ['contact_gaps', 'events', 'next_cursor', 'session_ref']);
+      assert.deepEqual(body.contact_gaps, [], 'no gaps while in contact');
       assert.equal(body.session_ref, ref);
       assert.deepEqual(body.events.map((e) => e.event_id), events.map((e) => e.event_id));
       assert.ok(body.events.every((e) => Object.keys(e).sort().join() === EVENT_KEYS.join()));
+      // Server receipt time: the server's clock, UTC, millisecond format, set when the event was stored.
+      assert.ok(body.events.every((e) => /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/.test(e.received_at) && Math.abs(Date.now() - Date.parse(e.received_at)) < 600_000));
       assert.equal(body.events[body.events.length - 1]?.status_after, status);
       assert.equal(body.events[body.events.length - 1]?.status_after, deriveSessionStates(events)[0]?.status);
     }

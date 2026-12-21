@@ -114,10 +114,19 @@ describe('deriveSessionRef: invalid inputs', () => {
   }
 
   it('rejects an unknown provider', () => {
-    assert.deepEqual(deriveSessionRef(key(), 'codex' as 'claude-code', SESSION_ID), {
+    assert.deepEqual(deriveSessionRef(key(), 'other' as 'claude-code', SESSION_ID), {
       ok: false,
       error: { code: 'invalid_provider' },
     });
+  });
+});
+
+describe('deriveSessionRef: providers', () => {
+  it('gives the same session ID different references for Claude Code and Codex', () => {
+    const a = deriveSessionRef(key(), 'claude-code', SESSION_ID);
+    const b = deriveSessionRef(key(), 'codex', SESSION_ID);
+    assert.ok(a.ok && b.ok);
+    assert.notEqual(a.sessionRef, b.sessionRef);
   });
 });
 

@@ -11,7 +11,7 @@ describe('loadConfig', () => {
   it('binds to 127.0.0.1:8787 by default', () => {
     assert.deepEqual(loadConfig({ A2A_DEV_TOKEN: TOKEN, A2A_DATABASE_URL: DB }), {
       ok: true,
-      config: { host: DEFAULT_HOST, port: DEFAULT_PORT, devToken: TOKEN, databaseUrl: DB },
+      config: { mode: 'development', host: DEFAULT_HOST, port: DEFAULT_PORT, devToken: TOKEN, databaseUrl: DB, transport: { kind: 'plain' } },
     });
     assert.equal(DEFAULT_HOST, '127.0.0.1');
   });

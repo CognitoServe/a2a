@@ -13,8 +13,8 @@
 /** Current schema version. Incremented on any incompatible schema change. */
 export const SCHEMA_VERSION = 1;
 
-/** Supported providers. Codex is added once its event mechanism is verified. */
-export const PROVIDERS = ['claude-code'] as const;
+/** Supported providers (Codex since V1 checkpoint 6, EXP-4.11). */
+export const PROVIDERS = ['claude-code', 'codex'] as const;
 export type Provider = (typeof PROVIDERS)[number];
 
 /**

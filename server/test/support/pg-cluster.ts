@@ -38,7 +38,7 @@ export interface TestCluster {
 
 const USER = 'a2a_test';
 
-function toolPath(command: string): string {
+export function pgToolPath(command: string): string {
   const bin = process.env['A2A_TEST_PG_BIN'];
   return bin === undefined || bin === '' ? command : join(bin, command);
 }
@@ -47,7 +47,7 @@ function toolPath(command: string): string {
 const live = new Map<string, string>();
 process.on('exit', () => {
   for (const [root, data] of live) {
-    spawnSync(toolPath('pg_ctl'), ['-D', data, '-m', 'immediate', '-w', 'stop'], { stdio: 'ignore', windowsHide: true, env: cleanEnv() });
+    spawnSync(pgToolPath('pg_ctl'), ['-D', data, '-m', 'immediate', '-w', 'stop'], { stdio: 'ignore', windowsHide: true, env: cleanEnv() });
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 });
@@ -56,9 +56,9 @@ process.on('exit', () => {
  * Runs a PostgreSQL tool and waits for it to exit. stdio is ignored: `pg_ctl start` leaves `postgres` running
  * with the tool's handles, so waiting for its pipes to close would hang (EXP-2.2).
  */
-function run(command: string, args: readonly string[]): Promise<void> {
+export function runPgTool(command: string, args: readonly string[]): Promise<void> {
   return new Promise((resolve, reject) => {
-    const child = spawn(toolPath(command), args, { stdio: 'ignore', windowsHide: true, env: cleanEnv() });
+    const child = spawn(pgToolPath(command), args, { stdio: 'ignore', windowsHide: true, env: cleanEnv() });
     const timer = setTimeout(() => child.kill(), 120_000);
     child.once('error', (error: NodeJS.ErrnoException) => {
       clearTimeout(timer);
@@ -99,7 +99,7 @@ export async function createCluster(): Promise<TestCluster> {
   const pwfile = join(root, 'pw');
   await writeFile(pwfile, password, { mode: 0o600 });
   try {
-    await run('initdb', ['-D', data, '-U', USER, '--auth=scram-sha-256', `--pwfile=${pwfile}`, '-E', 'UTF8', '--locale=C', '--no-instructions']);
+    await runPgTool('initdb', ['-D', data, '-U', USER, '--auth=scram-sha-256', `--pwfile=${pwfile}`, '-E', 'UTF8', '--locale=C', '--no-instructions']);
   } catch (error) {
     await rm(root, { recursive: true, force: true });
     throw error;
@@ -135,12 +135,12 @@ export async function createCluster(): Promise<TestCluster> {
     },
     async start() {
       live.set(root, data);
-      await run('pg_ctl', ['-D', data, '-l', join(root, 'server.log'), '-w', '-t', '60', 'start']);
+      await runPgTool('pg_ctl', ['-D', data, '-l', join(root, 'server.log'), '-w', '-t', '60', 'start']);
       running = true;
     },
     async stop(mode = 'fast') {
       if (running) {
-        await run('pg_ctl', ['-D', data, '-m', mode, '-w', '-t', '60', 'stop']);
+        await runPgTool('pg_ctl', ['-D', data, '-m', mode, '-w', '-t', '60', 'stop']);
         running = false;
       }
     },

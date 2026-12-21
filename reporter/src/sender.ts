@@ -10,15 +10,26 @@
  * - keep every event of the batch, untouched, after any network error, timeout, non-200 status or response
  *   that does not match the batch exactly. The next attempt waits for an exponential backoff with jitter.
  *
+ * Heartbeat (V1 checkpoint 3, D-033): with a `reporterId`, the sender also posts `{"reporter_id"}` to
+ * `/v1/heartbeat` every `heartbeatIntervalMs` (30 s) and names the reporter in every batch, so the server can
+ * tell a silent reporter (Lost contact) from a quiet session. The ID is a random UUID: it identifies the
+ * installation, nothing about the machine or person. Heartbeats are independent of delivery and its backoff.
+ *
  * Only one cycle runs at a time; `deliverNow` joins a running cycle instead of starting another.
  *
- * Safety: connections go only to a loopback address given as a literal (`localhost` is mapped to
- * 127.0.0.1, so no name resolution is involved), over plain HTTP, without connection reuse. Only the six
+ * Safety: in development, connections go only to a loopback address given as a literal (`localhost` is mapped
+ * to 127.0.0.1, so no name resolution is involved), over plain HTTP. In team mode (D-037 step 7d) they go to the
+ * enrolled server over TLS 1.2 or newer with the certificate always verified (Node's CA store plus an optional
+ * CA recorded at enrollment), with the installation's credential read from disk for each request (`connection`).
+ * No connection reuse. Only the six
  * normalized event fields leave the process. The token is never logged, stored or put in statistics or
  * errors; statistics are counts only. Nothing here throws to the caller.
  */
 
 import http from 'node:http';
+import https from 'node:https';
+import { isIP } from 'node:net';
+import { rootCertificates } from 'node:tls';
 
 import type { NormalizedEvent } from './event.js';
 import { MAX_BATCH_SIZE, type EventQueue } from './event-queue.js';
@@ -29,6 +40,9 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 export const DEFAULT_POLL_INTERVAL_MS = 5_000;
 export const DEFAULT_BASE_DELAY_MS = 1_000;
 export const DEFAULT_MAX_DELAY_MS = 60_000;
+export const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
+const HEARTBEAT_PATH = '/v1/heartbeat';
+const REPORTER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 /** Largest response accepted; a response for 1,000 events is about 100 KB. */
 export const MAX_RESPONSE_BYTES = 1024 * 1024;
 const INGESTION_PATH = '/v1/events';
@@ -50,25 +64,53 @@ export interface DeliveryStats {
   readonly rejected: number;
   readonly failures: Readonly<Record<DeliveryFailure, number>>;
   readonly consecutive_failures: number;
+  /** Heartbeats the server confirmed, and heartbeats that failed (any reason). */
+  readonly heartbeats: number;
+  readonly heartbeat_failures: number;
+  /** Events deleted unsent because they were recorded before this device was enrolled for its current account. */
+  readonly discarded: number;
 }
 
 export type CycleOutcome = 'idle' | 'delivered' | 'failed' | 'stopped';
 
 export interface ServerTarget {
-  /** Literal loopback address to connect to. */
-  readonly address: '127.0.0.1' | '::1';
+  /** Development: a literal loopback address. Team mode: the enrolled server's host name or address. */
+  readonly address: string;
   readonly port: number;
+  /** Team mode: TLS with verification; `ca` is an extra trusted certificate (PEM) or null. */
+  readonly tls?: { readonly ca: string | null };
+}
+
+/** Where and how to send, decided for each request (team mode: from the saved credential). */
+export interface Connection {
+  readonly target: ServerTarget;
+  /** Sent as `Authorization: Bearer <token>`. */
+  readonly token: string;
+  /**
+   * Team mode: events recorded before this time belong to another account (or none) and are never sent here. They
+   * are deleted once the server has accepted this credential (`confirmed`), and held until then.
+   */
+  readonly deliverFrom?: string | undefined;
+  readonly confirmed?: boolean;
 }
 
 export interface SenderOptions {
   readonly queue: Pick<EventQueue, 'readBatch' | 'acknowledge' | 'setAside'>;
-  readonly target: ServerTarget;
-  readonly token: string;
+  /** Fixed destination (development), or `connection` for one decided per request (team mode). */
+  readonly target?: ServerTarget;
+  readonly token?: string;
+  /** Team mode: the current connection, or `undefined` while not enrolled (nothing is sent; events stay queued). */
+  readonly connection?: () => Connection | undefined;
+  /** Called with the server's verdict on the credential after every answered request. */
+  readonly onAuthorization?: (verdict: 'accepted' | 'unauthorized', connection: Connection) => void;
   readonly batchSize?: number;
   readonly requestTimeoutMs?: number;
   readonly pollIntervalMs?: number;
   readonly baseDelayMs?: number;
   readonly maxDelayMs?: number;
+  /** Random installation UUID; enables heartbeats and is sent with every batch. */
+  readonly reporterId?: string;
+  readonly heartbeatIntervalMs?: number;
   /** Source of jitter in [0, 1); defaults to `Math.random`. */
   readonly random?: () => number;
   /** Called after every change of the statistics. */
@@ -188,8 +230,17 @@ type PostResult =
   | { readonly ok: true; readonly status: number; readonly json: boolean; readonly body: Buffer }
   | { readonly ok: false; readonly reason: 'network' | 'timeout' | 'invalid_response' | 'stopped' };
 
-/** One POST with a hard deadline and a bounded response. Never rejects. */
-function post(target: ServerTarget, token: string, payload: Buffer, timeoutMs: number, stopSignal: AbortSignal): Promise<PostResult> {
+/** One POST with a hard deadline and a bounded response. Never rejects. `token` undefined sends no Authorization. */
+export function post(
+  target: ServerTarget,
+  token: string | undefined,
+  path: string,
+  payload: Buffer,
+  timeoutMs: number,
+  stopSignal: AbortSignal,
+  /** Receives the connection error's code (for telling an untrusted certificate from an unreachable server). */
+  onError?: (code: string) => void,
+): Promise<PostResult> {
   return new Promise((resolve) => {
     let settled = false;
     const controller = new AbortController();
@@ -209,21 +260,34 @@ function post(target: ServerTarget, token: string, payload: Buffer, timeoutMs: n
       onStop();
       return;
     }
-    const request = http.request({
+    const common = {
       host: target.address,
       port: target.port,
-      path: INGESTION_PATH,
+      path,
       method: 'POST',
-      agent: false,
+      agent: false as const,
       signal: controller.signal,
       headers: {
         'content-type': 'application/json',
         'content-length': payload.length,
-        authorization: `Bearer ${token}`,
+        ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
         connection: 'close',
       },
+    };
+    const request =
+      target.tls === undefined
+        ? http.request(common)
+        : https.request({
+            ...common,
+            rejectUnauthorized: true,
+            minVersion: 'TLSv1.2',
+            ...(isIP(target.address) === 0 ? { servername: target.address } : {}),
+            ...(target.tls.ca === null ? {} : { ca: [...rootCertificates, target.tls.ca] }),
+          });
+    request.on('error', (error: Error & { code?: unknown }) => {
+      onError?.(typeof error.code === 'string' ? error.code : '');
+      settle({ ok: false, reason: 'network' });
     });
-    request.on('error', () => settle({ ok: false, reason: 'network' }));
     request.on('response', (response) => {
       const chunks: Buffer[] = [];
       let size = 0;
@@ -262,20 +326,41 @@ export function createSender(options: SenderOptions): Sender {
   const baseDelayMs = options.baseDelayMs ?? DEFAULT_BASE_DELAY_MS;
   const maxDelayMs = options.maxDelayMs ?? DEFAULT_MAX_DELAY_MS;
   const random = options.random ?? Math.random;
+  const heartbeatIntervalMs = options.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS;
+  const reporterId = options.reporterId;
   if (
     !isIntegerIn(batchSize, 1, MAX_BATCH_SIZE) ||
     !isIntegerIn(requestTimeoutMs, 10, 120_000) ||
     !isIntegerIn(pollIntervalMs, 10, 3_600_000) ||
     !isIntegerIn(baseDelayMs, 1, 3_600_000) ||
     !isIntegerIn(maxDelayMs, baseDelayMs, 3_600_000) ||
-    !isValidToken(options.token)
+    !isIntegerIn(heartbeatIntervalMs, 10, 3_600_000) ||
+    (reporterId !== undefined && !REPORTER_ID.test(reporterId)) ||
+    (options.connection === undefined && (options.target === undefined || !isValidToken(options.token)))
   ) {
     throw new Error('invalid sender options');
   }
-  const { queue, target, token } = options;
+  const { queue } = options;
+  const fixed: Connection | undefined = options.target !== undefined && options.token !== undefined ? { target: options.target, token: options.token } : undefined;
+  const connect = (): Connection | undefined => {
+    try {
+      const current = options.connection === undefined ? fixed : options.connection();
+      return current !== undefined && isValidToken(current.token) ? current : undefined;
+    } catch {
+      return undefined;
+    }
+  };
+  const verdict = (status: number, connection: Connection) => {
+    try {
+      if (status === 401) options.onAuthorization?.('unauthorized', connection);
+      else if (status === 200) options.onAuthorization?.('accepted', connection);
+    } catch {
+      // Credential bookkeeping must never affect delivery.
+    }
+  };
 
   const failures = Object.fromEntries(DELIVERY_FAILURES.map((name) => [name, 0])) as Record<DeliveryFailure, number>;
-  const counts = { batches: 0, accepted: 0, duplicate: 0, rejected: 0, consecutive_failures: 0 };
+  const counts = { batches: 0, accepted: 0, duplicate: 0, rejected: 0, consecutive_failures: 0, heartbeats: 0, heartbeat_failures: 0, discarded: 0 };
   const stats = (): DeliveryStats => ({ ...counts, failures: { ...failures } });
   const changed = () => {
     try {
@@ -310,7 +395,22 @@ export function createSender(options: SenderOptions): Sender {
     if (batch.events.length === 0) {
       return 'idle';
     }
-    const events = batch.events;
+    const connection = connect();
+    if (connection === undefined) {
+      return 'idle'; // not enrolled: events stay queued
+    }
+    const from = connection.deliverFrom;
+    const earlier = from === undefined ? [] : batch.events.filter((e) => e.observed_at < from);
+    if (earlier.length > 0 && connection.confirmed === true) {
+      if (!queue.acknowledge(earlier.map((e) => e.event_id)).ok) return failed('queue_error');
+      counts.discarded = saturatingAdd(counts.discarded, earlier.length);
+      changed();
+      return 'delivered'; // continue with the rest of the queue
+    }
+    const events = earlier.length === 0 ? batch.events : batch.events.filter((e) => !earlier.includes(e));
+    if (events.length === 0) {
+      return 'idle'; // held until a heartbeat confirms the credential
+    }
     // Only the six normalized fields are sent (queue records hold nothing else; copied explicitly anyway).
     const payload = Buffer.from(
       JSON.stringify({
@@ -322,17 +422,20 @@ export function createSender(options: SenderOptions): Sender {
           event_type: e.event_type,
           observed_at: e.observed_at,
         })),
+        ...(reporterId === undefined ? {} : { reporter_id: reporterId }),
       }),
       'utf8',
     );
-    const response = await post(target, token, payload, requestTimeoutMs, stopper.signal);
+    const response = await post(connection.target, connection.token, INGESTION_PATH, payload, requestTimeoutMs, stopper.signal);
     if (!response.ok) {
       return response.reason === 'stopped' ? 'stopped' : failed(response.reason);
     }
+    verdict(response.status, connection);
     if (response.status === 401) {
       return failed('unauthorized');
     }
-    if (response.status >= 500) {
+    // 429 (rate limited, D-037 §9) is temporary, like 503: back off and keep the events.
+    if (response.status >= 500 || response.status === 429) {
       return failed('server_error');
     }
     if (response.status !== 200) {
@@ -389,6 +492,52 @@ export function createSender(options: SenderOptions): Sender {
     }, delayMs);
   }
 
+  let beatTimer: NodeJS.Timeout | undefined;
+  let beating: Promise<void> | undefined;
+  async function beat(): Promise<void> {
+    if (reporterId === undefined || stopper.signal.aborted) {
+      return;
+    }
+    const connection = connect();
+    if (connection === undefined) {
+      return;
+    }
+    const payload = Buffer.from(JSON.stringify({ reporter_id: reporterId }), 'utf8');
+    const response = await post(connection.target, connection.token, HEARTBEAT_PATH, payload, requestTimeoutMs, stopper.signal);
+    if (!response.ok && response.reason === 'stopped') {
+      return;
+    }
+    if (response.ok) verdict(response.status, connection);
+    let confirmed = false;
+    if (response.ok && response.status === 200 && response.json) {
+      try {
+        const body: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(response.body));
+        confirmed = isRecord(body) && hasExactKeys(body, ['recorded']) && body['recorded'] === true;
+      } catch {
+        confirmed = false;
+      }
+    }
+    if (confirmed) {
+      counts.heartbeats = saturatingIncrement(counts.heartbeats);
+    } else {
+      counts.heartbeat_failures = saturatingIncrement(counts.heartbeat_failures);
+    }
+    changed();
+  }
+  function scheduleBeat(delayMs: number): void {
+    if (!started || stopper.signal.aborted || reporterId === undefined) {
+      return;
+    }
+    beatTimer = setTimeout(() => {
+      beating = beat()
+        .catch(() => {})
+        .then(() => {
+          beating = undefined;
+          scheduleBeat(heartbeatIntervalMs);
+        });
+    }, delayMs);
+  }
+
   function deliverNow(): Promise<CycleOutcome> {
     running ??= cycle()
       .catch((): CycleOutcome => failed('queue_error'))
@@ -417,6 +566,7 @@ export function createSender(options: SenderOptions): Sender {
       if (!started && !stopper.signal.aborted) {
         started = true;
         schedule(0);
+        scheduleBeat(0);
       }
     },
     deliverNow,
@@ -430,6 +580,7 @@ export function createSender(options: SenderOptions): Sender {
       started = false;
       clearTimeout(timer);
       timer = undefined;
+      clearTimeout(beatTimer);
       const current = running;
       if (current !== undefined) {
         const grace = new Promise((resolve) => setTimeout(resolve, STOP_GRACE_MS).unref());
@@ -437,6 +588,7 @@ export function createSender(options: SenderOptions): Sender {
       }
       stopper.abort();
       await running;
+      await beating;
     },
   };
 }

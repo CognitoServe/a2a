@@ -533,6 +533,124 @@ Proposed technology choices are never recorded as Accepted.
   development aid that must be removed or hidden when the backend is connected.
 - **Status:** Accepted (externally approved with Stage 4.1; formerly P-019).
 
+## D-032 — Project hooks with a persistent local stack (Stage 4.4, formerly P-021)
+- **Context:** desktop sessions load project hook files (EXP-4.4); the throwaway stack changes its data path every
+  run and deletes history, so hooks could not stay installed.
+- **Decision (approved):** `dev-stack.js --persist` keeps the database, reporter queue and session key under
+  `%USERPROFILE%\.a2a\local`; `hooks.js` adds or removes only the A2A hooks in one project's
+  `.claude/settings.local.json`, writing only with `--yes` and refusing user-level settings.
+- **Choices made while implementing (for review):** the database password is stored in that owner-only directory
+  (the API token is regenerated each run and not stored); retention is the specified 30 days, applied at start and
+  hourly, only to the persistent database.
+- **Status:** Accepted; implementation awaiting review.
+
+## D-033 — Reporter heartbeats and Lost contact (V1 checkpoint 3)
+- **Context:** without heartbeats a silent session kept its last status forever (G-1).
+- **Decision (approved 2026-12-20: 30 s beat, Lost contact after 90 s, recovery on the next contact):**
+  - The reporter creates a random installation UUID once (`<root>\reporter\reporter-id`, owner-only), posts
+    `{"reporter_id"}` to `POST /v1/heartbeat` every 30 s, independently of delivery and its backoff, and adds
+    `reporter_id` to every event batch. No machine, user or path information is sent.
+  - The server (migration 0002) keeps each reporter's latest contact, the reporter that last delivered each
+    session's events, and contact gaps longer than 90 s. A session that is not Ended becomes Lost contact when
+    neither its events nor its reporter have been heard from for 90 s (server clock); the next event or
+    heartbeat restores the status derived from its events. Ended is never changed.
+  - Sessions get `last_seen_at`; timelines get `contact_gaps` (lost/restored, `restored_at` null while lost).
+- **Meaning and limit:** Lost contact means the server cannot hear the session's reporter (reporter stopped,
+  crashed, machine asleep, server or network outage). It does not detect an agent killed while its reporter
+  runs: such a session keeps its last status (hooks give no agent liveness signal).
+- **Status:** Accepted; implementation awaiting review.
+
+## D-034 — Session index (V1 checkpoint 4; amends D-029)
+- **Context:** every list request derived all statuses from every stored event (G-4), every 2 s per open dashboard.
+- **Decision (approved 2026-12-20):** migration 0003 adds `session_index`, one row per session with the engine's
+  result (status, status since, first/last event, last receipt, event count, start missing, engine version).
+  - It is a cache of `deriveSessionStates`, not a source of truth: written in the same transaction as the events;
+    continued incrementally when all new events of a session are later than its last indexed event, otherwise
+    recomputed from all its events; writers of one session serialized by a transaction-scoped advisory lock.
+  - `reconcileSessionIndex` recomputes rows that are missing, orphaned, miscounted or from another
+    `ENGINE_VERSION`; it runs at server start-up (so upgrades and engine-rule changes rebuild the index) and
+    after retention purges.
+  - Lost contact is still applied at read time (it depends on the clock); list sorting and paging stay in the API.
+  - D-029 "derived on read" now means: statuses remain reproducible from events; the stored copy is disposable.
+- **Filters:** sessions by `ref` (hex prefix, 4–64), `active_from`/`active_to` (overlap with the session's
+  first–last event); timelines by `event_type`, `from`/`to`. Filtered timeline entries keep the statuses and
+  notes of the full history.
+- **Status:** Accepted; implementation awaiting review.
+
+## D-035 — Installer hardening (V1 checkpoint 5)
+- `hooks.js status [<project>]`: CLI version, hook launcher present, local stack running (reporter pipe exists),
+  and per settings file (user, user local, project, project local) whether A2A hooks are installed, current,
+  outdated or for another data folder. Never prints file contents (user settings can hold tokens).
+- `install|uninstall --user`: the user settings file, chosen only by the explicit flag; a project path that is the
+  home or configuration folder is refused. Dry run without `--yes`. A user settings file is never deleted.
+- Install refuses Claude Code older than 2.1.168 (oldest verified); a CLI missing from PATH is only a note
+  (the desktop app bundles its own). Install refuses when a related settings file has A2A hooks with different
+  commands; identical commands elsewhere are allowed because Claude Code runs them once (EXP-4.10).
+- The file is re-read before the atomic replace; if it changed meanwhile, nothing is written.
+- Uninstall reports what remains: A2A hooks in other files, entries for other data folders, and reformatting.
+- **Status:** Accepted with checkpoint 5; implementation awaiting review. User-level install has not been run
+  against the real user settings (needs the user's approval).
+
+## D-036 — Codex provider (V1 checkpoint 6)
+- Codex hooks call the same launcher with `--provider codex`; the IPC event frame gains an optional
+  `provider` key (absent = Claude Code, so existing hooks are unchanged; any value but `codex` is malformed).
+- Same allow-list: only `hook_event_name` and `session_id` are read. Session references are derived with the
+  provider in the HMAC input, so the same ID never maps to the same reference across providers.
+- Mapped events: SessionStart, UserPromptSubmit, PreToolUse, PermissionRequest, PostToolUse, Stop, SessionEnd.
+  Codex has no failure events: Codex sessions never show Failed and failed tools show as tool ends.
+- Windows: Codex runs hook commands with PowerShell, so the command starts with `&`; paths with `$`, a backtick
+  or an apostrophe are refused. SessionStart, Stop and SessionEnd are synchronous; the rest are background hooks.
+- Delivery for now: per-invocation `-c hooks.*` arguments (`codexHookArgs`), which write nothing to Codex's
+  configuration. Codex requires hook definitions to be trusted; `codex exec` needs
+  `--dangerously-bypass-hook-trust` for that invocation. Permanent install (`~/.codex/hooks.json` or a trusted
+  project's `.codex/hooks.json`, then trusting the hooks in Codex's `/hooks`) is a proposal, not built.
+- **Status:** Accepted with checkpoint 6; implementation awaiting review.
+
+## D-037 — Team security architecture (V1 checkpoint 7, formerly P-022)
+- **Decision:** `docs/TEAM_SECURITY_DESIGN.md`. One organization per deployment with teams, members and admins;
+  reporters enrolled with single-use codes and given hashed, rotating, revocable write-only secrets; local
+  dashboard accounts (scrypt) with `__Host-` HttpOnly SameSite=Strict session cookies, CSRF and CSP; team
+  isolation by application filters plus PostgreSQL row-level security; `A2A_MODE=team` requires TLS (in-server or
+  trusted reverse proxy) and refuses the development token; audit log; rate limits; no new dependencies.
+- **Approved options (2026-12-20):** D1–D9 as recommended in that document, section 10.
+- **Status:** Accepted; implemented step by step (7a–7f), each step approved separately. Step 7a (modes and
+  transports) implemented (EXP-4.12); step 7b (teams and row-level security) implemented (EXP-4.13); step 7c
+  (accounts, sign-in, same-origin dashboard) implemented, awaiting review (EXP-4.14). Choices made within the
+  design in 7c: accounts sign in with a login name (lower case, 3–64 characters; the design names none); the CSP
+  allows `form-action 'self'`; failed sign-ins are counted per account in the database (lockout) and per source
+  address in memory only (delay). Open: §8 asks for a separate migration role without DDL for the application;
+  7b–7c use one ordinary role that owns the schema (not superuser, no BYPASSRLS).
+  Step 7d (enrollment, reporter credentials, rotation, revocation, reporter TLS) implemented, awaiting review
+  (EXP-4.15). Choices made within or against the design in 7d, for review: (1) the reporter generates its
+  256-bit secret and sends it with the code or during rotation (the design has the server return it), so it is
+  saved to `credential.next` before the server holds it and a crash cannot lose it; secrecy is the same (TLS,
+  SHA-256 stored). (2) A refused credential is retried at the normal backoff (at most once a minute), not
+  dropped, so re-enrolling takes effect without restarting the reporter; events stay queued. (3) The user is
+  attached to the credential (reporter → user), not copied into each event; step 7e reads it from there.
+  (4) The command is `node reporter/dist/src/enroll-main.js` (there is no `a2a` executable). (5) Credentials
+  have no expiry beyond the 30-day rotation and revocation.
+  Step 7e (sharing levels, identity on cards, audit log, rate limits) implemented, awaiting review (EXP-4.16).
+  Choices for review: (1) Added: a session belongs to the user whose reporter first reported it; another user's
+  events for it are rejected (`foreign_session`). Without this a team-mate could put events or their name on, or
+  change the visibility of, a session whose reference they see on the dashboard. (2) "Full detail" is not offered:
+  no such data is defined, so choosing it now would consent to something unknown; it comes with an approved
+  schema. (3) "Nothing" hides from team admins too, as in §4, and covers past sessions. Sessions of someone who
+  left the team are hidden; sessions without an owner (development data) are visible to their team. (4) A batch
+  larger than what is left of the 600-event allowance is admitted once and paid off afterwards, so a large batch
+  cannot be refused forever. The 120-per-minute limit covers every signed-in request except signing out, so the
+  dashboard refreshes every 5 s (not 2 s) in team mode. (5) Rotation is limited to 4 a minute. (6) Failed sign-ins
+  for unknown logins are audited without the typed login (it may be a password), at most 60 a minute; a locked
+  account adds no entries. (7) The audit log is read with SQL on the server; there is no API or screen. Role and
+  retention changes are not audited because they cannot be made yet. Limits are in memory and restart with it.
+  Step 7f executed (EXP-4.17): end-to-end run passed; review PASS WITH CONDITIONS; findings F1–F8 fixed
+  (EXP-4.18), awaiting review. Choices for review: (1) Two password hashes run at once and 16 wait; more get 429, and
+  one address gets three sign-ins at a time (people behind one address share that). (2) Only admins remove members;
+  nobody can leave by themself, and roles cannot be changed yet. Removal does not delete stored sessions: they are
+  hidden and expire with retention. (3) Events recorded before an enrollment for a different user, team or server are
+  deleted unsent unless the person says otherwise; without a terminal the default is to delete. (4) Members with
+  equal display names are shown as `name @login`; new names may not contain `@`. Names that only look alike in
+  another alphabet are not detected.
+
 ---
 
 ## Proposed (not approved)

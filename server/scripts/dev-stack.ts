@@ -4,6 +4,9 @@
  *
  *   node server/dist/server/scripts/dev-stack.js
  *
+ * With `--persist` the database, reporter queue and session key are kept in `%USERPROFILE%\\.a2a\\local`
+ * instead (D-032), so history survives restarts and project hooks installed with `hooks.js` keep working.
+ *
  * Prerequisites: PostgreSQL binaries on PATH (`initdb`, `pg_ctl`, `psql`), and built packages
  * (`npm run build` in reporter/, server/ and dashboard/). See docs/DEVELOPMENT.md.
  *
@@ -24,6 +27,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { createCluster, type TestCluster } from '../test/support/pg-cluster.js';
+import { defaultLocalRoot, openLocalCluster, purgeExpiredEvents, reporterRoot } from './local-store.js';
 
 export const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
 export const SERVER_MAIN = join(REPO, 'server', 'dist', 'server', 'src', 'main.js');
@@ -40,6 +44,31 @@ const fwd = (path: string) => path.replaceAll('\\', '/');
 /** The host environment without variables that could configure Claude Code, A2A or PostgreSQL. */
 export function cleanEnv(): NodeJS.ProcessEnv {
   return Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(CLAUDE|ANTHROPIC|A2A_|PG)/i.test(name)));
+}
+
+/** The `hooks` settings value that reports to the reporter at `dataDir` (hybrid strategy, D-023). */
+export function hookSettings(dataDir: string) {
+  const command = `"${fwd(process.execPath)}" "${fwd(HOOK)}" --root "${fwd(dataDir)}"`;
+  return Object.fromEntries(
+    HOOK_EVENTS.map((event) => [event, [{ hooks: [{ type: 'command', command, timeout: 10, ...(SYNC_EVENTS.includes(event) ? {} : { async: true }) }] }]]),
+  );
+}
+
+/** Codex hook events A2A registers (reporter `providers/codex.ts`). Stop and SessionEnd synchronous as for Claude Code; SessionStart too, so that it is not overtaken by the first prompt (EXP-4.11). */
+const CODEX_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd'] as const;
+const CODEX_SYNC: readonly string[] = ['SessionStart', 'Stop', 'SessionEnd'];
+
+/**
+ * `-c` arguments that give one Codex invocation the A2A hooks (EXP-4.11): nothing is written to Codex's
+ * configuration. Codex runs hooks only after their definitions are trusted; for `codex exec` add
+ * `--dangerously-bypass-hook-trust`, which skips that review for the one invocation.
+ * On Windows Codex runs hook commands with PowerShell (EXP-4.11): the call operator `&` is required, and
+ * paths with `$`, a backtick or an apostrophe are refused because PowerShell or TOML would alter them.
+ */
+export function codexHookArgs(dataDir: string): string[] {
+  const command = `& "${fwd(process.execPath)}" "${fwd(HOOK)}" --root "${fwd(dataDir)}" --provider codex`;
+  if (/[$`']/.test(command)) throw new Error('paths containing $, ` or \' cannot be used in a Codex hook command');
+  return CODEX_EVENTS.flatMap((event) => ['-c', `hooks.${event}=[{hooks=[{type="command",command='${command}',timeout=10${CODEX_SYNC.includes(event) ? '' : ',async=true'}}]}]`]);
 }
 
 export interface Managed {
@@ -117,6 +146,8 @@ export interface StackOptions {
   readonly serverPort: number;
   readonly dashboardPort: number;
   readonly onLine?: (line: string) => void;
+  /** Keep data in this directory across runs instead of using a throwaway one. */
+  readonly persistRoot?: string;
 }
 
 /** Checks that every component has been built. Returns the missing ones. */
@@ -133,16 +164,18 @@ export function missingBuilds(): string[] {
 
 export async function startStack(options: StackOptions): Promise<Stack> {
   const workspace = mkdtempSync(join(tmpdir(), 'a2a-dev-'));
-  const dataDir = join(workspace, 'data');
-  mkdirSync(dataDir);
+  const { persistRoot } = options;
+  const dataDir = persistRoot === undefined ? join(workspace, 'data') : reporterRoot(persistRoot);
   const token = randomBytes(32).toString('hex');
   const serverUrl = `http://127.0.0.1:${options.serverPort}`;
   let cluster: TestCluster | undefined;
   const processes: Managed[] = [];
   let stopped = false;
+  let purge: NodeJS.Timeout | undefined;
   const stop = async () => {
     if (stopped) return;
     stopped = true;
+    clearInterval(purge);
     for (const p of [...processes].reverse()) await p.kill();
     await cluster?.destroy();
     // The reporter protects its directories with explicit ACLs (D-019); reset them so they can be deleted.
@@ -150,7 +183,8 @@ export async function startStack(options: StackOptions): Promise<Stack> {
     rmSync(workspace, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   };
   try {
-    cluster = await createCluster();
+    cluster = persistRoot === undefined ? await createCluster() : await openLocalCluster(persistRoot);
+    mkdirSync(dataDir, { recursive: true });
     const databaseUrl = await cluster.createDatabase();
     const server = managed('server', [SERVER_MAIN], { ...cleanEnv(), A2A_DEV_TOKEN: token, A2A_DATABASE_URL: databaseUrl, A2A_SERVER_PORT: String(options.serverPort) }, /listening on/, options.onLine);
     const reporter = managed('reporter', [REPORTER_MAIN, '--root', dataDir], { ...cleanEnv(), A2A_DEV_TOKEN: token, A2A_SERVER_URL: serverUrl }, /a2a-reporter: ready\n/, options.onLine);
@@ -165,12 +199,14 @@ export async function startStack(options: StackOptions): Promise<Stack> {
       processes.push(p);
       await p.start();
     }
-    const command = `"${fwd(process.execPath)}" "${fwd(HOOK)}" --root "${fwd(dataDir)}"`;
-    const hooks = Object.fromEntries(
-      HOOK_EVENTS.map((event) => [event, [{ hooks: [{ type: 'command', command, timeout: 10, ...(SYNC_EVENTS.includes(event) ? {} : { async: true }) }] }]]),
-    );
+    if (persistRoot !== undefined) {
+      // After the server has migrated the database; repeated while a long-running stack stays up.
+      await purgeExpiredEvents(databaseUrl);
+      purge = setInterval(() => void purgeExpiredEvents(databaseUrl).catch(() => {}), 3_600_000);
+      purge.unref();
+    }
     const settingsFile = join(workspace, 'a2a-hooks.settings.json');
-    writeFileSync(settingsFile, `${JSON.stringify({ hooks }, null, 2)}\n`);
+    writeFileSync(settingsFile, `${JSON.stringify({ hooks: hookSettings(dataDir) }, null, 2)}\n`);
     return { workspace, dataDir, settingsFile, serverUrl, dashboardUrl: `http://127.0.0.1:${options.dashboardPort}`, databaseUrl, token, cluster, server, reporter, proxy, stop };
   } catch (error) {
     await stop();
@@ -189,11 +225,15 @@ async function main(): Promise<void> {
   const missing = missingBuilds();
   if (missing.length > 0) throw new Error(`build first: ${missing.join('; ')}`);
   const say = (line: string) => process.stdout.write(`${line}\n`);
-  say('Starting the A2A development stack (throwaway PostgreSQL, server, reporter, dashboard proxy)…');
+  const args = process.argv.slice(2);
+  if (args.some((a) => a !== '--persist')) throw new Error('usage: dev-stack.js [--persist]');
+  const persist = args.includes('--persist');
+  say(`Starting the A2A development stack (${persist ? 'persistent' : 'throwaway'} PostgreSQL, server, reporter, dashboard proxy)…`);
   const stack = await startStack({
     serverPort: portFrom('A2A_SERVER_PORT', 8787),
     dashboardPort: portFrom('A2A_DASHBOARD_PORT', 8788),
     onLine: (line) => say(`  ${line}`),
+    ...(persist ? { persistRoot: defaultLocalRoot() } : {}),
   });
   say('');
   say('A2A development stack is running.');
@@ -203,8 +243,16 @@ async function main(): Promise<void> {
   say('To capture a Claude Code session, run this in another terminal, in any project folder:');
   say(`  claude --settings "${stack.settingsFile}"`);
   say('The hooks apply to that invocation only; nothing is registered permanently.');
+  say('Other sessions, including ones already running and desktop app sessions, do not load these hooks (docs/DEVELOPMENT.md).');
+  say('Codex: per-invocation hooks are described in docs/DEVELOPMENT.md ("Codex").');
   say('');
-  say('Press Ctrl+C to stop. The database, queue and settings file are deleted on exit.');
+  if (persist) {
+    say('To monitor a project’s sessions, including desktop app sessions, install its hooks once:');
+    say(`  node "${fwd(join(REPO, 'server', 'dist', 'server', 'scripts', 'hooks.js'))}" install <project folder> --yes`);
+    say(`History is kept in ${defaultLocalRoot()} for 30 days. Press Ctrl+C to stop.`);
+  } else {
+    say('Press Ctrl+C to stop. The database, queue and settings file are deleted on exit (use --persist to keep history).');
+  }
   let stopping = false;
   const shutdown = () => {
     if (stopping) return;

@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 
-import type { ApiErrorCode, ApiResult, Provider, SessionView, StatusApi, TimelineEvent } from './api/types.ts';
+import type { ContactGap, ApiErrorCode, ApiResult, EventType, Provider, SessionView, StatusApi, TimelineEvent } from './api/types.ts';
 
 /** At most this many sessions are loaded (5 pages of the API's maximum page size). */
 export const MAX_SESSIONS = 1000;
@@ -46,16 +46,25 @@ export interface SessionsData {
   readonly truncated: boolean;
 }
 
-/** Every session for `provider` (up to `MAX_SESSIONS`), in API order (attention first). */
-export function useSessions(api: StatusApi, provider: Provider | undefined, refreshMs: number = REFRESH_MS): Loadable<SessionsData> {
+/** Server-side session filters. `activeWithinMs`: only sessions with an event in that many ms before each refresh. */
+export interface SessionFilters {
+  readonly provider?: Provider | undefined;
+  readonly ref?: string | undefined;
+  readonly activeWithinMs?: number | undefined;
+}
+
+/** Every session matching `filters` (up to `MAX_SESSIONS`), in API order (attention first). */
+export function useSessions(api: StatusApi, filters: SessionFilters, refreshMs: number = REFRESH_MS, now: () => number = Date.now): Loadable<SessionsData> {
+  const { provider, ref, activeWithinMs } = filters;
   const [value, setValue] = useState<Loadable<SessionsData>>({ state: 'loading' });
-  useEffect(() => setValue({ state: 'loading' }), [api, provider]);
+  useEffect(() => setValue({ state: 'loading' }), [api, provider, ref, activeWithinMs]);
   usePolling(
     async (isCurrent) => {
       const sessions: SessionView[] = [];
       let cursor: string | undefined;
+      const active_from = activeWithinMs === undefined ? undefined : new Date(now() - activeWithinMs).toISOString();
       for (;;) {
-        const result = await api.listSessions({ provider, limit: 200, cursor });
+        const result = await api.listSessions({ provider, ref, active_from, limit: 200, cursor });
         if (!isCurrent()) return;
         if (!result.ok) {
           setValue({ state: 'failed', failure: failureOf(result) });
@@ -70,7 +79,7 @@ export function useSessions(api: StatusApi, provider: Provider | undefined, refr
       }
     },
     refreshMs,
-    [api, provider, refreshMs],
+    [api, provider, ref, activeWithinMs, refreshMs, now],
   );
   return value;
 }
@@ -79,16 +88,17 @@ export interface SessionDetailData {
   readonly session: SessionView;
   readonly events: readonly TimelineEvent[];
   readonly hasMore: boolean;
+  readonly contactGaps: readonly ContactGap[];
 }
 
 /** One session and the first `pages` pages of its timeline, refreshed; `loadMore` adds a page. */
-export function useSessionDetail(api: StatusApi, sessionRef: string, refreshMs: number = REFRESH_MS) {
+export function useSessionDetail(api: StatusApi, sessionRef: string, refreshMs: number = REFRESH_MS, eventType?: EventType) {
   const [value, setValue] = useState<Loadable<SessionDetailData>>({ state: 'loading' });
   const [pages, setPages] = useState(1);
   useEffect(() => {
     setValue({ state: 'loading' });
     setPages(1);
-  }, [api, sessionRef]);
+  }, [api, sessionRef, eventType]);
   usePolling(
     async (isCurrent) => {
       const detail = await api.getSession(sessionRef);
@@ -100,22 +110,24 @@ export function useSessionDetail(api: StatusApi, sessionRef: string, refreshMs: 
       const events: TimelineEvent[] = [];
       let cursor: string | undefined;
       let hasMore = false;
+      let contactGaps: readonly ContactGap[] = [];
       for (let page = 0; page < pages; page++) {
-        const result = await api.listEvents(sessionRef, cursor);
+        const result = await api.listEvents(sessionRef, cursor, eventType);
         if (!isCurrent()) return;
         if (!result.ok) {
           setValue({ state: 'failed', failure: failureOf(result) });
           return;
         }
         events.push(...result.data.events);
+        if (page === 0) contactGaps = result.data.contact_gaps;
         hasMore = result.data.next_cursor !== null;
         if (result.data.next_cursor === null) break;
         cursor = result.data.next_cursor;
       }
-      setValue({ state: 'ready', value: { session: detail.data.session, events, hasMore }, updatedAt: Date.now() });
+      setValue({ state: 'ready', value: { session: detail.data.session, events, hasMore, contactGaps }, updatedAt: Date.now() });
     },
     refreshMs,
-    [api, sessionRef, pages, refreshMs],
+    [api, sessionRef, pages, refreshMs, eventType],
   );
   return { value, loadMore: () => setPages((n) => n + 1) };
 }

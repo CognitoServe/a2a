@@ -1,0 +1,249 @@
+/**
+ * Live end-to-end check of team mode (D-037 step 7f). NOT part of `npm test`: it runs real Claude Code and Codex
+ * sessions, which use the signed-in accounts' quota. Windows only.
+ *
+ *   (cd dashboard && npm run build) && (cd reporter && npm run build) && (cd server && npm run build)
+ *   node server/dist/server/test/live/team-live.js --cli <path to claude.exe>
+ *
+ * Production components as their own processes: the server in team mode over TLS (generated certificate) with an
+ * ordinary database role, `admin.js`, `enroll-main.js --ca`, and one reporter per user. Accounts, devices, sharing and
+ * revocation go through the HTTP API only. Two teams, three users:
+ *   ada (admin, Team A): Claude Code; its credential is revoked while the agent works.
+ *   grace (member, Team A): Claude Code.   bob (admin, Team B): Codex (`codex exec`, hooks passed by `-c`).
+ * No user configuration is written (hashes compared). Prints one line per check; exit code 1 if any fails.
+ */
+
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import https from 'node:https';
+import { homedir, tmpdir, userInfo } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import pg from 'pg';
+
+import { cleanEnv, codexHookArgs, hookSettings, REPO, REPORTER_MAIN, SERVER_MAIN } from '../../scripts/dev-stack.js';
+import { describeEnrollment } from '../../scripts/hooks.js';
+import { createAppDatabase } from '../support/app-role.js';
+import { createCluster, freePort } from '../support/pg-cluster.js';
+import { makeCertificate } from '../support/tls.js';
+
+const at = process.argv.indexOf('--cli');
+const cli = at < 0 ? undefined : process.argv[at + 1];
+if (cli === undefined || !existsSync(cli)) throw new Error('usage: team-live.js --cli <path to claude.exe>');
+const ADMIN = fileURLToPath(new URL('../../scripts/admin.js', import.meta.url));
+const ENROLL = join(REPO, 'reporter', 'dist', 'src', 'enroll-main.js');
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+const hash = (path: string) => (existsSync(path) ? createHash('sha256').update(readFileSync(path)).digest('hex') : 'absent');
+const USER_CONFIG = [join(homedir(), '.claude', 'settings.json'), join(homedir(), '.codex', 'config.toml')];
+let failed = 0;
+const check = (name: string, ok: boolean, detail = '') => {
+  if (!ok) failed++;
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail === '' ? '' : ` — ${detail}`}`);
+};
+async function until(condition: () => boolean | Promise<boolean>, ms = 20_000): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await condition()) return true;
+  return false;
+}
+
+interface Answer {
+  readonly status: number;
+  readonly text: string;
+  readonly cookie: string | undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  readonly json: any;
+}
+interface Run {
+  readonly code: number | null;
+  readonly out: string;
+}
+
+const configBefore = USER_CONFIG.map(hash);
+const work = mkdtempSync(join(tmpdir(), 'a2a-team-live-'));
+const children: ChildProcess[] = [];
+let output = '';
+const secrets: string[] = [];
+const cluster = await createCluster();
+const project = join(work, 'project');
+mkdirSync(project);
+let db: pg.Pool | undefined;
+
+/** Starts a component and waits for `ready` in its stderr. */
+async function component(script: string, args: string[], env: NodeJS.ProcessEnv, ready: RegExp): Promise<void> {
+  const child = spawn(process.execPath, [script, ...args], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+  children.push(child);
+  let text = '';
+  for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk: Buffer) => ((text += chunk.toString()), (output += chunk.toString())));
+  if (!(await until(() => ready.test(text), 30_000))) throw new Error(`component did not start: ${text}`);
+}
+const agent = (command: string, args: string[]) =>
+  new Promise<Run>((resolve) => {
+    const child = spawn(command, args, { cwd: project, env: { ...cleanEnv(), DISABLE_AUTOUPDATER: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 120_000 });
+    let out = '';
+    child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+    child.stderr.resume();
+    child.on('close', (code) => resolve({ code, out: out.trim() }));
+  });
+
+try {
+  const app = await createAppDatabase(cluster);
+  const tls = makeCertificate(work);
+  const port = await freePort();
+  const url = `https://localhost:${port}`;
+  const serverEnv = { ...cleanEnv(), A2A_DATABASE_URL: app.url };
+  await component(SERVER_MAIN, [], { ...serverEnv, A2A_MODE: 'team', A2A_TLS_CERT: tls.certPath, A2A_TLS_KEY: tls.keyPath, A2A_SERVER_PORT: String(port) }, /team mode, TLS/);
+  db = new pg.Pool({ connectionString: cluster.url(new URL(app.url).pathname.slice(1)) });
+  const sql = db;
+
+  const call = (path: string, options: { cookie?: string; bearer?: string; body?: unknown } = {}) =>
+    new Promise<Answer>((resolve, reject) => {
+      const { cookie, bearer, body } = options;
+      const headers = {
+        ...(cookie === undefined ? {} : { cookie }),
+        ...(bearer === undefined ? {} : { authorization: `Bearer ${bearer}` }),
+        ...(body === undefined ? {} : { 'content-type': 'application/json', origin: url, 'x-a2a': '1' }),
+      };
+      const request = https.request(`${url}/api${path}`, { ca: tls.cert, method: body === undefined ? 'GET' : 'POST', headers }, (response) => {
+        let text = '';
+        response.on('data', (chunk: Buffer) => (text += chunk.toString()));
+        response.on('end', () => resolve({ status: response.statusCode ?? 0, text, cookie: response.headers['set-cookie']?.[0]?.split(';')[0], json: JSON.parse(text) }));
+      });
+      request.on('error', reject);
+      request.end(body === undefined ? undefined : JSON.stringify(body));
+    });
+
+  // Accounts: the operator's command, then invitations.
+  const operator = (...args: string[]) => /#invite=(\S+)/.exec(spawnSync(process.execPath, [ADMIN, ...args, '--url', url], { env: serverEnv, encoding: 'utf8', windowsHide: true }).stdout)?.[1] ?? '';
+  const join_ = async (token: string, login: string) => {
+    const password = `pw-${randomBytes(12).toString('hex')}`;
+    const answer = await call('/v1/auth/accept', { body: { token, login, display_name: `${login} name`, password } });
+    if (answer.status !== 200 || answer.cookie === undefined) throw new Error(`could not join: ${answer.text}`);
+    secrets.push(token, password, answer.cookie.split('=')[1] ?? '');
+    return { cookie: answer.cookie, team: answer.json.teams[0].team_id as string };
+  };
+  const ada = await join_(operator('bootstrap', 'Team A'), 'ada');
+  const grace = await join_((await call('/v1/invitations', { cookie: ada.cookie, body: { team_id: ada.team, role: 'member' } })).json.token, 'grace');
+  const bob = await join_(operator('add-team', 'Team B'), 'bob');
+  check('two teams, three users', ada.team === grace.team && ada.team !== bob.team);
+
+  // Devices: a code from the API, the real enroll command, a reporter process each.
+  const device = async (user: { cookie: string; team: string }, label: string) => {
+    const code = (await call('/v1/enrollment-codes', { cookie: user.cookie, body: { team_id: user.team } })).json.code as string;
+    const root = join(work, label);
+    mkdirSync(root);
+    const enrolled = spawnSync(process.execPath, [ENROLL, url, code, '--label', label, '--ca', tls.certPath, '--root', root], { env: cleanEnv(), encoding: 'utf8', windowsHide: true });
+    output += enrolled.stdout + enrolled.stderr;
+    if (enrolled.status !== 0) throw new Error(enrolled.stderr);
+    await component(REPORTER_MAIN, ['--root', root], cleanEnv(), /ready/);
+    const saved = JSON.parse(readFileSync(join(root, 'reporter', 'credential'), 'utf8')) as { reporter_id: string; secret: string };
+    secrets.push(code, saved.secret);
+    const settings = join(work, `${label}.json`);
+    writeFileSync(settings, JSON.stringify({ hooks: hookSettings(root) }));
+    return { root, settings, id: saved.reporter_id, credential: `${saved.reporter_id}.${saved.secret}` };
+  };
+  const [adaPc, gracePc, bobPc] = [await device(ada, 'ada-pc'), await device(grace, 'grace-pc'), await device(bob, 'bob-pc')];
+
+  const list = async (cookie: string) => (await call('/v1/sessions', { cookie })).json.sessions as { session_ref: string; provider: string; owner: string; device: string; status: string; event_count: number }[];
+  const timeline = async (cookie: string, ref: string) => ((await call(`/v1/sessions/${ref}/events`, { cookie })).json.events as { event_type: string }[]).map((e) => e.event_type);
+
+  // Three agents at once; ada's device is revoked while her agent runs a command.
+  const mark = `mark${randomBytes(4).toString('hex')}`;
+  const claude = (settings: string, prompt: string, ...extra: string[]) => agent(cli, ['-p', prompt, '--settings', settings, '--model', 'haiku', ...extra]);
+  const adaRun = claude(adaPc.settings, `Use the Bash tool to run exactly: sleep 12 && echo ${mark}. Then reply with only the word DONE.`, '--allowedTools', 'Bash', '--max-turns', '4');
+  const graceRun = claude(gracePc.settings, `Reply with only the word OK. (${mark})`, '--max-turns', '1');
+  const bobRun = agent('codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--dangerously-bypass-hook-trust', '-s', 'read-only', ...codexHookArgs(bobPc.root), `Reply with only the word OK. (${mark})`]);
+  const working = await until(async () => (await sql.query("SELECT 1 FROM events e JOIN session_reporters s USING (team_id, session_ref) WHERE s.reporter_id = $1 AND e.event_type = 'tool_use_start'", [adaPc.id])).rowCount === 1, 60_000);
+  const revoked = await call(`/v1/reporters/${adaPc.id}/revoke`, { cookie: ada.cookie, body: {} });
+  let adaDone = false;
+  void adaRun.then(() => (adaDone = true));
+  check('credential revoked while the agent was running a tool', working && revoked.status === 200 && !adaDone);
+  const [a, g, b] = await Promise.all([adaRun, graceRun, bobRun]);
+  check('revocation did not affect the running agent', a.code === 0 && a.out.includes('DONE'), `exit ${a.code}, "${a.out.slice(0, 40)}"`);
+  check('Claude Code session unaffected', g.code === 0 && g.out.includes('OK'), `exit ${g.code}, "${g.out.slice(0, 40)}"`);
+  check('Codex session unaffected', b.code === 0 && b.out.includes('OK'), `exit ${b.code}, "${b.out.slice(-40)}"`);
+
+  await until(async () => (await list(grace.cookie)).some((s) => s.owner === 'grace name' && s.status === 'ended') && (await list(bob.cookie)).some((s) => s.status === 'ended'));
+  const inA = await list(ada.cookie);
+  const inB = await list(bob.cookie);
+  const show = (s: (typeof inA)[number]) => `${s.provider} ${s.owner}/${s.device} ${s.status} ${s.event_count}`;
+  check('Team A sees its two Claude Code sessions with owner and device', inA.length === 2 && inA.every((s) => s.provider === 'claude-code' && s.device === `${s.owner.split(' ')[0]}-pc`), inA.map(show).join('; '));
+  check('Team B sees only its Codex session', inB.length === 1 && inB[0]?.provider === 'codex' && inB[0].owner === 'bob name', inB.map(show).join('; '));
+  const refOf = (owner: string) => [...inA, ...inB].find((s) => s.owner === `${owner} name`)?.session_ref ?? '';
+  const graceEvents = await timeline(ada.cookie, refOf('grace'));
+  check('Claude Code timeline', graceEvents.join() === 'session_start,prompt_submit,agent_stop,session_end', graceEvents.join(' > '));
+  const bobEvents = await timeline(bob.cookie, refOf('bob'));
+  check('Codex timeline', bobEvents[0] === 'session_start' && bobEvents.at(-1) === 'session_end', bobEvents.join(' > '));
+
+  // After the revocation: nothing more stored, the rest queued, the state reported, delivered after re-enrollment.
+  const adaEvents = await timeline(ada.cookie, refOf('ada'));
+  check('nothing stored after revocation', adaEvents.at(-1) === 'tool_use_start', adaEvents.join(' > '));
+  check('status reports re-enrollment needed', describeEnrollment(adaPc.root).includes('re-enrollment needed'));
+  const again = (await call('/v1/enrollment-codes', { cookie: ada.cookie, body: { team_id: ada.team } })).json.code as string;
+  secrets.push(again);
+  spawnSync(process.execPath, [ENROLL, url, again, '--label', 'ada-pc', '--ca', tls.certPath, '--root', adaPc.root], { env: cleanEnv(), windowsHide: true });
+  const resumed = await until(async () => (await timeline(ada.cookie, refOf('ada'))).at(-1) === 'session_end', 90_000);
+  check('queued events delivered after re-enrollment, reporter not restarted', resumed, (await timeline(ada.cookie, refOf('ada'))).join(' > '));
+
+  // Cross-team attempts: every answer must equal the one for a session or device that does not exist.
+  const missing = randomBytes(32).toString('hex');
+  let same = true;
+  for (const [viewer, foreign] of [[bob, refOf('ada')], [bob, refOf('grace')], [ada, refOf('bob')], [grace, refOf('bob')]] as const) {
+    for (const path of ['', '/events', '/events?event_type=session_start']) {
+      const [hidden, none] = [await call(`/v1/sessions/${foreign}${path}`, { cookie: viewer.cookie }), await call(`/v1/sessions/${missing}${path}`, { cookie: viewer.cookie })];
+      same &&= hidden.status === 404 && hidden.text === none.text;
+    }
+    same &&= (await call(`/v1/sessions?ref=${foreign.slice(0, 32)}`, { cookie: viewer.cookie })).json.sessions.length === 0;
+  }
+  check('sessions of the other team are indistinguishable from missing ones', same);
+  const cursor = (await call('/v1/sessions?limit=1', { cookie: ada.cookie })).json.next_cursor as string;
+  const paged = await call(`/v1/sessions?cursor=${encodeURIComponent(cursor)}`, { cookie: bob.cookie });
+  check('a cursor from the other team reveals nothing', paged.status === 400 || (paged.json.sessions as { owner: string }[]).every((s) => s.owner === 'bob name'), String(paged.status));
+  const refused = [
+    await call(`/v1/reporters/${gracePc.id}/revoke`, { cookie: bob.cookie, body: {} }),
+    await call('/v1/enrollment-codes', { cookie: bob.cookie, body: { team_id: ada.team } }),
+    await call('/v1/invitations', { cookie: bob.cookie, body: { team_id: ada.team, role: 'admin' } }),
+    await call('/v1/sharing', { cookie: bob.cookie, body: { team_id: ada.team, sharing: 'nothing' } }),
+    await call('/v1/invitations', { cookie: grace.cookie, body: { team_id: grace.team, role: 'admin' } }),
+  ].map((r) => r.status);
+  check('changes to the other team, and admin actions by a member, are refused', refused.every((s) => s === 404), refused.join());
+  const reads = [await call('/v1/sessions', { bearer: bobPc.credential }), await call(`/v1/sessions/${refOf('bob')}`, { bearer: bobPc.credential }), await call('/v1/reporters', { bearer: bobPc.credential }), await call('/v1/sessions')].map((r) => r.status);
+  check('a reporter credential, or none, cannot read', reads.join() === '403,403,401,401', reads.join());
+  const forged = { schema_version: 1, event_id: '11111111-1111-4111-8111-111111111111', provider: 'codex', session_ref: refOf('grace'), event_type: 'agent_stop', observed_at: new Date().toISOString() };
+  await call('/v1/events', { bearer: bobPc.credential, body: { events: [forged] } });
+  const withTeam = await call('/v1/events', { bearer: bobPc.credential, body: { events: [forged], team_id: ada.team } });
+  check('events forged for another team’s session never reach that team', withTeam.status === 400 && (await timeline(ada.cookie, refOf('grace'))).length === graceEvents.length);
+  await call('/v1/sharing', { cookie: grace.cookie, body: { team_id: grace.team, sharing: 'nothing' } });
+  check('“nothing” hides the session from the team’s admin, not from its owner', !(await list(ada.cookie)).some((s) => s.owner === 'grace name') && (await list(grace.cookie)).some((s) => s.owner === 'grace name'));
+
+  const removed = await call(`/v1/teams/${ada.team}/members/remove`, { cookie: ada.cookie, body: { login: 'grace' } });
+  const after = [await call('/v1/sessions', { cookie: grace.cookie }), await call('/v1/heartbeat', { bearer: gracePc.credential, body: { reporter_id: gracePc.id } })].map((r) => r.status);
+  check('a removed member and their device lose access at once', removed.status === 200 && after.join() === '403,401', after.join());
+
+  // Leaks: the prompt marker, the user, paths and every secret, in the database, reporter files and output.
+  const tables = (await sql.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'")).rows.map((r) => String(r.table_name));
+  let stored = '';
+  for (const table of tables) stored += JSON.stringify((await sql.query(`SELECT * FROM ${table}`)).rows);
+  let files = '';
+  for (const root of [adaPc.root, gracePc.root, bobPc.root]) {
+    for (const f of readdirSync(root, { recursive: true, withFileTypes: true })) if (f.isFile() && f.name !== 'key.bin' && !f.name.startsWith('credential')) files += readFileSync(join(f.parentPath, f.name), 'latin1');
+  }
+  const terms = [mark, userInfo().username, project, project.replaceAll('\\', '/'), ...secrets].filter((t) => t !== '');
+  const hits = (text: string) => terms.filter((t) => text.toLowerCase().includes(t.toLowerCase())).length;
+  check('no leaks', hits(stored) + hits(files) + hits(output) + hits(cluster.logText()) === 0 && stored.length > 1000, `database ${hits(stored)}, reporter files ${hits(files)}, process output ${hits(output)}, PostgreSQL log ${hits(cluster.logText())}; ${terms.length} terms`);
+  check('user configuration unchanged', USER_CONFIG.map(hash).join() === configBefore.join());
+} catch (error) {
+  failed++;
+  console.log(`FAIL ${(error as Error).stack}`);
+} finally {
+  for (const child of children) child.kill();
+  await db?.end();
+  await sleep(500);
+  await cluster.destroy();
+  rmSync(join(homedir(), '.claude', 'projects', project.replace(/[^A-Za-z0-9]/g, '-')), { recursive: true, force: true });
+  spawnSync('icacls', [work, '/reset', '/T', '/C', '/Q'], { windowsHide: true });
+  rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+}
+console.log(failed === 0 ? 'ALL CHECKS PASSED' : `${failed} CHECK(S) FAILED`);
+process.exitCode = failed === 0 ? 0 : 1;

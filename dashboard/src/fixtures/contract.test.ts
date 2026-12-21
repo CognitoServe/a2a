@@ -13,21 +13,28 @@ import { describe, expect, it } from 'vitest';
 
 import { validateEvent } from '../../../server/src/schema.ts';
 import { eventPage, sessionPage } from '../../../server/src/sessions.ts';
+import { lastContacts, sessionGaps, withContact } from '../../../server/src/contact.ts';
 import { deriveSessionStates, sessionTimeline, SESSION_STATUSES } from '../../../server/src/state.ts';
-import { FIXTURE_EVENTS, REFERENCE_TIME } from './events.ts';
+import { FIXTURE_CONTACT_GAPS, FIXTURE_EVENTS, FIXTURE_REPORTER_SEEN, REFERENCE_TIME } from './events.ts';
 import { createFixtureApi, type FixtureData } from './fixture-api.ts';
 
 const FILE = fileURLToPath(new URL('./responses.json', import.meta.url));
 
+/** What the server derives at the reference time, with the fixture reporters' heartbeats. */
+const contactStates = () => withContact(deriveSessionStates(FIXTURE_EVENTS), lastContacts(FIXTURE_EVENTS, FIXTURE_REPORTER_SEEN), Date.parse(REFERENCE_TIME));
+
 function derive(): FixtureData {
-  const states = deriveSessionStates(FIXTURE_EVENTS);
+  const states = contactStates();
   const sessions = sessionPage(states, { provider: undefined, status: undefined, limit: 200, after: undefined }).sessions;
   const timelines: Record<string, unknown[]> = {};
-  for (const s of sessions) {
-    const timeline = sessionTimeline(FIXTURE_EVENTS.filter((e) => e.session_ref === s.session_ref));
-    timelines[s.session_ref] = eventPage(timeline, { limit: 200, after: undefined }).events;
+  const gaps: Record<string, unknown[]> = {};
+  for (const s of states) {
+    const events = FIXTURE_EVENTS.filter((e) => e.session_ref === s.session_ref);
+    timelines[s.session_ref] = eventPage(sessionTimeline(events), { limit: 200, after: undefined }).events;
+    const firstReceived = events.map((e) => e.received_at).sort()[0] ?? '';
+    gaps[s.session_ref] = sessionGaps(FIXTURE_CONTACT_GAPS[s.session_ref] ?? [], firstReceived, s);
   }
-  return JSON.parse(JSON.stringify({ reference_time: REFERENCE_TIME, sessions, timelines })) as FixtureData;
+  return JSON.parse(JSON.stringify({ reference_time: REFERENCE_TIME, sessions, timelines, contact_gaps: gaps })) as FixtureData;
 }
 
 if (process.env['A2A_UPDATE_FIXTURES'] === '1') {
@@ -40,7 +47,8 @@ const api = createFixtureApi({ data: stored, now: () => Date.parse(REFERENCE_TIM
 describe('fixtures match the server contract', () => {
   it('uses only valid normalized events', () => {
     for (const event of FIXTURE_EVENTS) {
-      expect(validateEvent(event).ok).toBe(true);
+      const { received_at: _, ...normalized } = event;
+      expect(validateEvent(normalized).ok).toBe(true);
     }
     expect(new Set(FIXTURE_EVENTS.map((e) => e.event_id)).size).toBe(FIXTURE_EVENTS.length);
   });
@@ -51,14 +59,16 @@ describe('fixtures match the server contract', () => {
 
   it('covers every status the engine can derive, and both attention values', () => {
     const statuses = new Set(stored.sessions.map((s) => s.status));
-    expect([...statuses].sort()).toEqual(SESSION_STATUSES.filter((s) => s !== 'lost_contact').sort());
+    expect([...statuses].sort()).toEqual([...SESSION_STATUSES].sort());
+    expect(Object.values(stored.contact_gaps).flat().some((g) => g.restored_at === null)).toBe(true);
+    expect(Object.values(stored.contact_gaps).flat().some((g) => g.restored_at !== null)).toBe(true);
     expect(stored.sessions.some((s) => s.start_missing)).toBe(true);
     expect(Object.values(stored.timelines).some((t) => t.length > 20)).toBe(true);
   });
 
   it('filters and pages sessions exactly like the server', async () => {
-    const states = deriveSessionStates(FIXTURE_EVENTS);
-    for (const provider of [undefined, 'claude-code'] as const) {
+    const states = contactStates();
+    for (const provider of [undefined, 'claude-code', 'codex'] as const) {
       for (const status of [undefined, ...SESSION_STATUSES]) {
         const expected = sessionPage(states, { provider, status, limit: 200, after: undefined }).sessions;
         for (const limit of [1, 3, 200]) {
@@ -91,6 +101,8 @@ describe('fixtures match the server contract', () => {
       }
       const timeline = sessionTimeline(FIXTURE_EVENTS.filter((e) => e.session_ref === s.session_ref));
       expect(events).toEqual(JSON.parse(JSON.stringify(eventPage(timeline, { limit: 200, after: undefined }).events)));
+      const first = await api.listEvents(s.session_ref);
+      expect(first.ok && first.data.contact_gaps).toEqual(stored.contact_gaps[s.session_ref]);
     }
     expect(await api.getSession('f'.repeat(64))).toEqual({ ok: false, kind: 'error', status: 404, code: 'not_found' });
   });

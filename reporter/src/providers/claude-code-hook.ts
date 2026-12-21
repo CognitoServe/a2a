@@ -1,5 +1,6 @@
 /**
- * Claude Code hook input → normalized event (minimal, schema v1 fields only).
+ * Hook input → normalized event (minimal, schema v1 fields only), for Claude Code and Codex (same payload
+ * convention: `hook_event_name` and a UUID `session_id` on every event; EXP-4.11).
  *
  * Privacy and failure rules:
  * - Raw input is size-bounded and parsed by `parseHookInput`.
@@ -14,12 +15,23 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { SCHEMA_VERSION, type NormalizedEvent } from '../event.js';
+import { SCHEMA_VERSION, type EventType, type NormalizedEvent, type Provider } from '../event.js';
 import { parseHookInput, type ParseErrorCode } from '../input.js';
 import { isSessionKey } from '../session-key.js';
 import { deriveSessionRef } from '../session-ref.js';
 import { validateEvent } from '../validate.js';
 import { CLAUDE_CODE_HOOK_EVENTS, claudeCodeEventType, type ClaudeCodeHookEvent } from './claude-code.js';
+import { CODEX_EVENT_TYPES, CODEX_HOOK_EVENTS, type CodexHookEvent } from './codex.js';
+
+const HOOK_EVENTS: Readonly<Record<Provider, readonly string[]>> = { 'claude-code': CLAUDE_CODE_HOOK_EVENTS, codex: CODEX_HOOK_EVENTS };
+
+/** The normalized event type of a provider's hook event, or `undefined` if unsupported. */
+export function providerEventType(provider: Provider, hookEventName: string): EventType | undefined {
+  if (provider === 'codex') {
+    return Object.hasOwn(CODEX_EVENT_TYPES, hookEventName) ? CODEX_EVENT_TYPES[hookEventName as CodexHookEvent] : undefined;
+  }
+  return claudeCodeEventType(hookEventName);
+}
 
 /** The only Claude Code payload fields this module reads. */
 export const CLAUDE_CODE_ALLOWED_FIELDS = ['hook_event_name', 'session_id'] as const;
@@ -50,7 +62,7 @@ export type HookResult =
   | { readonly ok: false; readonly error: HookError };
 
 export interface ClaudeCodeMetadata {
-  readonly hookEventName: ClaudeCodeHookEvent;
+  readonly hookEventName: ClaudeCodeHookEvent | CodexHookEvent;
   readonly sessionId: string;
 }
 
@@ -58,8 +70,8 @@ export type ExtractResult =
   | { readonly ok: true; readonly metadata: ClaudeCodeMetadata }
   | { readonly ok: false; readonly error: HookError };
 
-/** Reads only the allow-listed fields from a parsed Claude Code hook payload. Never throws. */
-export function extractClaudeCodeMetadata(payload: unknown): ExtractResult {
+/** Reads only the allow-listed fields from a parsed hook payload of `provider`. Never throws. */
+export function extractClaudeCodeMetadata(payload: unknown, provider: Provider = 'claude-code'): ExtractResult {
   try {
     if (typeof payload !== 'object' || payload === null || Array.isArray(payload)) {
       return fail('not_an_object');
@@ -72,7 +84,7 @@ export function extractClaudeCodeMetadata(payload: unknown): ExtractResult {
     if (typeof hookEventName !== 'string') {
       return fail('invalid_field', 'hook_event_name');
     }
-    if (!(CLAUDE_CODE_HOOK_EVENTS as readonly string[]).includes(hookEventName)) {
+    if (!HOOK_EVENTS[provider].includes(hookEventName)) {
       return fail('unsupported_event', 'hook_event_name');
     }
 
@@ -87,7 +99,7 @@ export function extractClaudeCodeMetadata(payload: unknown): ExtractResult {
     // UUIDs are case-insensitive (RFC 9562): one canonical form keeps session_ref stable across spellings.
     return {
       ok: true,
-      metadata: { hookEventName: hookEventName as ClaudeCodeHookEvent, sessionId: sessionId.toLowerCase() },
+      metadata: { hookEventName: hookEventName as ClaudeCodeHookEvent | CodexHookEvent, sessionId: sessionId.toLowerCase() },
     };
   } catch {
     return fail('internal_error');
@@ -98,7 +110,7 @@ export function extractClaudeCodeMetadata(payload: unknown): ExtractResult {
  * Turns raw Claude Code hook input (bytes or string) into a validated normalized event.
  * `now` is the observation time; it is injectable for tests. Never throws.
  */
-export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: Date = new Date()): HookResult {
+export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: Date = new Date(), provider: Provider = 'claude-code'): HookResult {
   try {
     if (!isSessionKey(key)) {
       return fail('invalid_key');
@@ -113,17 +125,17 @@ export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: 
       return fail(code);
     }
 
-    const extracted = extractClaudeCodeMetadata(parsed.value);
+    const extracted = extractClaudeCodeMetadata(parsed.value, provider);
     if (!extracted.ok) {
       return extracted;
     }
 
-    const derived = deriveSessionRef(key, 'claude-code', extracted.metadata.sessionId);
+    const derived = deriveSessionRef(key, provider, extracted.metadata.sessionId);
     if (!derived.ok) {
       return fail(derived.error.code === 'invalid_key' ? 'invalid_key' : 'internal_error');
     }
 
-    const eventType = claudeCodeEventType(extracted.metadata.hookEventName);
+    const eventType = providerEventType(provider, extracted.metadata.hookEventName);
     if (eventType === undefined) {
       return fail('unsupported_event', 'hook_event_name');
     }
@@ -132,7 +144,7 @@ export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: 
     const validated = validateEvent({
       schema_version: SCHEMA_VERSION,
       event_id: randomUUID(),
-      provider: 'claude-code',
+      provider,
       session_ref: derived.sessionRef,
       event_type: eventType,
       observed_at: now.toISOString(),

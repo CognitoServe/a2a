@@ -104,6 +104,8 @@ Stage acceptance criteria:
 - [ ] 4.2 Live dashboard integration: local token-holding proxy, 2 s refresh, disconnection, authorization
       errors and reconnection, truncation notice, local development stack (executed; awaiting external
       review; EXP-4.2, P-020).
+- [ ] 4.3 Live end-to-end debugging and validation (executed; awaiting review; EXP-4.3, EXP-4.4).
+- [ ] 4.4 Persistent history and reversible project hooks (executed; awaiting review; D-032, EXP-4.5).
 
 ## Stage 5 — Codex integration (F2)
 - Codex sessions produce the same normalized events and statuses as Claude Code (tests with recorded fixtures).

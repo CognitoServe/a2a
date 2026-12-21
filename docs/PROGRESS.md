@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-19
+Last updated: 2026-12-20
 
 | Item | State |
 |---|---|
@@ -525,5 +525,76 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **Limitations:** any local process or user can read sessions through 127.0.0.1:8788 (development only);
   every refresh re-derives all sessions; `--settings` hooks unverified in interactive mode; Windows only.
 
+## Stage 4.3 verification (2026-12-20) — executed, awaiting review, not committed
+- "Connected but no sessions": the Claude desktop session loaded no A2A hooks (EXP-4.3). No pipeline fault.
+- Live: desktop-bundled 2.1.353 (desktop settings mode) and CLI 2.1.168 (`-p` and interactive) reported;
+  Working, Needs approval, Your turn, Ended shown; outage recovery, duplicates, missing events, leakage passed.
+- Clearer empty-state and stack start-up text; desktop instructions in `docs/DEVELOPMENT.md`.
+- **Desktop (EXP-4.4):** a real desktop session with temporary project hooks reported Working, Needs approval and
+  Your turn. No permanent integration installed then.
+
+## Stage 4.4 verification (2026-12-20) — executed, awaiting review, not committed
+- D-032: `dev-stack.js --persist` (history, 30-day retention) and `hooks.js` install/uninstall per project.
+- Server 238/238, dashboard 45/45; restart and hard-kill history check passed (EXP-4.5).
+- Not installed anywhere and no persistent data created on this machine.
+- Security review skill not run (excluded for this session since Stage 1.6.1).
+
+## V1 audit (2026-12-20)
+- Read-only audit and plan in `docs/V1_GAP_ANALYSIS.md`: 5 defects (G-1..G-5), 8 ordered checkpoints, validation matrix.
+- Live observation: a running desktop session began reporting after project hooks were installed mid-session.
+- No code changed.
+- Checkpoint 1 executed (EXP-4.6): dated timestamps with zone, `received_at` in the timeline API and UI, hook
+  wording fixed. Dashboard 46/46, server 238/238. Awaiting review; not committed.
+- Checkpoint 2 executed (EXP-4.7): per-event history notes and silence markers; live reporter-crash check.
+  Dashboard 47/47, server 243 (242 + 1 test-only key-order fix re-run 26/26). Awaiting review; not committed.
+- Checkpoint 3 executed (EXP-4.8, D-033): reporter heartbeats, Lost contact after 90 s, contact gaps; migration
+  0002. Server 252, reporter 576, dashboard 48 (4 failures in a loaded parallel run; all passed alone). Live outage
+  and browser checks passed. Awaiting review; not committed.
+- Checkpoint 4 executed (EXP-4.9, D-034): session index (migration 0003) with start-up reconciliation; session
+  filters (reference prefix, activity window) and timeline filter (event type). Server 258, dashboard 52. 100k-event
+  list 5 ms (was 230 ms). Live upgrade and browser checks passed. Awaiting review; not committed.
+- Checkpoint 5 executed (EXP-4.10, D-035): `hooks.js status`, `--user` install/uninstall, version check, duplicate
+  check, uninstall report. Installer tests 7 (local-stack 10/10); live project install verified. Real user-level
+  install not run (needs approval). Awaiting review; not committed.
+- Checkpoint 6 executed (EXP-4.11, D-036): Codex provider through the same hook launcher, allow-list and reporter;
+  per-invocation hooks via `-c`. Live: concurrent Codex and Claude Code sessions recorded separately, 0 leak hits,
+  Codex config unchanged. Not verified: PostToolUse, TUI, desktop, permanent install. Awaiting review; not committed.
+- Checkpoint 7 design written (P-022, `docs/TEAM_SECURITY_DESIGN.md`): threat model, enrollment, credentials, login,
+  isolation (RLS), TLS modes, audit, limits. Approved as recommended (D-037).
+- Step 7a executed (EXP-4.12): `A2A_MODE=team` with TLS in the server or a trusted proxy, development token refused,
+  HSTS, database URL file; team mode authenticates nothing until 7c/7d. Awaiting review; not committed.
+- Step 7b executed (EXP-4.13): migration 0004 (`teams`, `team_id` on every data table, existing data to the
+  local team, PostgreSQL row-level security forced on all data tables); every query filtered by team and run in a
+  transaction naming its teams; API scope from the credential (read teams, write team); another team's session
+  answers 404 like none; team mode refuses a database role that bypasses row-level security. Awaiting review; not
+  committed. Users of the persistent local stack: restarting it applies migration 0004.
+- Step 7c executed (EXP-4.14): migration 0005 (users, memberships, invitations, login sessions); `admin.js`
+  (bootstrap, add-team, invite) prints single-use links with the token in the fragment; sign-in with scrypt,
+  fixed `invalid_credentials`, lockout and growing delay; `__Host-a2a` cookie sessions (12 h idle, 7 days);
+  CSRF checks; CSP and security headers; the dashboard served by the server in team mode with sign-in,
+  invitation and sign-out screens. Reporters still cannot report in team mode until 7d. Awaiting review; not
+  committed.
+- Step 7d executed (EXP-4.15): migration 0006 (enrollment codes, reporter credentials); dashboard "Devices"
+  (enrollment code, device list, revoke); `enroll-main.js`; reporters in team mode deliver with
+  `Bearer <reporter_id>.<secret>` over verified TLS (optional `--ca`), write-only and bound to their reporter ID
+  and team; rotation every 30 days with a 10-minute overlap; revocation on the next request (events stay
+  queued, `hooks.js status` says re-enrollment is needed). Awaiting review; not committed.
+- Step 7e executed (EXP-4.16): migration 0007 (session owners, sharing level per member and team, audit log);
+  owner name and device label on cards; "nothing" hides a member's sessions from everyone else on every read
+  route; a session accepts events from its owner only; security actions audited in the action's transaction, kept
+  one year; limits of 600 events and 4 heartbeats a minute per reporter and 120 requests a minute per sign-in
+  (429). Awaiting review; not committed. Next: 7f.
+- Step 7f executed (EXP-4.17): live end-to-end run (two teams, three users, TLS, real Claude Code and Codex, mid-run
+  revocation, cross-team attempts) 20/20. Security review: PASS WITH CONDITIONS, four Medium findings (F1 lockout
+  bypass, F2 unlimited password hashing, F3 member removal, F4 queue not tied to a team) and four Low, none fixed.
+  Not committed.
+- Review findings F1–F8 fixed (EXP-4.18), each with a regression test: atomic lockout, bounded password hashing,
+  member removal, events tied to an enrollment, equal names shown with the login, no secret lost with a lost answer,
+  deletion of ended access, admin command role check. Awaiting review; not committed. Next: checkpoint 8
+  (retention and Docker).
+
+- Stages 4.3 and 4.4, the V1 audit and checkpoints 1–7 committed locally in one commit at the user's request (2026-12-21);
+  the "not committed" notes above describe the state when each entry was written. Not pushed.
+
 ## Next step
-External review of Stage 4.2 and P-020. No further stage is approved.
+External review of Stages 4.2–4.4 and checkpoints 1–7. Checkpoint 8 (retention and Docker) is proposed, not approved.

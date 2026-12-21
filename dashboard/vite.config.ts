@@ -26,6 +26,8 @@ export default defineConfig({
   preview: { host: '127.0.0.1', port: 4173, strictPort: true },
   test: {
     environment: 'jsdom',
+    // A fixed zone with a non-whole-hour offset, so date and zone formatting is deterministic.
+    env: { TZ: 'Asia/Kolkata' },
     include: ['src/**/*.test.{ts,tsx}', 'proxy/**/*.test.ts'],
   },
 });

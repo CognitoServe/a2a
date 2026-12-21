@@ -108,7 +108,16 @@ export type OpenQueueResult = { readonly ok: true; readonly queue: EventQueue } 
 const UUID_V4 = '[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 const EVENT_ID = new RegExp(`^${UUID_V4}$`);
 const RECORD_NAME = new RegExp(`^(\\d{8}T\\d{9}Z)_(${UUID_V4})\\.json$`);
-const QUEUE_DIRECTORY = 'queue';
+export const QUEUE_DIRECTORY = 'queue';
+
+/** Whether the queue under `root` holds events; true when that cannot be told. Reads names only, changes nothing. */
+export function hasQueuedEvents(root: string): boolean {
+  try {
+    return readdirSync(join(root, QUEUE_DIRECTORY, 'records')).length > 0;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code !== 'ENOENT';
+  }
+}
 const SUBDIRECTORIES = ['records', 'tmp', 'quarantine'] as const;
 const STAGING_PREFIX = '.queue.staging-';
 

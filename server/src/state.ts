@@ -4,8 +4,8 @@
  * Determinism: a session's status is a pure function of the *set* of its events. Events are deduplicated by
  * `event_id` and folded in one total order — `observed_at`, then lifecycle rank (for events in the same
  * millisecond), then `event_id` — so the result never depends on delivery order, batching or retries.
- * Recovery after a restart is therefore a recomputation from the persisted history (`loadSessionStates`); no
- * derived state is stored.
+ * Recovery after a restart is therefore a recomputation from the persisted history (`loadSessionStates`). The
+ * session index (`session-index.ts`, D-034) stores the result per session as a cache rebuilt from the events.
  *
  * Transition rules (`next`), with the reasoning for the ambiguous cases in docs/ARCHITECTURE.md ("State
  * engine"):
@@ -80,6 +80,34 @@ export function next(current: Current, event: EventType): SessionStatus | undefi
   }
 }
 
+/**
+ * Facts about where an event sits in the observed history (Stage V1 checkpoint 2). Derived from the same fold
+ * as the status; nothing is inferred about activity that was not observed.
+ * - `start_missing`: the session's first event, and no `session_start` was observed at all.
+ * - `prompt_missing`: a turn ended (`agent_stop` / `agent_turn_failure`) with no `prompt_submit` observed
+ *   since the previous turn ended: that turn's start was not observed.
+ * - `after_turn`: a tool event or permission request while no turn is observed in progress (Your turn, Failed):
+ *   a late event of the finished turn, or part of a turn whose start was not observed (EXP-4.7). Ignored for the
+ *   status (rule 1).
+ * - `after_end`: an event after `session_end` other than a resuming `session_start`; ignored for the status.
+ */
+export const HISTORY_NOTES = ['start_missing', 'prompt_missing', 'after_turn', 'after_end'] as const;
+export type HistoryNote = (typeof HISTORY_NOTES)[number];
+
+export function historyNote(current: Current, event: EventType, startObserved: boolean): HistoryNote | null {
+  if (current === 'none') {
+    return event === 'session_start' || startObserved ? null : 'start_missing';
+  }
+  if (current === 'ended') {
+    return event === 'session_start' ? null : 'after_end';
+  }
+  if (current === 'your_turn' || current === 'failed') {
+    if (event === 'agent_stop' || event === 'agent_turn_failure') return 'prompt_missing';
+    if (event !== 'session_start' && event !== 'prompt_submit' && event !== 'session_end') return 'after_turn';
+  }
+  return null;
+}
+
 export interface SessionState {
   readonly session_ref: string;
   readonly provider: NormalizedEvent['provider'];
@@ -96,6 +124,39 @@ export interface SessionState {
   readonly duplicates: number;
   /** The session has no `session_start` (missed or not yet delivered). */
   readonly start_missing: boolean;
+}
+
+/** What the status API needs of a session's state (also what the session index stores). */
+export type SessionSummary = Pick<SessionState, 'session_ref' | 'provider' | 'status' | 'status_since' | 'last_event_at' | 'events' | 'start_missing'>;
+
+/**
+ * Applies `ordered` events (engine order, all later than every event already in `summary`) to a summary: the
+ * same fold as `deriveSessionStates`, continued.
+ */
+export function continueSummary(summary: SessionSummary, ordered: readonly NormalizedEvent[]): SessionSummary {
+  let status: SessionStatus = summary.status;
+  let since = summary.status_since;
+  for (const event of ordered) {
+    const changed = next(status, event.event_type);
+    if (changed !== undefined) {
+      status = changed;
+      since = event.observed_at;
+    }
+  }
+  const last = ordered[ordered.length - 1];
+  return {
+    ...summary,
+    status,
+    status_since: since,
+    last_event_at: last?.observed_at ?? summary.last_event_at,
+    events: summary.events + ordered.length,
+    start_missing: summary.start_missing && !ordered.some((event) => event.event_type === 'session_start'),
+  };
+}
+
+/** A database handle: a pool or a client inside a transaction. */
+export interface Queryable {
+  query<R extends pg.QueryResultRow>(text: string, values?: unknown[]): Promise<pg.QueryResult<R>>;
 }
 
 /** Total order on events: time, then lifecycle rank, then event ID. */
@@ -161,44 +222,53 @@ export function deriveSessionStates(events: readonly NormalizedEvent[]): Session
   return states;
 }
 
+/** A stored event: the normalized event plus the server's receipt time (`received_at`, server clock, UTC). */
+export interface StoredEvent extends NormalizedEvent {
+  readonly received_at: string;
+}
+
 const SELECT_EVENTS = `SELECT event_id::text AS event_id, schema_version, provider, session_ref, event_type,
-  to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS observed_at
+  to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS observed_at,
+  to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS received_at
   FROM events`;
 
-/** Reads stored events: all, or those of the given `session_ref` values. Throws on database failure. */
-export async function loadEvents(pool: pg.Pool, sessionRefs?: readonly string[]): Promise<NormalizedEvent[]> {
+/**
+ * Reads the stored events of `teamIds`: all, or those of the given `session_ref` values. Run inside a
+ * transaction scoped to the same teams (`withTeams`). Throws on database failure.
+ */
+export async function loadEvents(db: Queryable, teamIds: readonly string[], sessionRefs?: readonly string[]): Promise<StoredEvent[]> {
   const result =
     sessionRefs === undefined
-      ? await pool.query<NormalizedEvent>(SELECT_EVENTS)
-      : await pool.query<NormalizedEvent>(`${SELECT_EVENTS} WHERE session_ref = ANY($1::text[])`, [sessionRefs]);
+      ? await db.query<StoredEvent>(`${SELECT_EVENTS} WHERE team_id = ANY($1::uuid[])`, [teamIds])
+      : await db.query<StoredEvent>(`${SELECT_EVENTS} WHERE team_id = ANY($1::uuid[]) AND session_ref = ANY($2::text[])`, [teamIds, sessionRefs]);
   return result.rows;
 }
 
-/**
- * Derives session states from the persisted event history: all sessions, or the given `session_ref` values.
- * Throws on database failure (map with `classifyDatabaseError`).
- */
-export async function loadSessionStates(pool: pg.Pool, sessionRefs?: readonly string[]): Promise<SessionState[]> {
-  return deriveSessionStates(await loadEvents(pool, sessionRefs));
+/** Derives session states from the persisted events of `teamIds`: all sessions, or the given `session_ref` values. */
+export async function loadSessionStates(db: Queryable, teamIds: readonly string[], sessionRefs?: readonly string[]): Promise<SessionState[]> {
+  return deriveSessionStates(await loadEvents(db, teamIds, sessionRefs));
 }
 
-export interface TimelineEntry {
-  readonly event: NormalizedEvent;
+export interface TimelineEntry<T extends NormalizedEvent = NormalizedEvent> {
+  readonly event: T;
   /** The session's status after this event (equal to the previous one when the event changed nothing). */
   readonly status_after: SessionStatus;
+  readonly note: HistoryNote | null;
 }
 
 /** One session's distinct events in engine order, each with the status it left the session in. */
-export function sessionTimeline(events: readonly NormalizedEvent[]): TimelineEntry[] {
-  const distinct = new Map<string, NormalizedEvent>();
+export function sessionTimeline<T extends NormalizedEvent>(events: readonly T[]): TimelineEntry<T>[] {
+  const distinct = new Map<string, T>();
   for (const event of events) {
     if (!distinct.has(event.event_id)) {
       distinct.set(event.event_id, event);
     }
   }
+  const startObserved = [...distinct.values()].some((event) => event.event_type === 'session_start');
   let current: Current = 'none';
   return [...distinct.values()].sort(compareEvents).map((event) => {
+    const note = historyNote(current, event.event_type, startObserved);
     current = next(current, event.event_type) ?? current;
-    return { event, status_after: current === 'none' ? 'your_turn' : current };
+    return { event, status_after: current === 'none' ? 'your_turn' : current, note };
   });
 }

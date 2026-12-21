@@ -1,13 +1,15 @@
 /**
  * Status API client over the local dashboard proxy (Stage 4.2). Calls same-origin `/api/v1/...` URLs only;
  * the proxy adds the development token on the server side, so this code never sees, stores or sends it.
- * No credentials, cookies or browser caching are used.
+ * No browser caching is used. In team mode the browser adds the same-origin login cookie (D-037 step 7c);
+ * this code never reads or sends a credential itself.
  */
 
-import type { ApiErrorCode, ApiResult, EventList, SessionDetail, SessionList, SessionQuery, StatusApi } from './types.ts';
+import type { ApiErrorCode, ApiResult, EventList, EventType, SessionDetail, SessionList, SessionQuery, StatusApi } from './types.ts';
 
 const KNOWN_ERRORS: ReadonlySet<string> = new Set<ApiErrorCode>([
   'unauthorized',
+  'rate_limited',
   'not_found',
   'invalid_query',
   'invalid_cursor',
@@ -33,7 +35,7 @@ export function createHttpApi(options: { readonly baseUrl?: string; readonly fet
   async function get<T>(path: string, valid: (value: unknown) => value is T): Promise<ApiResult<T>> {
     let response: Response;
     try {
-      response = await doFetch(`${base}${path}`, { method: 'GET', credentials: 'omit', cache: 'no-store', headers: { accept: 'application/json' } });
+      response = await doFetch(`${base}${path}`, { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } });
     } catch {
       return { ok: false, kind: 'disconnected', reason: 'proxy' };
     }
@@ -58,13 +60,20 @@ export function createHttpApi(options: { readonly baseUrl?: string; readonly fet
       const params = new URLSearchParams();
       if (query.provider !== undefined) params.set('provider', query.provider);
       if (query.status !== undefined) params.set('status', query.status);
+      if (query.ref !== undefined) params.set('ref', query.ref);
+      if (query.active_from !== undefined) params.set('active_from', query.active_from);
       if (query.limit !== undefined) params.set('limit', String(query.limit));
       if (query.cursor !== undefined) params.set('cursor', query.cursor);
       const text = params.toString();
       return get(`/api/v1/sessions${text === '' ? '' : `?${text}`}`, SHAPES.list);
     },
     getSession: (sessionRef: string) => get(`/api/v1/sessions/${encodeURIComponent(sessionRef)}`, SHAPES.detail),
-    listEvents: (sessionRef: string, cursor?: string) =>
-      get(`/api/v1/sessions/${encodeURIComponent(sessionRef)}/events${cursor === undefined ? '' : `?cursor=${encodeURIComponent(cursor)}`}`, SHAPES.events),
+    listEvents(sessionRef: string, cursor?: string, eventType?: EventType) {
+      const params = new URLSearchParams();
+      if (eventType !== undefined) params.set('event_type', eventType);
+      if (cursor !== undefined) params.set('cursor', cursor);
+      const text = params.toString();
+      return get(`/api/v1/sessions/${encodeURIComponent(sessionRef)}/events${text === '' ? '' : `?${text}`}`, SHAPES.events);
+    },
   };
 }

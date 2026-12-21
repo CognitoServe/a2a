@@ -30,7 +30,7 @@ before(async () => {
   cluster = await createCluster();
   databaseUrl = await cluster.createDatabase();
   const pool = createPool(databaseUrl);
-  assert.deepEqual(await migrate(pool), { ok: true, applied: [1] });
+  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7] });
   shared = buildApp({ devToken: TOKEN, pool });
 });
 
@@ -103,7 +103,7 @@ describe('POST /v1/events: invalid event schemas', () => {
     ['an unknown field', event({ prompt: 'x' }), [{ code: 'unknown_field' }]],
     ['a missing field', (({ observed_at: _, ...rest }) => rest)(event()), [{ code: 'missing_field', field: 'observed_at' }]],
     ['a wrong schema version', event({ schema_version: 2 }), [{ code: 'invalid_value', field: 'schema_version' }]],
-    ['an unknown provider', event({ provider: 'codex' }), [{ code: 'invalid_value', field: 'provider' }]],
+    ['an unknown provider', event({ provider: 'openai-codex' }), [{ code: 'invalid_value', field: 'provider' }]],
     ['an unsupported event type', event({ event_type: 'notification' }), [{ code: 'unsupported_event_type', field: 'event_type' }]],
     ['a raw session ID as session_ref', event({ session_ref: randomUUID() }), [{ code: 'invalid_value', field: 'session_ref' }]],
     ['a non-UUID event_id', event({ event_id: 'abc' }), [{ code: 'invalid_value', field: 'event_id' }]],

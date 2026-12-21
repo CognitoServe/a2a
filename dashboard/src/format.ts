@@ -1,6 +1,6 @@
 /** Display names, descriptions, colours and time formatting. */
 
-import type { ApiErrorCode, EventType, Provider, SessionStatus } from './api/types.ts';
+import type { ApiErrorCode, EventType, HistoryNote, Provider, SessionStatus } from './api/types.ts';
 
 export const STATUS_LABEL: Readonly<Record<SessionStatus, string>> = {
   needs_approval: 'Needs approval',
@@ -20,7 +20,7 @@ export const STATUS_DESCRIPTION: Readonly<Record<SessionStatus, string>> = {
   needs_approval: 'Waiting for a permission decision.',
   your_turn: 'Finished responding. This does not mean the task succeeded.',
   failed: 'The agent turn ended with an error.',
-  lost_contact: 'Reporter connectivity lost. Not reported until reporter heartbeats exist.',
+  lost_contact: 'No heartbeat or event from its reporter for 90 seconds or more. The agent may still be running; this is not Ended.',
   ended: 'Session closed.',
 };
 
@@ -34,7 +34,7 @@ export const STATUS_TONE: Readonly<Record<SessionStatus, { readonly dot: string;
   ended: { dot: 'bg-zinc-500', text: 'text-zinc-400', accent: 'border-l-transparent' },
 };
 
-export const PROVIDER_LABEL: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code' };
+export const PROVIDER_LABEL: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
 
 export const EVENT_LABEL: Readonly<Record<EventType, string>> = {
   session_start: 'Session started',
@@ -49,6 +49,7 @@ export const EVENT_LABEL: Readonly<Record<EventType, string>> = {
 };
 
 export const ERROR_MESSAGE: Readonly<Record<ApiErrorCode, string>> = {
+  rate_limited: 'Too many requests from this sign-in',
   unauthorized: 'The server rejected the dashboard’s credentials.',
   not_found: 'The session was not found.',
   invalid_query: 'The server rejected the request.',
@@ -74,6 +75,62 @@ export const elapsedSince = (iso: string, now: number) => formatDuration(now - D
 
 /** Local wall-clock time with seconds, 24-hour. */
 export const formatClock = (iso: string) => new Date(iso).toLocaleTimeString('en-GB', { hour12: false });
+
+const pad = (n: number) => String(n).padStart(2, '0');
+
+/** Local calendar date, `YYYY-MM-DD`. */
+export function formatDate(iso: string): string {
+  const d = new Date(iso);
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+/** The local zone's offset at that instant, `UTC+05:30` / `UTC-08:00` / `UTC`. */
+export function zoneLabel(iso: string): string {
+  const minutes = -new Date(iso).getTimezoneOffset();
+  if (minutes === 0) return 'UTC';
+  const abs = Math.abs(minutes);
+  return `UTC${minutes > 0 ? '+' : '-'}${pad(Math.floor(abs / 60))}:${pad(abs % 60)}`;
+}
+
+/** `2026-12-20 15:10:00 UTC+05:30`: local date and time with the zone, for single timestamps. */
+export const formatDateTime = (iso: string) => `${formatDate(iso)} ${formatClock(iso)} ${zoneLabel(iso)}`;
+
+/** History notes: what is known to be missing or was ignored. Never a claim about unobserved activity. */
+export const NOTE_LABEL: Readonly<Record<HistoryNote, string>> = {
+  start_missing: 'Earlier events were not observed',
+  prompt_missing: 'The start of this turn was not observed',
+  after_turn: 'Not within an observed turn; status unchanged',
+  after_end: 'Arrived after the session ended; status unchanged',
+};
+
+/** Contact gaps as timeline markers: when the reporter was last heard, and when it was heard again. */
+export interface ContactMarker {
+  readonly at: string;
+  readonly text: string;
+}
+
+export function contactMarkers(gaps: readonly { lost_at: string; restored_at: string | null }[]): ContactMarker[] {
+  const markers: ContactMarker[] = [];
+  for (const gap of gaps) {
+    markers.push({ at: gap.lost_at, text: gap.restored_at === null ? 'Contact lost: nothing heard from the reporter since' : 'Contact lost: nothing heard from the reporter after this' });
+    if (gap.restored_at !== null) {
+      markers.push({ at: gap.restored_at, text: `Contact restored after ${formatDuration(Date.parse(gap.restored_at) - Date.parse(gap.lost_at))}` });
+    }
+  }
+  return markers.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
+}
+
+/** Gaps between consecutive events this long are shown; they state only that nothing was observed. */
+export const SILENCE_MS = 10 * 60_000;
+
+/** Delivery delays shown in the timeline; shorter ones are normal hook and delivery latency. */
+export const LATE_RECEIPT_MS = 10_000;
+
+/** How much later than observed the server received the event, if notably late. */
+export function receiptDelay(event: { readonly observed_at: string; readonly received_at: string }): number | undefined {
+  const delay = Date.parse(event.received_at) - Date.parse(event.observed_at);
+  return delay >= LATE_RECEIPT_MS ? delay : undefined;
+}
 
 /** `a3f9c2b1…e81b` */
 export const shortRef = (ref: string) => `${ref.slice(0, 8)}…${ref.slice(-4)}`;

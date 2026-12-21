@@ -27,14 +27,18 @@ describe('requests', () => {
     await api.listSessions({ provider: 'claude-code', status: 'working', limit: 200, cursor: 'a b&c' });
     await api.getSession(REF);
     await api.listEvents(REF, 'x/y');
+    await api.listSessions({ ref: 'abcd', active_from: '2026-12-20T10:00:00.000Z' });
+    await api.listEvents(REF, undefined, 'tool_use_end');
     expect(calls.map((c) => c.url)).toEqual([
       '/api/v1/sessions',
       '/api/v1/sessions?provider=claude-code&status=working&limit=200&cursor=a+b%26c',
       `/api/v1/sessions/${REF}`,
       `/api/v1/sessions/${REF}/events?cursor=x%2Fy`,
+      '/api/v1/sessions?ref=abcd&active_from=2026-12-20T10%3A00%3A00.000Z',
+      `/api/v1/sessions/${REF}/events?event_type=tool_use_end`,
     ]);
     for (const { init } of calls) {
-      expect(init?.credentials).toBe('omit');
+      expect(init?.credentials).toBe('same-origin');
       expect(init?.cache).toBe('no-store');
       expect(init?.method).toBe('GET');
       expect(Object.keys((init?.headers as Record<string, string>) ?? {})).toEqual(['accept']);

@@ -53,10 +53,18 @@ async function rows(url: string, sql: string): Promise<Record<string, unknown>[]
 describe('migrate', () => {
   it('applies the bundled migrations to an empty database once, recording version and checksum', async () => {
     const url = await cluster.createDatabase();
-    assert.deepEqual(await withPool(url, migrate), { ok: true, applied: [1] });
+    assert.deepEqual(await withPool(url, migrate), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7] });
     assert.deepEqual(await withPool(url, migrate), { ok: true, applied: [] });
     const recorded = await rows(url, 'SELECT version, name, length(checksum) AS n FROM schema_migrations');
-    assert.deepEqual(recorded, [{ version: 1, name: 'create_events', n: 64 }]);
+    assert.deepEqual(recorded, [
+      { version: 1, name: 'create_events', n: 64 },
+      { version: 2, name: 'reporter_contact', n: 64 },
+      { version: 3, name: 'session_index', n: 64 },
+      { version: 4, name: 'teams', n: 64 },
+      { version: 5, name: 'accounts', n: 64 },
+      { version: 6, name: 'reporter_credentials', n: 64 },
+      { version: 7, name: 'sharing_audit', n: 64 },
+    ]);
     assert.equal((await rows(url, "SELECT to_regclass('events') IS NOT NULL AS t"))[0]?.['t'], true);
   });
 
@@ -64,13 +72,13 @@ describe('migrate', () => {
     const url = await cluster.createDatabase();
     const results = await Promise.all(Array.from({ length: 5 }, () => withPool(url, migrate)));
     assert.ok(results.every((r) => r.ok));
-    assert.deepEqual(results.flatMap((r) => (r.ok ? r.applied : [])), [1]);
-    assert.deepEqual(await rows(url, 'SELECT count(*)::int AS n FROM schema_migrations'), [{ n: 1 }]);
+    assert.deepEqual(results.flatMap((r) => (r.ok ? r.applied : [])), [1, 2, 3, 4, 5, 6, 7]);
+    assert.deepEqual(await rows(url, 'SELECT count(*)::int AS n FROM schema_migrations'), [{ n: 7 }]);
   });
 
   it('accepts the same migration with CRLF line endings (Windows checkout)', async () => {
     const url = await cluster.createDatabase();
-    await withPool(url, migrate);
+    await withPool(url, async (pool) => migrate(pool, await dir({ '0001_create_events.sql': await readFile(FIRST, 'utf8') })));
     const crlf = (await readFile(FIRST, 'utf8')).replace(/\r?\n/g, '\r\n');
     assert.deepEqual(await withPool(url, (pool) => dir({ '0001_create_events.sql': crlf }).then((d) => migrate(pool, d))), { ok: true, applied: [] });
   });

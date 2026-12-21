@@ -6,7 +6,7 @@
  * the same instants). Scenarios reproduce the other UI states.
  */
 
-import type { ApiResult, EventList, SessionDetail, SessionList, SessionQuery, SessionView, StatusApi, TimelineEvent } from '../api/types.ts';
+import type { ApiResult, ContactGap, EventList, EventType, SessionDetail, SessionList, SessionQuery, SessionView, StatusApi, TimelineEvent } from '../api/types.ts';
 import responses from './responses.json';
 
 export const SCENARIOS = ['fixtures', 'loading', 'empty', 'disconnected', 'error'] as const;
@@ -16,6 +16,7 @@ export interface FixtureData {
   readonly reference_time: string;
   readonly sessions: readonly SessionView[];
   readonly timelines: Readonly<Record<string, readonly TimelineEvent[]>>;
+  readonly contact_gaps: Readonly<Record<string, readonly ContactGap[]>>;
 }
 
 export interface FixtureApiOptions {
@@ -42,7 +43,7 @@ export function createFixtureApi(options: FixtureApiOptions = {}): StatusApi {
   const now = options.now ?? Date.now;
   const offset = now() - Date.parse(data.reference_time);
   const shift = (time: string) => new Date(Date.parse(time) + offset).toISOString();
-  const shiftSession = (s: SessionView): SessionView => ({ ...s, status_since: shift(s.status_since), last_event_at: shift(s.last_event_at) });
+  const shiftSession = (s: SessionView): SessionView => ({ ...s, status_since: shift(s.status_since), last_event_at: shift(s.last_event_at), last_seen_at: shift(s.last_seen_at) });
 
   async function answer<T>(produce: () => ApiResult<T>): Promise<ApiResult<T>> {
     if (scenario === 'loading') {
@@ -70,7 +71,13 @@ export function createFixtureApi(options: FixtureApiOptions = {}): StatusApi {
         if (start === undefined || !Number.isInteger(limit) || limit < 1 || limit > 200) {
           return { ok: false, kind: 'error', status: 400, code: start === undefined ? 'invalid_cursor' : 'invalid_query' };
         }
-        const matching = sessions().filter((s) => (query.provider === undefined || s.provider === query.provider) && (query.status === undefined || s.status === query.status));
+        const matching = sessions().filter(
+          (s) =>
+            (query.provider === undefined || s.provider === query.provider) &&
+            (query.status === undefined || s.status === query.status) &&
+            (query.ref === undefined || s.session_ref.startsWith(query.ref)) &&
+            (query.active_from === undefined || shiftSession(s).last_event_at >= query.active_from),
+        );
         const page = matching.slice(start, start + limit);
         return { ok: true, data: { sessions: page.map(shiftSession), next_cursor: start + limit < matching.length ? cursorFor(start + limit) : null } };
       }),
@@ -79,20 +86,26 @@ export function createFixtureApi(options: FixtureApiOptions = {}): StatusApi {
         const session = sessions().find((s) => s.session_ref === sessionRef);
         return session === undefined ? { ok: false, kind: 'error', status: 404, code: 'not_found' } : { ok: true, data: { session: shiftSession(session) } };
       }),
-    listEvents: (sessionRef: string, cursor?: string) =>
+    listEvents: (sessionRef: string, cursor?: string, eventType?: EventType) =>
       answer<EventList>(() => {
-        const timeline = sessions().some((s) => s.session_ref === sessionRef) ? data.timelines[sessionRef] : undefined;
+        const full = sessions().some((s) => s.session_ref === sessionRef) ? data.timelines[sessionRef] : undefined;
+        const timeline = eventType === undefined ? full : full?.filter((e) => e.event_type === eventType);
         const start = indexOf(cursor);
-        if (timeline === undefined || timeline.length === 0) {
+        if (full === undefined || timeline === undefined || full.length === 0) {
           return { ok: false, kind: 'error', status: 404, code: 'not_found' };
         }
         if (start === undefined) {
           return { ok: false, kind: 'error', status: 400, code: 'invalid_cursor' };
         }
-        const page = timeline.slice(start, start + EVENT_PAGE_SIZE).map((e) => ({ ...e, observed_at: shift(e.observed_at) }));
+        const page = timeline.slice(start, start + EVENT_PAGE_SIZE).map((e) => ({ ...e, observed_at: shift(e.observed_at), received_at: shift(e.received_at) }));
         return {
           ok: true,
-          data: { session_ref: sessionRef, events: page, next_cursor: start + EVENT_PAGE_SIZE < timeline.length ? cursorFor(start + EVENT_PAGE_SIZE) : null },
+          data: {
+            session_ref: sessionRef,
+            events: page,
+            next_cursor: start + EVENT_PAGE_SIZE < timeline.length ? cursorFor(start + EVENT_PAGE_SIZE) : null,
+            contact_gaps: (data.contact_gaps[sessionRef] ?? []).map((g) => ({ lost_at: shift(g.lost_at), restored_at: g.restored_at === null ? null : shift(g.restored_at) })),
+          },
         };
       }),
   };

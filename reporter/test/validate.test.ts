@@ -122,7 +122,7 @@ describe('invalid field types and values', () => {
     ['event_id', '3F1C2A4E-9B7D-4C1E-8A2B-6D5E4F3A2B1C'], // uppercase
     ['event_id', '3f1c2a4e-9b7d-1c1e-8a2b-6d5e4f3a2b1c'], // version 1
     ['event_id', ` ${VALID.event_id}`],
-    ['provider', 'codex'],
+    ['provider', 'openai-codex'],
     ['provider', 'Claude Code'],
     ['provider', 1],
     ['provider', null],

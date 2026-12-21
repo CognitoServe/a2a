@@ -7,10 +7,10 @@ export function Sidebar({ sessions }: { sessions: Loadable<unknown> }) {
     sessions.state === 'ready'
       ? { dot: 'bg-emerald-400', label: 'Connected', detail: `Updated ${formatClock(new Date(sessions.updatedAt).toISOString())}` }
       : sessions.state === 'loading'
-        ? { dot: 'bg-zinc-500', label: 'Connecting…', detail: 'Refreshes every 2 seconds' }
+        ? { dot: 'bg-zinc-500', label: 'Connecting…', detail: 'Refreshes automatically' }
         : sessions.failure.kind === 'disconnected'
-          ? { dot: 'bg-red-400', label: 'Disconnected', detail: 'Retrying every 2 seconds' }
-          : { dot: 'bg-amber-400', label: sessions.failure.code === 'unauthorized' ? 'Not authorized' : 'Server error', detail: 'Retrying every 2 seconds' };
+          ? { dot: 'bg-red-400', label: 'Disconnected', detail: 'Retrying automatically' }
+          : { dot: 'bg-amber-400', label: sessions.failure.code === 'unauthorized' ? 'Not authorized' : 'Server error', detail: 'Retrying automatically' };
   return (
     <aside className="flex w-56 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950">
       <div className="px-4 py-4">

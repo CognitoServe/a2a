@@ -23,6 +23,12 @@ export function SessionCard({ session, now, selected, onSelect }: { session: Ses
         <span className="font-mono text-sm text-zinc-200">{shortRef(session.session_ref)}</span>
         <span className="text-xs text-zinc-400">{PROVIDER_LABEL[session.provider]}</span>
       </div>
+      {session.owner !== null && (
+        <div className="mt-1 truncate text-xs text-zinc-300">
+          {session.owner}
+          {session.device !== null && <span className="text-zinc-500"> · {session.device}</span>}
+        </div>
+      )}
       <div className="mt-1.5 flex items-center gap-3 text-xs text-zinc-500">
         <span className="tabular-nums">Last event {elapsedSince(session.last_event_at, now)} ago</span>
         <span className="tabular-nums">{session.event_count} events</span>

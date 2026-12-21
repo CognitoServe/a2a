@@ -19,11 +19,18 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type pg from 'pg';
 
+import { later, loadReporterGaps, loadReporterSeen, lastContacts, recordContact, sessionGaps, withContact } from './contact.js';
+import { loadIndexedSessions, type IndexFilter } from './session-index.js';
+import type { Transport } from './config.js';
 import { classifyDatabaseError } from './db.js';
+import { LOCAL_SCOPE, withTeams, type Scope } from './scope.js';
 import { validateEvent, type NormalizedEvent, type ValidationError } from './schema.js';
 import { eventPage, isSessionRef, parseEventPageQuery, parseSessionListQuery, sessionPage, sessionView } from './sessions.js';
-import { deriveSessionStates, loadEvents, sessionTimeline } from './state.js';
+import { deriveSessionStates, loadEvents, sessionTimeline, type Queryable } from './state.js';
 import { isStorable, storeEvents, type StoreOutcome } from './store.js';
+import { registerWeb, type WebOptions } from './web.js';
+import { createRateLimiter, EVENTS_PER_MINUTE, HEARTBEATS_PER_MINUTE, RateLimitedError } from './rate-limit.js';
+import { resolveReporter } from './reporter-credentials.js';
 
 /** Maximum request body: 1 MiB. */
 export const MAX_BODY_BYTES = 1024 * 1024;
@@ -31,21 +38,43 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 export const MAX_BATCH_EVENTS = 1_000;
 
 export interface AppOptions {
-  /** The development token clients must present as `Authorization: Bearer <token>`. */
-  readonly devToken: string;
+  /**
+   * The development token clients must present as `Authorization: Bearer <token>`. Absent in team mode: until
+   * reporter and user credentials exist (D-037 steps 7c, 7d) every authenticated route answers 401.
+   */
+  readonly devToken: string | undefined;
+  /**
+   * Maps a bearer credential to the teams it may read and write (D-037 step 7b). Default: the development token
+   * reads and writes the local team. Steps 7c and 7d supply user sessions and reporter credentials here.
+   */
+  readonly resolveBearer?: (credential: string) => Scope | undefined | Promise<Scope | undefined>;
+  /** How clients reach the server (`config.ts`); default plain loopback HTTP. */
+  readonly transport?: Transport;
+  /**
+   * Team mode's web surface (D-037 step 7c): sign-in routes, login-session cookies for the read API, security
+   * headers, and the dashboard on the same origin, where `/api/v1/...` is the API. Absent in development mode.
+   */
+  readonly web?: Omit<WebOptions, 'pool'>;
   /** Event storage. The application owns it: closing the application ends the pool. */
   readonly pool: pg.Pool;
   readonly maxBodyBytes?: number;
   readonly maxBatchEvents?: number;
+  /** Clock for Lost contact (ms); defaults to `Date.now`. */
+  readonly now?: () => number;
 }
 
 export type ErrorCode =
   | 'unauthorized'
+  | 'forbidden'
+  | 'rate_limited'
+  | 'untrusted_peer'
+  | 'insecure_transport'
   | 'not_found'
   | 'payload_too_large'
   | 'unsupported_media_type'
   | 'malformed_request'
   | 'malformed_batch'
+  | 'malformed_heartbeat'
   | 'empty_batch'
   | 'batch_too_large'
   | 'invalid_query'
@@ -55,7 +84,7 @@ export type ErrorCode =
   | 'internal_error';
 
 /** Rejection codes: the shared validator's, plus a stored event with the same `event_id` and other content. */
-export type RejectionError = ValidationError | { readonly code: 'conflicting_event_id' };
+export type RejectionError = ValidationError | { readonly code: 'conflicting_event_id' | 'foreign_session' };
 
 export type EventResult =
   /** Stored by this request. */
@@ -80,10 +109,17 @@ const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').dig
 
 export function buildApp(options: AppOptions): FastifyInstance {
   const maxBatch = options.maxBatchEvents ?? MAX_BATCH_EVENTS;
-  const expected = sha256(options.devToken);
+  const expected = options.devToken === undefined ? undefined : sha256(options.devToken);
+  const transport = options.transport ?? { kind: 'plain' };
 
   const app = Fastify({
     logger: false,
+    // TLS 1.2 or newer; certificate and key were checked by `loadConfig`.
+    ...(transport.kind === 'tls' ? { https: { cert: transport.cert, key: transport.key, minVersion: 'TLSv1.2' as const } } : {}),
+    // Forwarded headers are believed only from the configured proxy.
+    ...(transport.kind === 'proxy' ? { trustProxy: transport.proxy } : {}),
+    // The dashboard calls `/api/v1/...` (as through the development proxy); in team mode that is the API itself.
+    ...(options.web === undefined ? {} : { rewriteUrl: (req: { url?: string | undefined }) => (req.url?.startsWith('/api/v1/') ? req.url.slice(4) : (req.url ?? '/')) }),
     bodyLimit: options.maxBodyBytes ?? MAX_BODY_BYTES,
     onProtoPoisoning: 'error',
     onConstructorPoisoning: 'error',
@@ -114,8 +150,25 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   const fail = (reply: FastifyReply, status: number, error: ErrorCode) => reply.code(status).send({ error });
 
+  if (transport.kind === 'proxy') {
+    // Only the proxy may connect, and only for requests it received over HTTPS.
+    const proxy = transport.proxy.toLowerCase();
+    app.addHook('onRequest', async (request, reply) => {
+      const peer = (request.socket.remoteAddress ?? '').toLowerCase().replace(/^::ffff:(?=\d+\.)/, '');
+      if (peer !== proxy) {
+        return fail(reply, 403, 'untrusted_peer');
+      }
+      if (request.headers['x-forwarded-proto'] !== 'https') {
+        return fail(reply, 403, 'insecure_transport');
+      }
+    });
+  }
+
   app.addHook('onSend', async (_request, reply) => {
     reply.header('cache-control', 'no-store');
+    if (transport.kind !== 'plain') {
+      reply.header('strict-transport-security', 'max-age=31536000');
+    }
     if (closing) {
       reply.header('connection', 'close');
     }
@@ -136,24 +189,93 @@ export function buildApp(options: AppOptions): FastifyInstance {
   });
 
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, 'not_found'));
+  const web = options.web === undefined ? undefined : registerWeb(app, { ...options.web, pool: options.pool });
 
   app.get('/health', async () => ({ status: 'ok' }));
+
+  // Development: the development token. Team mode: enrolled reporter credentials, read on every request (D-037 7d).
+  const resolveBearer =
+    options.resolveBearer ??
+    (options.web !== undefined
+      ? async (credential: string): Promise<Scope | undefined> => {
+          const reporter = await resolveReporter(options.pool, credential);
+          return reporter === undefined ? undefined : { readTeams: [], writeTeam: reporter.teamId, reporterId: reporter.reporterId, userId: reporter.userId };
+        }
+      : (credential: string) => (expected !== undefined && timingSafeEqual(sha256(credential), expected) ? LOCAL_SCOPE : undefined));
+  /** The authenticated scope of each request; never taken from the request body. */
+  const scopes = new WeakMap<FastifyRequest, Scope>();
+  const readTeams = (request: FastifyRequest) => scopes.get(request)?.readTeams ?? [];
+  const writeTeam = (request: FastifyRequest) => scopes.get(request)?.writeTeam as string;
 
   /** Runs before the body is read, so unauthenticated bodies are never parsed. */
   async function authenticate(request: FastifyRequest, reply: FastifyReply) {
     const header = request.headers.authorization;
     const match = typeof header === 'string' ? /^Bearer ([\x21-\x7e]+)$/i.exec(header) : null;
-    if (match === null || !timingSafeEqual(sha256(match[1] ?? ''), expected)) {
+    let scope: Scope | undefined;
+    try {
+      scope = match === null ? undefined : await resolveBearer(match[1] ?? '');
+    } catch (error) {
+      const code = classifyDatabaseError(error);
+      return fail(reply, code === 'storage_unavailable' ? 503 : 500, code);
+    }
+    if (scope === undefined) {
       reply.header('www-authenticate', 'Bearer');
       return fail(reply, 401, 'unauthorized');
     }
+    scopes.set(request, scope);
+  }
+  /** Write routes need a team to store for (a reporter credential). */
+  async function authenticateWriter(request: FastifyRequest, reply: FastifyReply) {
+    const denied = await authenticate(request, reply);
+    if (denied !== undefined) return denied;
+    if (scopes.get(request)?.writeTeam === undefined) return fail(reply, 403, 'forbidden');
+  }
+  // Limits per enrolled reporter (D-037 §9); development has none. The reporter backs off and keeps its queue.
+  const eventLimiter = createRateLimiter(EVENTS_PER_MINUTE, options.now);
+  const heartbeatLimiter = createRateLimiter(HEARTBEATS_PER_MINUTE, options.now);
+  /** Refuses an exhausted reporter before its body is read; charges one, and the route charges the rest. */
+  const limited = (limiter: typeof eventLimiter) => async (request: FastifyRequest, reply: FastifyReply) => {
+    const reporterId = scopes.get(request)?.reporterId;
+    if (reporterId !== undefined && !limiter.take(reporterId)) return fail(reply, 429, 'rate_limited');
+  };
+  /** Read routes need at least one team to read: a user's login session (team mode) or a bearer credential. */
+  async function authenticateReader(request: FastifyRequest, reply: FastifyReply) {
+    if (web !== undefined && request.headers.authorization === undefined) {
+      let scope: Scope | undefined;
+      try {
+        scope = await web.sessionScope(request);
+      } catch (error) {
+        if (error instanceof RateLimitedError) return fail(reply, 429, 'rate_limited');
+        const code = classifyDatabaseError(error);
+        return fail(reply, code === 'storage_unavailable' ? 503 : 500, code);
+      }
+      if (scope === undefined) return fail(reply, 401, 'unauthorized');
+      scopes.set(request, scope);
+      return readTeams(request).length === 0 ? fail(reply, 403, 'forbidden') : undefined;
+    }
+    const denied = await authenticate(request, reply);
+    if (denied !== undefined) return denied;
+    if (readTeams(request).length === 0) return fail(reply, 403, 'forbidden');
   }
 
-  app.post('/v1/events', { onRequest: authenticate }, async (request, reply) => {
+  app.post('/v1/events', { onRequest: [authenticateWriter, limited(eventLimiter)] }, async (request, reply) => {
     const body: unknown = request.body;
-    if (!isPlainObject(body) || Object.keys(body).length !== 1 || !Object.hasOwn(body, 'events') || !Array.isArray(body['events'])) {
+    const keys = isPlainObject(body) ? Object.keys(body) : [];
+    if (
+      !isPlainObject(body) ||
+      !Array.isArray(body['events']) ||
+      !keys.includes('events') ||
+      keys.some((key) => key !== 'events' && key !== 'reporter_id') ||
+      (Object.hasOwn(body, 'reporter_id') && !isReporterId(body['reporter_id']))
+    ) {
       return fail(reply, 400, 'malformed_batch');
     }
+    const enrolled = scopes.get(request)?.reporterId;
+    // An enrolled reporter speaks only for itself; its contact is recorded even if the body omits the ID.
+    if (enrolled !== undefined && Object.hasOwn(body, 'reporter_id') && body['reporter_id'] !== enrolled) {
+      return fail(reply, 403, 'forbidden');
+    }
+    const reporterId = enrolled ?? (typeof body['reporter_id'] === 'string' ? body['reporter_id'] : undefined);
     const events: unknown[] = body['events'];
     if (events.length === 0) {
       return fail(reply, 400, 'empty_batch');
@@ -161,6 +283,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     if (events.length > maxBatch) {
       return fail(reply, 400, 'batch_too_large');
     }
+    if (enrolled !== undefined) eventLimiter.charge(enrolled, events.length - 1);
     const results: (EventResult | undefined)[] = new Array(events.length);
     // The first occurrence of each event_id is stored; a later one in the same batch follows it if identical.
     const first = new Map<string, { readonly index: number; readonly event: NormalizedEvent }>();
@@ -188,7 +311,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
     let outcomes = new Map<string, StoreOutcome>();
     if (first.size > 0) {
       try {
-        outcomes = await storeEvents(options.pool, [...first.values()].map((entry) => entry.event));
+        outcomes = await storeEvents(options.pool, writeTeam(request), [...first.values()].map((entry) => entry.event), scopes.get(request)?.userId);
       } catch (error) {
         const code = classifyDatabaseError(error);
         return fail(reply, code === 'storage_unavailable' ? 503 : 500, code);
@@ -202,6 +325,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
           return { index, status: 'duplicate', event_id: eventId };
         case 'conflict':
           return { index, status: 'rejected', errors: [{ code: 'conflicting_event_id' }] };
+        case 'foreign':
+          return { index, status: 'rejected', errors: [{ code: 'foreign_session' }] };
         default:
           throw new Error('missing store outcome');
       }
@@ -213,6 +338,16 @@ export function buildApp(options: AppOptions): FastifyInstance {
       results[repeat.index] = resultFor(repeat.index, repeat.of, outcomes.get(repeat.of), true);
     }
     const complete = results.filter((result): result is EventResult => result !== undefined);
+    if (reporterId !== undefined) {
+      // After the events are committed; a failure here makes the reporter resend them (answered as duplicates).
+      const delivered = new Set(complete.flatMap((r) => (r.status === 'rejected' ? [] : [first.get(r.event_id)?.event.session_ref ?? ''])).filter(Boolean));
+      try {
+        await recordContact(options.pool, writeTeam(request), reporterId, [...delivered]);
+      } catch (error) {
+        const code = classifyDatabaseError(error);
+        return fail(reply, code === 'storage_unavailable' ? 503 : 500, code);
+      }
+    }
     const count = (status: EventResult['status']) => complete.filter((result) => result.status === status).length;
     const response: IngestionResponse = {
       stored: true,
@@ -234,15 +369,59 @@ export function buildApp(options: AppOptions): FastifyInstance {
     }
   }
 
-  app.get('/v1/sessions', { onRequest: authenticate }, async (request, reply) => {
+  app.post('/v1/heartbeat', { onRequest: [authenticateWriter, limited(heartbeatLimiter)] }, async (request, reply) => {
+    const body: unknown = request.body;
+    if (!isPlainObject(body) || Object.keys(body).length !== 1 || !isReporterId(body['reporter_id'])) {
+      return fail(reply, 400, 'malformed_heartbeat');
+    }
+    const reporterId = body['reporter_id'];
+    const enrolled = scopes.get(request)?.reporterId;
+    if (enrolled !== undefined && reporterId !== enrolled) {
+      return fail(reply, 403, 'forbidden');
+    }
+    return read(reply, async () => {
+      await recordContact(options.pool, writeTeam(request), reporterId, []);
+      return { recorded: true };
+    });
+  });
+
+  const now = options.now ?? Date.now;
+  /** Limits a read to what is shared with the signed-in user (team mode). */
+  const visible = (request: FastifyRequest, filter: IndexFilter): IndexFilter => {
+    const viewer = scopes.get(request)?.userId;
+    return viewer === undefined ? filter : { ...filter, viewer };
+  };
+  /** Indexed session states with Lost contact applied (list and detail). */
+  async function indexedStates(db: Queryable, teams: readonly string[], filter: IndexFilter) {
+    const rows = await loadIndexedSessions(db, teams, filter);
+    const contacts = new Map(rows.map((row) => [row.session_ref, later(row.last_received_at, row.reporter_seen_at ?? undefined) as string]));
+    return withContact(rows, contacts, now());
+  }
+
+  /** States derived from one team's session events, with Lost contact applied (timeline). */
+  async function contactStates(db: Queryable, teamId: string, refs: readonly string[]) {
+    const events = await loadEvents(db, [teamId], refs);
+    const seen = await loadReporterSeen(db, [teamId], refs);
+    return { events, states: withContact(deriveSessionStates(events), lastContacts(events, seen), now()) };
+  }
+
+  app.get('/v1/sessions', { onRequest: authenticateReader }, async (request, reply) => {
     const query = parseSessionListQuery(request.query);
     if (!query.ok) {
       return fail(reply, 400, query.error);
     }
-    return read(reply, async () => sessionPage(deriveSessionStates(await loadEvents(options.pool)), query.value));
+    const { provider, ref, activeFrom, activeTo } = query.value;
+    const filter: IndexFilter = {
+      ...(provider === undefined ? {} : { provider }),
+      ...(ref === undefined ? {} : { refPrefix: ref }),
+      ...(activeFrom === undefined ? {} : { activeFrom }),
+      ...(activeTo === undefined ? {} : { activeTo }),
+    };
+    const teams = readTeams(request);
+    return read(reply, () => withTeams(options.pool, teams, async (client) => sessionPage(await indexedStates(client, teams, visible(request, filter)), query.value)));
   });
 
-  app.get('/v1/sessions/:session_ref', { onRequest: authenticate }, async (request, reply) => {
+  app.get('/v1/sessions/:session_ref', { onRequest: authenticateReader }, async (request, reply) => {
     const ref = (request.params as Record<string, unknown>)['session_ref'];
     if (!isSessionRef(ref)) {
       return fail(reply, 400, 'invalid_session_ref');
@@ -250,13 +429,15 @@ export function buildApp(options: AppOptions): FastifyInstance {
     if (Object.keys(request.query as object).length > 0) {
       return fail(reply, 400, 'invalid_query');
     }
+    const teams = readTeams(request);
     return read(reply, async () => {
-      const state = deriveSessionStates(await loadEvents(options.pool, [ref]))[0];
+      const state = await withTeams(options.pool, teams, async (client) => (await indexedStates(client, teams, visible(request, { refs: [ref] })))[0]);
+      // Another team's session, or one not shared with this user, is answered exactly like one that does not exist.
       return state === undefined ? fail(reply, 404, 'not_found') : { session: sessionView(state) };
     });
   });
 
-  app.get('/v1/sessions/:session_ref/events', { onRequest: authenticate }, async (request, reply) => {
+  app.get('/v1/sessions/:session_ref/events', { onRequest: authenticateReader }, async (request, reply) => {
     const ref = (request.params as Record<string, unknown>)['session_ref'];
     if (!isSessionRef(ref)) {
       return fail(reply, 400, 'invalid_session_ref');
@@ -265,9 +446,20 @@ export function buildApp(options: AppOptions): FastifyInstance {
     if (!query.ok) {
       return fail(reply, 400, query.error);
     }
+    const teams = readTeams(request);
     return read(reply, async () => {
-      const timeline = sessionTimeline(await loadEvents(options.pool, [ref]));
-      return timeline.length === 0 ? fail(reply, 404, 'not_found') : { session_ref: ref, ...eventPage(timeline, query.value) };
+      const page = await withTeams(options.pool, teams, async (client) => {
+        // The session's own team, so that its timeline never mixes in another team's events.
+        const indexed = (await loadIndexedSessions(client, teams, visible(request, { refs: [ref] })))[0];
+        if (indexed === undefined) return undefined;
+        const { events, states } = await contactStates(client, indexed.team_id, [ref]);
+        const state = states[0];
+        if (state === undefined) return undefined;
+        const firstReceived = events.reduce((min, e) => (e.received_at < min ? e.received_at : min), events[0]?.received_at ?? '');
+        const gaps = sessionGaps(await loadReporterGaps(client, [indexed.team_id], ref), firstReceived, state);
+        return { session_ref: ref, ...eventPage(sessionTimeline(events), query.value), contact_gaps: gaps };
+      });
+      return page === undefined ? fail(reply, 404, 'not_found') : page;
     });
   });
 
@@ -284,6 +476,8 @@ function sameEvent(a: NormalizedEvent, b: NormalizedEvent): boolean {
     a.observed_at === b.observed_at
   );
 }
+
+const isReporterId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;

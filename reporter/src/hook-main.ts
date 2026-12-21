@@ -46,6 +46,7 @@ const started = Date.now();
 let finished = false;
 let oversized = false;
 let root: string | undefined;
+let provider: 'claude-code' | 'codex' = 'claude-code';
 
 function finish(diagnostic?: HookDiagnostic): void {
   if (finished) {
@@ -88,13 +89,13 @@ async function deliver(input: Buffer): Promise<void> {
     finish(parsed.error.code === 'input_too_large' ? 'oversized_input' : 'invalid_input');
     return;
   }
-  const extracted = extractClaudeCodeMetadata(parsed.value);
+  const extracted = extractClaudeCodeMetadata(parsed.value, provider);
   if (!extracted.ok) {
     finish(extracted.error.code === 'unsupported_event' ? 'unsupported_event' : 'invalid_input');
     return;
   }
   const remaining = LIFETIME_MS - EXIT_RESERVE_MS - (Date.now() - started);
-  const result = await sendEvent(extracted.metadata, { root: root as string, timeoutMs: Math.max(1, Math.min(1_000, remaining)) });
+  const result = await sendEvent(provider === 'codex' ? { ...extracted.metadata, provider } : extracted.metadata, { root: root as string, timeoutMs: Math.max(1, Math.min(1_000, remaining)) });
   if (result.ok) {
     finish();
     return;
@@ -114,6 +115,11 @@ function main(): void {
   setTimeout(() => finish(oversized ? undefined : 'lifetime_exceeded'), LIFETIME_MS);
 
   const args = process.argv.slice(2);
+  // `--provider codex` (last) marks a Codex hook; without it the payload is Claude Code's.
+  if (args.length >= 2 && args[args.length - 2] === '--provider' && args[args.length - 1] === 'codex') {
+    provider = 'codex';
+    args.length -= 2;
+  }
   if (args.length === 2 && args[0] === '--root' && args[1] !== undefined && isAbsolute(args[1])) {
     root = args[1];
   } else if (args.length === 0) {

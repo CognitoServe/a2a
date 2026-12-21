@@ -36,7 +36,7 @@ describe('rendering', () => {
     for (const status of ['needs_approval', 'failed', 'lost_contact', 'your_turn', 'working', 'ended'] as const) {
       expect(screen.getByTestId(`count-${status}`).textContent).toBe(String(count(status)));
     }
-    expect(screen.getByTestId('count-lost_contact').textContent).toBe('0');
+    expect(screen.getByTestId('count-lost_contact').textContent).toBe('1');
     expect(cards().map((c) => c.getAttribute('aria-label'))).toEqual(data.sessions.map((s) => `Session ${shortRef(s.session_ref)}`));
     expect(screen.getByText(`${data.sessions.length} sessions`)).toBeTruthy();
   });
@@ -86,13 +86,54 @@ describe('filtering', () => {
   });
 
   it('shows the filtered-empty state for a status with no sessions', async () => {
-    renderApp();
-    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const withoutLost = { ...data, sessions: data.sessions.filter((s) => s.status !== 'lost_contact') };
+    renderApp({ api: createFixtureApi({ data: withoutLost, now }) });
+    await waitFor(() => expect(cards()).toHaveLength(withoutLost.sessions.length));
     fireEvent.change(screen.getByLabelText('Status'), { target: { value: 'lost_contact' } });
     expect(cards()).toHaveLength(0);
     expect(screen.getByText('No sessions match these filters')).toBeTruthy();
     fireEvent.click(within(screen.getByRole('region', { name: 'Sessions list' })).getByRole('button', { name: 'Clear filters' }));
-    expect(cards()).toHaveLength(data.sessions.length);
+    expect(cards()).toHaveLength(withoutLost.sessions.length);
+  });
+
+  it('searches by session reference prefix through the API, and ignores an invalid search with a hint', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const target = data.sessions[3] as SessionView;
+    const prefix = target.session_ref.slice(0, 8);
+    fireEvent.change(screen.getByLabelText('Session'), { target: { value: prefix.toUpperCase() } });
+    const expected = data.sessions.filter((s) => s.session_ref.startsWith(prefix)).length;
+    await waitFor(() => expect(cards()).toHaveLength(expected));
+    expect(screen.getByRole('button', { name: `Session ${shortRef(target.session_ref)}` })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Session'), { target: { value: 'xyz' } });
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    expect(screen.getByText(/Not applied: enter 4 or more characters/)).toBeTruthy();
+    expect(screen.getByLabelText('Session').getAttribute('aria-invalid')).toBe('true');
+  });
+
+  it('says "no match" rather than "no sessions" when a server-side filter finds nothing', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const missing = 'ffff'.repeat(4);
+    expect(data.sessions.some((s) => s.session_ref.startsWith(missing))).toBe(false);
+    fireEvent.change(screen.getByLabelText('Session'), { target: { value: missing } });
+    expect(await screen.findByText('No sessions match these filters')).toBeTruthy();
+    expect(screen.queryByText('No sessions yet')).toBeNull();
+    fireEvent.click(within(screen.getByRole('region', { name: 'Sessions list' })).getByRole('button', { name: 'Clear filters' }));
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    expect((screen.getByLabelText('Session') as HTMLInputElement).value).toBe('');
+  });
+
+  it('filters by recent activity through the API', async () => {
+    const api = factory('fixtures');
+    renderApp({ api });
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const recent = await api.listSessions({ active_from: new Date(NOW - 3_600_000).toISOString(), limit: 200 });
+    if (!recent.ok) throw new Error('fixture');
+    expect(recent.data.sessions.length).toBeGreaterThan(0);
+    expect(recent.data.sessions.length).toBeLessThan(data.sessions.length);
+    fireEvent.change(screen.getByLabelText('Active'), { target: { value: '3600000' } });
+    await waitFor(() => expect(cards()).toHaveLength(recent.data.sessions.length));
   });
 
   it('filters by provider through the API', async () => {
@@ -124,6 +165,84 @@ describe('session selection', () => {
     expect(within(timeline).getAllByRole('listitem')).toHaveLength(data.timelines[session.session_ref]?.length ?? -1);
     fireEvent.click(within(panel).getByRole('button', { name: 'Close details' }));
     expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull();
+  });
+
+  it('shows dates with the zone, crossing midnight, and late receipt', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const ref = Object.keys(data.timelines).find((r) => data.timelines[r]?.some((e) => Date.parse(e.received_at) - Date.parse(e.observed_at) > 60_000));
+    if (ref === undefined) throw new Error('no fixture');
+    fireEvent.click(screen.getByRole('button', { name: `Session ${shortRef(ref)}` }));
+    const panel = screen.getByRole('complementary', { name: 'Session details' });
+    await within(panel).findByRole('list', { name: 'Event timeline' });
+    expect(within(panel).getAllByTestId('timeline-date').map((d) => d.textContent)).toEqual(['2026-12-19 (UTC+05:30)', '2026-12-20 (UTC+05:30)']);
+    expect(panel.textContent).toContain('received 1m 15s later');
+    expect(panel.textContent?.match(/received \d[0-9dhms ]* later/g)).toHaveLength(1);
+    expect(panel.textContent).toContain('2026-12-20 00:10:00 UTC+05:30');
+  });
+
+  it('shows history notes and silences without inventing activity', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const open = async (match: (events: readonly { note: string | null }[]) => boolean) => {
+      const ref = Object.keys(data.timelines).find((r) => match(data.timelines[r] ?? []));
+      if (ref === undefined) throw new Error('no fixture');
+      fireEvent.click(screen.getByRole('button', { name: `Session ${shortRef(ref)}` }));
+      const panel = screen.getByRole('complementary', { name: 'Session details' });
+      await within(panel).findByRole('list', { name: 'Event timeline' });
+      return panel;
+    };
+    let panel = await open((t) => t.some((e) => e.note === 'prompt_missing'));
+    expect(within(panel).getAllByTestId('timeline-note').map((n) => n.textContent)).toEqual([
+      'Not within an observed turn; status unchanged',
+      'The start of this turn was not observed',
+    ]);
+    panel = await open((t) => t.some((e) => e.note === 'after_end'));
+    expect(within(panel).getAllByTestId('timeline-note').map((n) => n.textContent)).toEqual(['Arrived after the session ended; status unchanged']);
+    panel = await open((t) => t[0]?.note === 'start_missing');
+    expect(within(panel).getAllByTestId('timeline-note')[0]?.textContent).toBe('Earlier events were not observed');
+    // A session with a gap of 10 minutes or more on its first timeline page and no notes.
+    const gap = (t: readonly { observed_at: string }[]) => t.slice(0, 20).map((e, i) => (i === 0 ? 0 : Date.parse(e.observed_at) - Date.parse(t[i - 1]?.observed_at ?? ''))).find((g) => g >= 600_000);
+    const quiet = Object.values(data.timelines).find((t) => gap(t) !== undefined && t.every((e) => e.note === null)) ?? [];
+    panel = await open((t) => t === quiet);
+    expect(within(panel).getAllByTestId('timeline-silence').map((n) => n.textContent)).toEqual([`No events observed for ${formatDuration(gap(quiet) ?? 0)}`]);
+    expect(within(panel).queryAllByTestId('timeline-note')).toHaveLength(0);
+  });
+
+  it('shows Lost contact as needing attention, not Ended, with the gaps in the timeline', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const lost = data.sessions.find((s) => s.status === 'lost_contact');
+    if (lost === undefined) throw new Error('no fixture');
+    expect(data.sessions.indexOf(lost)).toBe(data.sessions.findIndex((s) => s.status !== 'needs_approval' && s.status !== 'failed'));
+    fireEvent.click(screen.getByRole('button', { name: `Session ${shortRef(lost.session_ref)}` }));
+    const panel = screen.getByRole('complementary', { name: 'Session details' });
+    await within(panel).findByRole('list', { name: 'Event timeline' });
+    expect(panel.textContent).toContain('The agent may still be running; this is not Ended.');
+    const lines = within(panel).getAllByTestId('timeline-contact').map((n) => n.textContent ?? '');
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toMatch(/Contact lost: nothing heard from the reporter after this$/);
+    expect(lines[1]).toMatch(/Contact restored after 1m 40s$/);
+    expect(lines[2]).toMatch(/Contact lost: nothing heard from the reporter since$/);
+  });
+
+  it('filters the timeline by event type, keeping statuses from the full history', async () => {
+    renderApp();
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    const [ref, timeline] = Object.entries(data.timelines).find(([, t]) => t.some((e) => e.event_type === 'tool_use_end') && t.length <= 50) ?? [];
+    if (ref === undefined || timeline === undefined) throw new Error('no fixture');
+    fireEvent.click(screen.getByRole('button', { name: `Session ${shortRef(ref)}` }));
+    const panel = screen.getByRole('complementary', { name: 'Session details' });
+    await within(panel).findByRole('list', { name: 'Event timeline' });
+    fireEvent.change(within(panel).getByLabelText('Show'), { target: { value: 'tool_use_end' } });
+    const ends = timeline.filter((e) => e.event_type === 'tool_use_end');
+    await waitFor(() => expect(within(panel).getByRole('list', { name: 'Event timeline' }).querySelectorAll('li')).toHaveLength(ends.length));
+    expect(within(panel).getByTestId('timeline-filtered').textContent).toContain('Statuses are those of the full history');
+    expect(within(panel).queryAllByTestId('timeline-silence')).toHaveLength(0);
+    expect(within(panel).queryAllByTestId('timeline-contact')).toHaveLength(0);
+    const items = [...within(panel).getByRole('list', { name: 'Event timeline' }).querySelectorAll('li')];
+    items.forEach((item, i) => expect(item.textContent).toContain(STATUS_LABEL[(ends[i] as { status_after: SessionStatus }).status_after]));
+    expect(panel.textContent).toContain(`Showing ${ends.length} matching events of`);
   });
 
   it('pages a long timeline with "Load more events"', async () => {
@@ -164,6 +283,7 @@ describe('states', () => {
   it('shows an empty state when no session exists', async () => {
     renderApp({ scenario: 'empty' });
     expect(await screen.findByText('No sessions yet')).toBeTruthy();
+    expect(screen.getByText(/working in a project where the hooks are installed/)).toBeTruthy();
     expect(screen.getByTestId('count-working').textContent).toBe('0');
   });
 
@@ -271,7 +391,8 @@ describe('live refresh', () => {
     expect(cards()[index]?.getAttribute('aria-pressed')).toBe('true');
   });
 
-  it('indicates truncated results', async () => {
+  // Renders 1,000 cards: 1–6 s depending on machine load (EXP-4.3, EXP-4.8).
+  it('indicates truncated results', { timeout: 30_000 }, async () => {
     const many: SessionView[] = Array.from({ length: 1001 }, (_, i) => ({ ...(data.sessions[0] as SessionView), session_ref: i.toString(16).padStart(64, '0') }));
     const api = createFixtureApi({ now, data: { ...data, sessions: many } });
     renderApp({ api });

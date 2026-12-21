@@ -14,6 +14,8 @@ export interface FixtureEvent {
   readonly session_ref: string;
   readonly event_type: EventType;
   readonly observed_at: string;
+  /** Server receipt time: 0.3 s after `observed_at` unless a step gives a delay. */
+  readonly received_at: string;
 }
 
 /** The instant the fixtures describe as "now"; the fixture API shifts every timestamp relative to it. */
@@ -47,17 +49,18 @@ function uuid(random: () => number): string {
 
 const reference = Date.parse(REFERENCE_TIME);
 
-/** One session: `steps` are [seconds before REFERENCE_TIME, event type]. */
-function session(seed: number, steps: readonly (readonly [number, EventType])[]): FixtureEvent[] {
+/** One session: `steps` are [seconds before REFERENCE_TIME, event type, optional receipt delay in seconds]. */
+function session(seed: number, steps: readonly (readonly [number, EventType, number?])[]): FixtureEvent[] {
   const random = generator(seed);
   const ref = hex(random, 64);
-  return steps.map(([secondsBefore, type]) => ({
+  return steps.map(([secondsBefore, type, delay = 0.3]) => ({
     schema_version: 1,
     event_id: uuid(random),
     provider: 'claude-code',
     session_ref: ref,
     event_type: type,
     observed_at: new Date(reference - secondsBefore * 1000).toISOString(),
+    received_at: new Date(reference - (secondsBefore - delay) * 1000).toISOString(),
   }));
 }
 
@@ -70,7 +73,12 @@ function tools(from: number, count: number, gap = 6): (readonly [number, EventTy
   return steps;
 }
 
+// Lost contact: working, then its reporter fell silent 5 minutes ago (after one earlier, restored gap).
+const lost = session(113, [[900, 'session_start'], [890, 'prompt_submit'], ...tools(880, 3), [700, 'prompt_submit', 0.3], ...tools(690, 2), [300, 'tool_use_start']]);
+export const LOST_REF = lost[0]?.session_ref ?? '';
+
 export const FIXTURE_EVENTS: readonly FixtureEvent[] = [
+  ...lost,
   // Needs approval: a tool call waiting for a permission decision.
   ...session(101, [[540, 'session_start'], [530, 'prompt_submit'], ...tools(520, 4), [470, 'tool_use_start'], [469, 'permission_request']]),
   // Needs approval, waiting longer.
@@ -102,4 +110,21 @@ export const FIXTURE_EVENTS: readonly FixtureEvent[] = [
   ...session(109, [[3600, 'session_start'], [3590, 'prompt_submit'], ...tools(3580, 3), [3500, 'agent_stop'], [2280, 'session_end']]),
   // Ended earlier.
   ...session(110, [[5100, 'session_start'], [5090, 'prompt_submit'], [5050, 'agent_stop'], [4200, 'session_end']]),
+  // Ended the previous day (UTC 18:23–18:40, across midnight in UTC+05:30); one event delivered 75 s late (queued
+  // during a server outage).
+  ...session(111, [[55000, 'session_start'], [54990, 'prompt_submit'], ...tools(54980, 2), [54300, 'agent_stop', 75], [54000, 'session_end'], [53950, 'tool_use_end']]),
+  // Your turn with history notes: a late tool event after the turn ended, then a turn whose prompt was not observed.
+  ...session(112, [[700, 'session_start'], [690, 'prompt_submit'], [600, 'agent_stop'], [595, 'tool_use_end'], [500, 'agent_stop']]),
 ];
+
+const at = (secondsBefore: number) => new Date(reference - secondsBefore * 1000).toISOString();
+
+/** Latest heartbeat of each session's reporter (server clock): 10 s ago, except the lost-contact session's. */
+export const FIXTURE_REPORTER_SEEN: ReadonlyMap<string, string> = new Map(
+  [...new Set(FIXTURE_EVENTS.map((e) => e.session_ref))].map((ref) => [ref, ref === LOST_REF ? at(299) : at(10)]),
+);
+
+/** Stored contact gaps per session's reporter. */
+export const FIXTURE_CONTACT_GAPS: Readonly<Record<string, readonly { lost_at: string; restored_at: string }[]>> = {
+  [LOST_REF]: [{ lost_at: at(820), restored_at: at(720) }],
+};

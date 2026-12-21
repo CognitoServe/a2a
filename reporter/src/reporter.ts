@@ -25,6 +25,7 @@ import {
   lstatSync,
   mkdirSync,
   openSync,
+  readFileSync,
   readSync,
   renameSync,
   rmSync,
@@ -57,7 +58,18 @@ import { defaultKeyStoreRoot, loadOrCreateSessionKey, protectionFor, type KeySto
 import type { StorageProtection } from './key-store-windows.js';
 import { parseHookInput } from './input.js';
 import { normalizeClaudeCodeHookInput } from './providers/claude-code-hook.js';
-import { createSender, isValidToken, parseServerUrl, type DeliveryStats, type Sender } from './sender.js';
+import {
+  authorizationFor,
+  discardNextCredential,
+  newReporterSecret,
+  promoteNextCredential,
+  readCredentials,
+  ROTATE_AFTER_MS,
+  tlsTarget,
+  writeNextCredential,
+  type Credential,
+} from './credential.js';
+import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 
 export { REJECTION_REASONS, type Counters, type RejectionReason } from './ipc.js';
 
@@ -87,8 +99,11 @@ export interface ReporterOptions {
   /** A connection must complete its request within this time. */
   readonly requestTimeoutMs?: number;
   readonly countersFlushMs?: number;
-  /** Deliver queued events to the server (Stage 2.3). Without it, events only accumulate in the queue. */
-  readonly delivery?: DeliveryOptions;
+  /**
+   * Deliver queued events to the server: with the development token (Stage 2.3), or in team mode with the
+   * enrolled credential saved in the reporter directory (D-037 step 7d). Without it, events only accumulate.
+   */
+  readonly delivery?: DeliveryOptions | TeamDeliveryOptions;
 }
 
 export interface DeliveryOptions {
@@ -101,9 +116,30 @@ export interface DeliveryOptions {
   readonly pollIntervalMs?: number;
   readonly baseDelayMs?: number;
   readonly maxDelayMs?: number;
+  readonly heartbeatIntervalMs?: number;
 }
 
+/** Team mode: send with the credential saved by `enroll-main.js` (`credential.ts`); idle until there is one. */
+export interface TeamDeliveryOptions {
+  readonly team: true;
+  readonly batchSize?: number;
+  readonly requestTimeoutMs?: number;
+  readonly pollIntervalMs?: number;
+  readonly baseDelayMs?: number;
+  readonly maxDelayMs?: number;
+  readonly heartbeatIntervalMs?: number;
+  /** Rotate a secret older than this (default 30 days). */
+  readonly rotateAfterMs?: number;
+  /** How often to check whether rotation is due (default 1 hour). */
+  readonly rotationCheckMs?: number;
+}
+
+/** Team mode credential state, saved in `delivery.json`: never the credential itself. */
+export type CredentialState = 'not_enrolled' | 'enrolled' | 'refused';
+
 export const DELIVERY_FILE_NAME = 'delivery.json';
+/** Random installation UUID sent with heartbeats and batches (D-033); created once, kept across restarts. */
+export const REPORTER_ID_FILE_NAME = 'reporter-id';
 const DELIVERY_VERSION = 1;
 
 export interface Reporter {
@@ -128,8 +164,10 @@ const STAGING_PREFIX = '.reporter.staging-';
 
 const HELLO_KEYS = ['v', 'type', 'nonce'] as const;
 const EVENT_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id'] as const;
+/** An event of another provider than Claude Code names it (checkpoint 6). */
+const PROVIDER_EVENT_KEYS = [...EVENT_KEYS, 'provider'] as const;
 const STATUS_KEYS = ['v', 'type', 'proof'] as const;
-const REQUEST_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id'] as const;
+const REQUEST_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id', 'provider'] as const;
 
 /** Starts the reporter. Never throws; nothing is left listening if it fails. */
 export async function startReporter(options: ReporterOptions = {}): Promise<{ readonly ok: true; readonly reporter: Reporter } | StartFailure> {
@@ -155,7 +193,8 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     ) {
       return fail('invalid_argument');
     }
-    const delivery = options.delivery;
+    const team = options.delivery !== undefined && 'team' in options.delivery ? options.delivery : undefined;
+    const delivery = options.delivery !== undefined && !('team' in options.delivery) ? options.delivery : undefined;
     const target = delivery === undefined ? undefined : parseServerUrl(delivery.serverUrl);
     if (delivery !== undefined && (target === undefined || !isValidToken(delivery.token))) {
       return fail('invalid_argument');
@@ -206,18 +245,21 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     }
     removeFile(secretPath); // a crashed run's secret; clients get `unavailable` until the new one exists
     const loaded = loadCounters(countersPath);
+    const reporterIdPath = join(directory, REPORTER_ID_FILE_NAME);
+    const reporterId = loadOrCreateReporterId(directory);
     if (
       loaded === undefined ||
+      reporterId === undefined ||
       !writeAtomically(directory, COUNTERS_FILE_NAME, serializeCounters(loaded)) ||
       // The directory and its contents must be owner-only before the secret is written into it.
-      protection.verifyAll(directory, [countersPath]) !== 'ok'
+      protection.verifyAll(directory, [countersPath, reporterIdPath]) !== 'ok'
     ) {
       await service.close();
       return fail('storage_failed');
     }
     if (
       !writeAtomically(directory, SECRET_FILE_NAME, `${secret.toString('hex')}\n`) ||
-      protection.verifyAll(directory, [countersPath, secretPath]) !== 'ok'
+      protection.verifyAll(directory, [countersPath, reporterIdPath, secretPath]) !== 'ok'
     ) {
       await service.close();
       return fail('storage_failed');
@@ -225,11 +267,13 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     service.markReady(loaded);
 
     let saveTimer: NodeJS.Timeout | undefined;
+    const credentials = team === undefined ? undefined : teamCredentials(directory, team);
     const saveDelivery = () => {
       clearTimeout(saveTimer);
       saveTimer = undefined;
       if (sender !== undefined) {
-        writeAtomically(directory, DELIVERY_FILE_NAME, `${JSON.stringify({ delivery_version: DELIVERY_VERSION, ...sender.stats() })}\n`);
+        const credential = credentials === undefined ? {} : { credential: credentials.state() };
+        writeAtomically(directory, DELIVERY_FILE_NAME, `${JSON.stringify({ delivery_version: DELIVERY_VERSION, ...credential, ...sender.stats() })}\n`);
       }
     };
     if (delivery !== undefined && target !== undefined) {
@@ -238,7 +282,8 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
           queue: queueResult.queue,
           target,
           token: delivery.token,
-          ...pick(delivery, ['batchSize', 'requestTimeoutMs', 'pollIntervalMs', 'baseDelayMs', 'maxDelayMs']),
+          reporterId,
+          ...pick(delivery, ['batchSize', 'requestTimeoutMs', 'pollIntervalMs', 'baseDelayMs', 'maxDelayMs', 'heartbeatIntervalMs']),
           onStats: () => {
             saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
           },
@@ -250,10 +295,34 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       saveDelivery();
       sender.start();
     }
+    if (team !== undefined && credentials !== undefined) {
+      try {
+        sender = createSender({
+          queue: queueResult.queue,
+          connection: credentials.connection,
+          onAuthorization: (verdict, connection) => {
+            credentials.verdict(verdict, connection.token);
+            saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
+          },
+          reporterId,
+          ...pick(team, ['batchSize', 'requestTimeoutMs', 'pollIntervalMs', 'baseDelayMs', 'maxDelayMs', 'heartbeatIntervalMs']),
+          onStats: () => {
+            saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
+          },
+        });
+      } catch {
+        await service.close();
+        return fail('invalid_argument');
+      }
+      saveDelivery();
+      sender.start();
+      credentials.startRotation();
+    }
     const running = service;
     let closing: Promise<void> | undefined;
     const close = () => {
       closing ??= (async () => {
+        await credentials?.stop();
         await sender?.stop();
         await running.close();
         saveDelivery();
@@ -268,6 +337,86 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     await service?.close();
     return fail('internal_error');
   }
+}
+
+/**
+ * The team-mode credential as the sender uses it (D-037 step 7d): `credential`, or the pending
+ * `credential.next` when the current one is refused or missing (promoted once the server accepts it), and a
+ * rotation every `rotateAfterMs` with a secret written to `credential.next` before the server is asked.
+ */
+function teamCredentials(directory: string, options: TeamDeliveryOptions) {
+  const rotateAfterMs = options.rotateAfterMs ?? ROTATE_AFTER_MS;
+  const rotationCheckMs = options.rotationCheckMs ?? 60 * 60 * 1000;
+  let useNext = false;
+  let state: CredentialState = 'not_enrolled';
+  /** The credential the server accepted last. */
+  let accepted: string | undefined;
+  let timer: NodeJS.Timeout | undefined;
+  let rotating: Promise<void> | undefined;
+  const stopper = new AbortController();
+
+  async function rotate(): Promise<void> {
+    const { current, next } = readCredentials(directory);
+    if (current === undefined || state !== 'enrolled') return;
+    if (next === undefined && Date.now() - Date.parse(current.saved_at) < rotateAfterMs) return;
+    const pendingRotation = next !== undefined && next.reporter_id === current.reporter_id && next.server_url === current.server_url;
+    if (next !== undefined && !pendingRotation) return; // an enrollment elsewhere is in progress: leave it alone
+    // A pending secret from an interrupted rotation is offered again (the server accepts the same one twice).
+    const fresh: Credential = pendingRotation ? next : { ...current, secret: newReporterSecret(), saved_at: new Date().toISOString() };
+    if (fresh !== next && !writeNextCredential(directory, fresh)) return;
+    const tls = tlsTarget(current);
+    const response = await post({ address: tls.host, port: tls.port, tls: { ca: tls.ca } }, authorizationFor(current), '/v1/reporter/rotate', Buffer.from(JSON.stringify({ secret: fresh.secret }), 'utf8'), 10_000, stopper.signal);
+    if (response.ok && response.status === 200) promoteNextCredential(directory);
+    else if (response.ok && response.status === 400) discardNextCredential(directory);
+    // Otherwise the next secret stays pending: tried when the current one is refused, offered again next time.
+  }
+
+  return {
+    state: () => state,
+    connection(): Connection | undefined {
+      const { current, next } = readCredentials(directory);
+      const chosen = (useNext && next !== undefined) || current === undefined ? next : current;
+      if (chosen === undefined) {
+        state = 'not_enrolled';
+        return undefined;
+      }
+      const tls = tlsTarget(chosen);
+      const token = authorizationFor(chosen);
+      return { target: { address: tls.host, port: tls.port, tls: { ca: tls.ca } }, token, deliverFrom: chosen.deliver_from ?? undefined, confirmed: token === accepted };
+    },
+    /** The server's verdict on the credential sent as `token`. */
+    verdict(verdict: 'accepted' | 'unauthorized', token: string) {
+      const { current, next } = readCredentials(directory);
+      const wasNext = next !== undefined && token === authorizationFor(next) && (current === undefined || token !== authorizationFor(current));
+      if (verdict === 'accepted') {
+        accepted = token;
+        if (wasNext) promoteNextCredential(directory);
+        if (wasNext || (current !== undefined && token === authorizationFor(current))) useNext = false;
+        state = 'enrolled';
+      } else {
+        accepted = undefined;
+        state = 'refused';
+        // Try the other secret next time, if there is one (an interrupted enrollment or rotation).
+        useNext = !wasNext && next !== undefined;
+      }
+    },
+    startRotation() {
+      const tick = () => {
+        rotating = rotate()
+          .catch(() => {})
+          .then(() => {
+            rotating = undefined;
+            if (!stopper.signal.aborted) timer = setTimeout(tick, rotationCheckMs);
+          });
+      };
+      timer = setTimeout(tick, Math.min(rotationCheckMs, 60_000));
+    },
+    async stop() {
+      clearTimeout(timer);
+      stopper.abort();
+      await rotating;
+    },
+  };
 }
 
 interface ServiceOptions {
@@ -418,7 +567,16 @@ function createService(options: ServiceOptions) {
 
     function handleRequest(line: Buffer): void {
       const request = parseFrame(line, REQUEST_KEYS);
-      const keys = request?.['type'] === 'event' ? EVENT_KEYS : request?.['type'] === 'status' ? STATUS_KEYS : undefined;
+      const keys =
+        request?.['type'] === 'event'
+          ? request['provider'] === undefined
+            ? EVENT_KEYS
+            : request['provider'] === 'codex'
+              ? PROVIDER_EVENT_KEYS
+              : undefined
+          : request?.['type'] === 'status'
+            ? STATUS_KEYS
+            : undefined;
       if (
         request === undefined ||
         keys === undefined ||
@@ -447,7 +605,7 @@ function createService(options: ServiceOptions) {
         return;
       }
       // The frame's other keys are ignored by the normalizer, which reads only the two allow-listed fields.
-      const normalized = normalizeClaudeCodeHookInput(line, options.key);
+      const normalized = normalizeClaudeCodeHookInput(line, options.key, new Date(), request['provider'] === 'codex' ? 'codex' : 'claude-code');
       if (!normalized.ok) {
         const code = normalized.error.code;
         reject(code === 'unsupported_event' ? 'unsupported_event' : code === 'invalid_key' || code === 'internal_error' ? 'internal_error' : 'invalid_metadata');
@@ -622,7 +780,7 @@ function parseCounters(content: Buffer): Counters | undefined {
 }
 
 /** Creates `<root>/reporter` atomically (restricted staging directory renamed into place) if it is missing. */
-function openReporterDirectory(root: string, directory: string, protection: StorageProtection): boolean {
+export function openReporterDirectory(root: string, directory: string, protection: StorageProtection): boolean {
   const existing = lstatOrMissing(directory);
   if (existing === 'missing') {
     const staging = join(root, `${STAGING_PREFIX}${randomUUID()}`);
@@ -652,8 +810,24 @@ function openReporterDirectory(root: string, directory: string, protection: Stor
   return stats !== 'missing' && stats !== 'inaccessible' && stats.isDirectory() && !stats.isSymbolicLink();
 }
 
+const REPORTER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+/** Reads the installation's reporter ID, creating it if it is missing or malformed. `undefined` if it cannot be written. */
+export function loadOrCreateReporterId(directory: string): string | undefined {
+  try {
+    const text = readFileSync(join(directory, REPORTER_ID_FILE_NAME), 'utf8').trim();
+    if (REPORTER_ID.test(text)) {
+      return text;
+    }
+  } catch {
+    // missing or unreadable: create a new one
+  }
+  const id = randomUUID();
+  return writeAtomically(directory, REPORTER_ID_FILE_NAME, `${id}\n`) ? id : undefined;
+}
+
 /** Writes `content` to `<directory>/<name>` by exclusive temporary file, fsync and rename. */
-function writeAtomically(directory: string, name: string, content: string): boolean {
+export function writeAtomically(directory: string, name: string, content: string): boolean {
   const temporary = join(directory, `${name}.${randomUUID()}.tmp`);
   try {
     const bytes = Buffer.from(content, 'utf8');
@@ -686,7 +860,7 @@ function writeAtomically(directory: string, name: string, content: string): bool
   }
 }
 
-function removeFile(path: string): void {
+export function removeFile(path: string): void {
   try {
     unlinkSync(path);
   } catch {

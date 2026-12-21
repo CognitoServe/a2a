@@ -129,7 +129,7 @@ type ProxyMode =
 interface Proxy {
   readonly port: number;
   mode: ProxyMode;
-  readonly requests: { readonly headers: http.IncomingHttpHeaders; readonly body: Buffer }[];
+  readonly requests: { readonly url: string; readonly headers: http.IncomingHttpHeaders; readonly body: Buffer }[];
   readonly maxConcurrent: number;
   close(): Promise<void>;
 }
@@ -143,10 +143,10 @@ function collect(stream: http.IncomingMessage): Promise<Buffer> {
   });
 }
 
-function forward(port: number, headers: http.IncomingHttpHeaders, body: Buffer): Promise<{ status: number; type: string; body: Buffer }> {
+function forward(port: number, path: string, headers: http.IncomingHttpHeaders, body: Buffer): Promise<{ status: number; type: string; body: Buffer }> {
   return new Promise((resolve, reject) => {
     const request = http.request(
-      { host: '127.0.0.1', port, path: '/v1/events', method: 'POST', agent: false, headers: { 'content-type': String(headers['content-type']), authorization: String(headers['authorization'] ?? '') } },
+      { host: '127.0.0.1', port, path, method: 'POST', agent: false, headers: { 'content-type': String(headers['content-type']), authorization: String(headers['authorization'] ?? '') } },
       (response) => {
         void collect(response).then((data) => resolve({ status: response.statusCode ?? 0, type: String(response.headers['content-type'] ?? ''), body: data }), reject);
       },
@@ -158,20 +158,21 @@ function forward(port: number, headers: http.IncomingHttpHeaders, body: Buffer):
 
 async function startProxy(upstream: number): Promise<Proxy> {
   let inFlight = 0;
-  const state = { mode: { kind: 'pass' } as ProxyMode, maxConcurrent: 0, requests: [] as { headers: http.IncomingHttpHeaders; body: Buffer }[] };
+  const state = { mode: { kind: 'pass' } as ProxyMode, maxConcurrent: 0, requests: [] as { url: string; headers: http.IncomingHttpHeaders; body: Buffer }[] };
   const server = http.createServer((request, response) => {
     inFlight++;
     state.maxConcurrent = Math.max(state.maxConcurrent, inFlight);
     void (async () => {
       try {
         const body = await collect(request);
-        state.requests.push({ headers: request.headers, body });
+        const url = request.url === '/v1/heartbeat' ? '/v1/heartbeat' : '/v1/events';
+        state.requests.push({ url, headers: request.headers, body });
         const mode = state.mode;
         if (mode.kind === 'respond') {
           response.writeHead(mode.status, { 'content-type': mode.contentType }).end(mode.body);
           return;
         }
-        const answer = await forward(upstream, request.headers, body);
+        const answer = await forward(upstream, url, request.headers, body);
         switch (mode.kind) {
           case 'pass':
             response.writeHead(answer.status, { 'content-type': answer.type }).end(answer.body);
@@ -293,7 +294,7 @@ describe('delivery to the real server and PostgreSQL', { skip: !WINDOWS }, () =>
       for (const e of [events[0], events[137], events[249]]) {
         assert.deepEqual(await server.row(String(e?.['event_id'])), e, 'stored exactly as queued');
       }
-      assert.deepEqual(s.stats(), { batches: 3, accepted: 250, duplicate: 0, rejected: 0, failures: zeroFailures, consecutive_failures: 0 });
+      assert.deepEqual(s.stats(), { batches: 3, accepted: 250, duplicate: 0, rejected: 0, failures: zeroFailures, consecutive_failures: 0, heartbeats: 0, heartbeat_failures: 0, discarded: 0 });
       await assertAccounted(ids, root, server);
     } finally {
       await proxy.close();
@@ -319,6 +320,43 @@ describe('delivery to the real server and PostgreSQL', { skip: !WINDOWS }, () =>
         assert.deepEqual(Object.keys(e), ['schema_version', 'event_id', 'provider', 'session_ref', 'event_type', 'observed_at']);
       }
     } finally {
+      await proxy.close();
+      await server.close();
+    }
+  });
+
+  it('sends heartbeats naming only the reporter ID, independently of delivery, and names it with each batch', async () => {
+    const server = await startServer();
+    const root = freshRoot();
+    const queue = openQueue(root);
+    const proxy = await startProxy(server.port);
+    const reporterId = randomUUID();
+    const s = sender(queue, proxy.port, { reporterId, heartbeatIntervalMs: 50 });
+    try {
+      enqueue(queue, [event({ event_type: 'prompt_submit' })]);
+      s.start();
+      await waitFor(() => s.stats().heartbeats >= 3 && queuedIds(root).size === 0, 10_000, 'heartbeats and delivery');
+      const beats = proxy.requests.filter((r) => r.url === '/v1/heartbeat');
+      assert.ok(beats.length >= 3);
+      for (const r of beats) assert.equal(r.body.toString('utf8'), JSON.stringify({ reporter_id: reporterId }));
+      const batch = proxy.requests.find((r) => r.url === '/v1/events');
+      assert.deepEqual(Object.keys(JSON.parse(batch?.body.toString('utf8') ?? '{}') as object), ['events', 'reporter_id']);
+      const pool = createPool(server.databaseUrl);
+      try {
+        assert.equal((await pool.query('SELECT count(*)::int AS n FROM reporters WHERE reporter_id = $1', [reporterId])).rows[0]?.n, 1);
+        assert.equal((await pool.query('SELECT count(*)::int AS n FROM session_reporters WHERE reporter_id = $1', [reporterId])).rows[0]?.n, 1);
+      } finally {
+        await pool.end();
+      }
+      // Heartbeats fail while the server answers errors, without affecting delivery statistics, and resume after.
+      proxy.mode = { kind: 'respond', status: 503, contentType: 'application/json', body: '{"error":"storage_unavailable"}' };
+      await waitFor(() => s.stats().heartbeat_failures >= 2, 10_000, 'heartbeat failures');
+      assert.equal(s.stats().consecutive_failures, 0);
+      proxy.mode = { kind: 'pass' };
+      const before = s.stats().heartbeats;
+      await waitFor(() => s.stats().heartbeats > before, 10_000, 'heartbeats resume');
+    } finally {
+      await s.stop();
       await proxy.close();
       await server.close();
     }
@@ -450,6 +488,7 @@ describe('delivery to the real server and PostgreSQL', { skip: !WINDOWS }, () =>
       ['an oversized body', { kind: 'respond', status: 200, contentType: 'application/json', body: Buffer.alloc(2 * 1024 * 1024, 0x20) }, 'invalid_response'],
       ['a redirect', { kind: 'respond', status: 302, contentType: 'text/html', body: '' }, 'client_error'],
       ['a 400', { kind: 'respond', status: 400, contentType: 'application/json', body: '{"error":"malformed_batch"}' }, 'client_error'],
+      ['a 429 rate limit', { kind: 'respond', status: 429, contentType: 'application/json', body: '{"error":"rate_limited"}' }, 'server_error'],
       ['a 502 from something in between', { kind: 'respond', status: 502, contentType: 'text/html', body: '<html>' }, 'server_error'],
       ['no answer (timeout)', { kind: 'hang' }, 'timeout'],
     ];

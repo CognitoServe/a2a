@@ -32,7 +32,15 @@ and the database password are random per run and never printed.
    `claude --settings "C:\Users\<user>\AppData\Local\Temp\a2a-dev-XXXXXX\a2a-hooks.settings.json"`.
    That one Claude Code session reports to the stack; other sessions are unaffected. Work in it and watch its
    status change (Working, Needs approval, Your turn, Ended).
-3. Stop with **Ctrl+C** in the stack's terminal. Every process stops and the database, reporter queue and
+3. **No sessions?** Only sessions that loaded the A2A hooks report. The command above covers that one session;
+   other sessions stay invisible while the dashboard shows Connected, unless their project has the hooks
+   installed (below). A session already running when project hooks are installed can start reporting mid-way
+   (observed on the desktop app); it then shows "Start not observed". Closing
+   the terminal instead of exiting Claude Code leaves a session in its last status (no `SessionEnd`).
+4. **Desktop app (verified, EXP-4.4):** copy the printed settings file to
+   `<project>\.claude\settings.local.json` (do not overwrite an existing one), start a new desktop session in
+   that folder, and delete the copy afterwards. The path inside is valid for the current stack run only.
+5. Stop with **Ctrl+C** in the stack's terminal. Every process stops and the database, reporter queue and
    settings file are deleted. Claude Code's own transcript of your test session stays under
    `~\.claude\projects\` as usual.
 
@@ -47,3 +55,80 @@ node server/dist/server/test/live/dashboard-live.js --cli "$HOME\.local\bin\clau
 ```
 Starts its own stack on free ports, runs synthetic and real sessions, checks outages, a wrong token and token
 leakage, prints sanitized JSON and deletes everything. Uses real Claude Code quota (2 short sessions).
+
+## Keep history and monitor projects (D-032)
+By default nothing is kept between runs. To keep it, stop any running stack and start:
+```powershell
+node server/dist/server/scripts/dev-stack.js --persist
+```
+Then, once per project whose sessions you want to see (CLI and desktop app):
+```powershell
+node server/dist/server/scripts/hooks.js install D:\path\to\project --yes
+```
+Start a new Claude Code session in that folder. `uninstall` with the same arguments removes only the A2A hooks;
+without `--yes` neither command writes anything.
+
+To monitor every session of your user (every project, terminal and desktop app) instead, use `--user` in place
+of the folder: it changes your Claude Code user settings (`%USERPROFILE%\.claude\settings.json`, or
+`CLAUDE_CONFIG_DIR`). Run it without `--yes` first to see what it would do. To check what is installed where:
+```powershell
+node server/dist/server/scripts/hooks.js status D:\path\to\project
+```
+Install refuses Claude Code older than 2.1.168 (the oldest verified) and refuses when another settings file has
+A2A hooks with different commands (events would be reported twice); reinstall there first. After moving or
+upgrading Node.js, run `status`: outdated entries are reported, and `install` again replaces them.
+
+- Data is in `%USERPROFILE%\.a2a\local` (current user only): database, queue, session key, database password.
+  Events older than 30 days are deleted. To erase everything, stop the stack and delete that folder.
+- While the stack is stopped, installed hooks still run, exit silently and record nothing (those events are lost).
+- `settings.local.json` contains paths with your user name; do not commit it.
+- Activity from before the hooks were loaded is never captured (A2A does not read transcripts).
+
+## Codex (D-036)
+With the stack running, give one Codex invocation the A2A hooks (nothing is written to Codex's configuration):
+```powershell
+node -e "import('./server/dist/server/scripts/dev-stack.js').then(m => console.log(JSON.stringify(m.codexHookArgs(require('node:path').join(require('node:os').homedir(), '.a2a', 'local', 'reporter')))))"
+```
+Pass the printed arguments to `codex exec` together with `--dangerously-bypass-hook-trust` (Codex otherwise runs
+only hooks you have reviewed and trusted). Verified with `codex exec` only; the interactive CLI, the desktop app and
+a permanent install are not verified yet. Codex sessions never show Failed (Codex has no failure hook).
+
+## Team mode (D-037, in progress)
+`A2A_MODE=team` is for a server reached over a network: dashboard sign-in (step 7c) and reporter enrollment
+(step 7d), sharing levels, the audit log and rate limits (step 7e) work; the live end-to-end check is `node server/dist/server/test/live/team-live.js --cli <claude.exe>` (real sessions, uses quota). The review findings of EXP-4.17 are fixed (EXP-4.18). Build the dashboard first (`npm run build` in
+`dashboard/`): the server serves `dashboard/dist`. Settings, all checked at start-up:
+- No `A2A_DEV_TOKEN` (refused if set, even empty).
+- Exactly one transport: `A2A_TLS_CERT` + `A2A_TLS_KEY` (absolute paths to PEM files; any `A2A_SERVER_HOST`
+  address), or `A2A_TRUSTED_PROXY=<proxy IP>` with `A2A_SERVER_HOST` a loopback or private address and the proxy
+  terminating TLS and sending `X-Forwarded-Proto: https`.
+- `A2A_DATABASE_URL`, or `A2A_DATABASE_URL_FILE` (absolute path) to keep the password out of the environment.
+- The database role must be an ordinary role (not superuser, no BYPASSRLS) that owns the A2A database, because team
+  isolation relies on PostgreSQL row-level security; start-up refuses other roles before migrating.
+Development mode and the local stack are unchanged; their data belongs to the built-in local team.
+
+First admin, on the server host with the same database settings (prints one single-use link, valid 24 hours):
+```powershell
+node server/dist/server/scripts/admin.js bootstrap "<team name>" --url https://<server address>
+```
+Open the link, choose a login, display name and password. More teams: `add-team "<name>" --url ...`; more
+people: `invite "<team>" [--admin] --url ...`, or “Invite a member” in the dashboard (team admins).
+The server test suite's team-mode process test also needs `dashboard/dist`.
+
+Reporting from a device to a team server:
+1. In the dashboard, open “Devices” → “Enroll a device”; it shows a command with a single-use code (15 minutes).
+2. On the device (reporter built), run it, adding `--ca <file>` if the server uses a private CA:
+   ```powershell
+   node reporter/dist/src/enroll-main.js https://<server> <code> --label "laptop"
+   ```
+3. Run the reporter without `A2A_DEV_TOKEN`: `node reporter/dist/src/reporter-main.js`, and install the hooks
+   as above. `node server/dist/server/scripts/hooks.js status` shows the enrollment and whether the server
+   accepts it. A revoked device keeps its events queued until it is enrolled again.
+   Events recorded before a device joins a team (or for another team or user) are deleted unsent: the command asks
+   first, or takes `--keep-queued` or `--discard-queued`. Enrolling again for the same team and user keeps them.
+
+Admins remove a member under "Members" in the dashboard header: access and devices stop at once, and that member's
+open codes and invitations for the team are cancelled. A team keeps at least one admin.
+
+Each member chooses in the dashboard header what a team sees of their sessions: status, name and device label (the
+default), or nothing. The audit log is in the database (operators only):
+`SELECT at, actor_user_id, action, target_id FROM audit_log ORDER BY at DESC;`

@@ -434,8 +434,69 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
 - **Authentication (temporary, development only):** one shared token from `A2A_DEV_TOKEN` (32–512 printable
   ASCII characters; start-up refused without it). Checked in `onRequest`, before the body is read, by a
   constant-time comparison of SHA-256 digests; the scheme is case-insensitive.
-- **Binding:** `127.0.0.1:8787` by default; only loopback hosts (`127.0.0.1`, `::1`, `localhost`) are accepted,
-  because there is no TLS yet.
+- **Binding:** `127.0.0.1:8787` by default; in development mode only loopback hosts (`127.0.0.1`, `::1`,
+  `localhost`) are accepted.
+- **Modes (D-037 step 7a, `server/src/config.ts`):** `A2A_MODE=development` (default) is the above. `A2A_MODE=team`
+  refuses `A2A_DEV_TOKEN` and requires exactly one transport: TLS in the server (`A2A_TLS_CERT`, `A2A_TLS_KEY`:
+  absolute PEM paths, checked to load and match; TLS 1.2+) or a TLS reverse proxy (`A2A_TRUSTED_PROXY`, an IP
+  address; the server must bind a loopback or private address, answers only that peer, and only requests with
+  `X-Forwarded-Proto: https`; otherwise 403 `untrusted_peer` / `insecure_transport`). Team transports send
+  `Strict-Transport-Security: max-age=31536000`. Team settings in development mode are refused. The database URL
+  may come from `A2A_DATABASE_URL_FILE` instead. Until credentials exist (steps 7c, 7d) every authenticated route
+  answers 401 in team mode.
+- **Teams (D-037 step 7b, migration 0004, `server/src/scope.ts`):** every stored row carries `team_id`
+  (`teams` table; data from before teams, and all development-mode data, belong to the local team
+  `00000000-0000-4000-8000-000000000001`). Event IDs are unique per team. Two layers: every query filters by
+  team, and every data query runs in a transaction that sets `a2a.team_ids`; row-level security (forced, so it
+  binds the tables' owner) hides other teams' rows and refuses writes into them. A credential resolves to a scope
+  (`resolveBearer`): teams it may read, and the one team it writes to; write routes need a write team and read
+  routes a read team (otherwise 403 `forbidden`). Another team's session answers 404 exactly like a missing one.
+  `team_id` is never in an API response. Team mode refuses to start (`database_role_bypasses_rls`, checked before
+  migrating) with a superuser or BYPASSRLS role; development mode may use either.
+- **Accounts and sign-in (D-037 step 7c, migration 0005, `server/src/accounts.ts`, `web.ts`, `passwords.ts`):**
+  team mode only. Users join teams through single-use invitations (24 h; SHA-256 stored) created by
+  `server/scripts/admin.ts` or a team admin (`POST /v1/invitations`). Passwords: scrypt N=2^17 r=8 p=1, at
+  least 12 characters, a short common-password list and no login or name inside. `POST /v1/auth/login` answers
+  one fixed 401 `invalid_credentials` (unknown accounts cost one scrypt too); 10 failures in 15 minutes lock the
+  account for 15 minutes; a delay per source address grows from 0.25 s to 8 s (memory only). Sessions: cookie
+  `__Host-a2a` (256-bit, HttpOnly, Secure, SameSite=Strict; SHA-256 stored), 12 h idle, 7 days at most, ended by
+  logout or a password change. Every POST under `/v1/auth/` and `/v1/invitations` needs `X-A2A: 1`,
+  `Origin: https://<Host>` and `Sec-Fetch-Site` absent or same-origin (else 403). Read routes take the cookie and
+  read the user's teams; a cookie never authorizes writes. The server serves `dashboard/dist` on the same origin
+  (`/api/v1/...` is rewritten to `/v1/...`) with `Content-Security-Policy` (see `web.ts`), `nosniff`,
+  `no-referrer`, `DENY` framing and `no-store` on every response. The dashboard asks `/api/v1/auth/me`: 404 (the
+  development proxy) means development mode without sign-in.
+- **Reporter enrollment (D-037 step 7d, migration 0006, `server/src/reporter-credentials.ts`,
+  `reporter/src/credential.ts`, `reporter/src/enroll-main.ts`):** a member (or a team admin for a member) gets a
+  128-bit enrollment code (single use, 15 minutes; SHA-256 stored) from `POST /v1/enrollment-codes`. On the
+  device, `enroll-main.js <https://server> <code> [--label] [--ca <PEM>]` generates a 256-bit secret, writes it to
+  `<root>\reporter\credential.next` (owner-only), sends code, reporter ID and secret to `POST /v1/reporter/enroll`
+  over verified TLS, and on success renames it to `credential`. In team mode the reporter (no
+  `A2A_DEV_TOKEN`) reads that file for each request and sends `Authorization: Bearer <reporter_id>.<secret>`;
+  the server resolves it on every request (revocation is immediate) to a write-only scope for the credential's
+  team, and refuses a body naming another `reporter_id`. TLS: Node's CA store plus the recorded CA, TLS 1.2+,
+  verification always on. Rotation: every 30 days the reporter writes a new secret to `credential.next`, calls
+  `POST /v1/reporter/rotate`, then promotes it; the previous secret stays valid 10 minutes. If the saved secret
+  is refused while `credential.next` exists, the reporter tries that one and promotes it when accepted.
+  `delivery.json` records `credential`: `not_enrolled`, `enrolled` or `refused`; `hooks.js status` shows it.
+  `GET /v1/reporters` lists a user's own devices (and, for admins, their team's); `POST
+  /v1/reporters/<id>/revoke` revokes one.
+- **Hardening after the review (EXP-4.18):** `checkPassword` counts an attempt in one statement before checking it;
+  all password hashing goes through `inHashingSlot` (2 running, 16 waiting, then 429). `GET /v1/teams/<id>/members` and
+  `POST /v1/teams/<id>/members/remove` (admins). `resolveReporter` and enrollment require current membership.
+  `POST /v1/reporter/enroll/check` tells the holder of a code an opaque account value without using the code; the
+  reporter saves it with `deliver_from`, deletes earlier events once the server has accepted the credential
+  (`discarded` in `delivery.json`), and never sends them. `purgeEndedAccess` runs daily with the audit purge.
+- **Sharing, owners, audit, limits (D-037 step 7e, migration 0007):** `session_owners` records the user who first
+  reported a session, in the transaction that stores its events; events from another user are rejected with
+  `foreign_session`. `memberships.sharing` is `status_only` (default) or `nothing`, set by the member with
+  `POST /v1/sharing`. List, detail and timeline all start from `loadIndexedSessions`, which leaves out sessions not
+  shared with the viewer (404 like a missing one) and adds `owner` (display name) and `device` (label); both are
+  null in development. `audit_log` (`src/audit.ts`): time, actor user ID, action, target ID; written in the
+  action's transaction; purged after 365 days at start-up and daily in team mode; no API. `src/rate-limit.ts`:
+  in-memory token buckets keyed by authenticated identity (600 events, 4 heartbeats and 4 rotations a minute per
+  reporter; 120 requests a minute per login session); 429 `rate_limited`, checked before the body is read. The
+  reporter treats 429 like 503.
 - **Start-up and shutdown:** configuration → migrations → listen; failures exit 1 with
   `a2a-server: start-up failed (<code>)` (`missing_database_url`, `invalid_database_url`,
   `database_unavailable`, `migration_mismatch`, `migration_failed`, …). On SIGINT/SIGTERM/SIGBREAK the server

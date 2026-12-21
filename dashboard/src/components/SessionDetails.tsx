@@ -1,6 +1,8 @@
-import type { SessionStatus, StatusApi } from '../api/types.ts';
+import { useState } from 'react';
+
+import { EVENT_TYPES, type EventType, type SessionStatus, type StatusApi } from '../api/types.ts';
 import { useSessionDetail, type Failure } from '../data.ts';
-import { elapsedSince, EVENT_LABEL, formatClock, PROVIDER_LABEL, STATUS_DESCRIPTION, STATUS_LABEL, STATUS_TONE } from '../format.ts';
+import { elapsedSince, EVENT_LABEL, formatClock, formatDate, formatDateTime, contactMarkers, type ContactMarker, formatDuration, NOTE_LABEL, PROVIDER_LABEL, receiptDelay, SILENCE_MS, zoneLabel, STATUS_DESCRIPTION, STATUS_LABEL, STATUS_TONE } from '../format.ts';
 import { FailureNotice, Notice } from './Notice.tsx';
 import { StatusDot, StatusLabel } from './StatusDot.tsx';
 
@@ -29,7 +31,9 @@ export function SessionDetails({
   listFailure: Failure | undefined;
   onClose: () => void;
 }) {
-  const detail = useSessionDetail(api, sessionRef, refreshMs);
+  const [eventType, setEventType] = useState<EventType | undefined>();
+  const filtered = eventType !== undefined;
+  const detail = useSessionDetail(api, sessionRef, refreshMs, eventType);
   const value: typeof detail.value = listFailure === undefined ? detail.value : { state: 'failed', failure: listFailure };
   const loadMore = detail.loadMore;
   return (
@@ -52,30 +56,82 @@ export function SessionDetails({
                 <span className="font-mono text-xs break-all text-zinc-300">{value.value.session.session_ref}</span>
               </Field>
               <Field label="Provider">{PROVIDER_LABEL[value.value.session.provider]}</Field>
+              {value.value.session.owner !== null && <Field label="Owner">{value.value.session.owner}</Field>}
+              {value.value.session.device !== null && <Field label="Device">{value.value.session.device}</Field>}
               <Field label="In status since">
                 <span className="tabular-nums">
-                  {formatClock(value.value.session.status_since)} <span className="text-zinc-500">({elapsedSince(value.value.session.status_since, now)})</span>
+                  {formatDateTime(value.value.session.status_since)} <span className="text-zinc-500">({elapsedSince(value.value.session.status_since, now)})</span>
                 </span>
               </Field>
               <Field label="Last event">
                 <span className="tabular-nums">
-                  {formatClock(value.value.session.last_event_at)} <span className="text-zinc-500">({elapsedSince(value.value.session.last_event_at, now)} ago)</span>
+                  {formatDateTime(value.value.session.last_event_at)} <span className="text-zinc-500">({elapsedSince(value.value.session.last_event_at, now)} ago)</span>
                 </span>
               </Field>
               <Field label="Events">{value.value.session.event_count}</Field>
               <Field label="Session start">{value.value.session.start_missing ? 'Not observed' : 'Observed'}</Field>
             </dl>
-            <h3 className="mt-6 text-xs font-medium tracking-wide text-zinc-500 uppercase">Event timeline</h3>
+            <div className="mt-6 flex items-center justify-between gap-3">
+              <h3 className="text-xs font-medium tracking-wide text-zinc-500 uppercase">Event timeline</h3>
+              <label className="flex items-center gap-2 text-xs text-zinc-500">
+                Show
+                <select
+                  value={eventType ?? ''}
+                  onChange={(e) => setEventType(e.target.value === '' ? undefined : (e.target.value as EventType))}
+                  className="rounded-md border border-zinc-700 bg-zinc-900 px-1.5 py-0.5 text-xs text-zinc-200"
+                >
+                  <option value="">All events</option>
+                  {EVENT_TYPES.map((t) => (
+                    <option key={t} value={t}>
+                      {EVENT_LABEL[t]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            {filtered && (
+              <p className="mt-1 text-xs text-zinc-500" data-testid="timeline-filtered">
+                Only “{EVENT_LABEL[eventType]}” events. Statuses are those of the full history; gaps and contact changes are hidden.
+              </p>
+            )}
             <ol aria-label="Event timeline" className="mt-2">
               {value.value.events.map((event, i) => {
+                const markers = filtered ? [] : contactMarkers(value.value.contactGaps).filter(
+                  (m) => m.at <= event.observed_at && (i === 0 || m.at > (value.value.events[i - 1]?.observed_at ?? '')),
+                );
                 const previous: SessionStatus | undefined = value.value.events[i - 1]?.status_after;
-                const changed = previous !== event.status_after;
+                const changed = filtered || previous !== event.status_after;
+                const before = value.value.events[i - 1];
+                const newDay = before === undefined || formatDate(before.observed_at) !== formatDate(event.observed_at);
+                const late = receiptDelay(event);
+                const silence = before === undefined || filtered ? 0 : Date.parse(event.observed_at) - Date.parse(before.observed_at);
                 return (
-                  <li key={event.event_id} className="grid grid-cols-[4.5rem_1fr_auto] items-baseline gap-3 border-b border-zinc-900 py-1.5 text-sm">
-                    <time dateTime={event.observed_at} className="font-mono text-xs text-zinc-500 tabular-nums">
+                  <li key={event.event_id} className="grid grid-cols-[4.5rem_1fr_auto] items-baseline gap-x-3 border-b border-zinc-900 py-1.5 text-sm">
+                    {markers.map((m) => (
+                      <ContactLine key={`${m.at}${m.text}`} marker={m} />
+                    ))}
+                    {silence >= SILENCE_MS && (
+                      <div className="col-span-3 pb-1 text-xs text-zinc-500 italic" data-testid="timeline-silence">
+                        No events observed for {formatDuration(silence)}
+                      </div>
+                    )}
+                    {newDay && (
+                      <div className="col-span-3 pt-1 pb-1 text-xs font-medium text-zinc-400" data-testid="timeline-date">
+                        {formatDate(event.observed_at)} ({zoneLabel(event.observed_at)})
+                      </div>
+                    )}
+                    <time dateTime={event.observed_at} title={`Observed ${event.observed_at}, received ${event.received_at} (UTC)`} className="font-mono text-xs text-zinc-500 tabular-nums">
                       {formatClock(event.observed_at)}
                     </time>
-                    <span className="text-zinc-300">{EVENT_LABEL[event.event_type]}</span>
+                    <span className="text-zinc-300">
+                      {EVENT_LABEL[event.event_type]}
+                      {late !== undefined && <span className="ml-2 text-xs text-zinc-500">received {formatDuration(late)} later</span>}
+                      {event.note !== null && (
+                        <span className="block text-xs text-amber-300/80" data-testid="timeline-note">
+                          {NOTE_LABEL[event.note]}
+                        </span>
+                      )}
+                    </span>
                     {changed ? (
                       <span className={`inline-flex items-center gap-1.5 text-xs ${STATUS_TONE[event.status_after].text}`}>
                         <StatusDot status={event.status_after} />
@@ -88,17 +144,40 @@ export function SessionDetails({
                 );
               })}
             </ol>
+            {!value.value.hasMore &&
+              !filtered &&
+              contactMarkers(value.value.contactGaps)
+                .filter((m) => m.at > (value.value.events.at(-1)?.observed_at ?? ''))
+                .map((m) => (
+                  <div key={`${m.at}${m.text}`} className="grid grid-cols-[4.5rem_1fr] gap-x-3 py-1.5">
+                    <ContactLine marker={m} />
+                  </div>
+                ))}
             {value.value.hasMore && (
               <button type="button" onClick={loadMore} className="mt-3 w-full rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:border-zinc-500">
                 Load more events
               </button>
             )}
             <p className="mt-3 text-xs text-zinc-600">
-              Showing {value.value.events.length} of {value.value.session.event_count} events
+              {filtered
+                ? `Showing ${value.value.events.length}${value.value.hasMore ? '+' : ''} matching events of ${value.value.session.event_count}`
+                : `Showing ${value.value.events.length} of ${value.value.session.event_count} events`}
             </p>
           </>
         )}
       </div>
     </aside>
+  );
+}
+
+/** A contact gap marker: server time, shown in the local zone like the events. */
+function ContactLine({ marker }: { readonly marker: ContactMarker }) {
+  return (
+    <div className="col-span-3 grid grid-cols-[4.5rem_1fr] gap-x-3 pb-1 text-xs text-violet-300" data-testid="timeline-contact">
+      <time dateTime={marker.at} title={`${marker.at} (UTC, server clock)`} className="font-mono tabular-nums">
+        {formatClock(marker.at)}
+      </time>
+      <span>{marker.text}</span>
+    </div>
   );
 }

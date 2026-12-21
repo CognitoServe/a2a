@@ -597,3 +597,54 @@ describe('sensitive information never appears in outputs or errors', () => {
     assertExcludes(result, [...SENSITIVE_MARKERS, TEST_KEY_MATERIAL]);
   });
 });
+
+describe('Codex payloads (EXP-4.11 shapes)', () => {
+  const SECRET = ['sk', 'proj', 'SYNTHETICx0x0'].join('-');
+  /** Field set observed from Codex CLI 0.179.0, with synthetic values that must never leak. */
+  const codex = (hookEventName: string, sessionId = '019b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d') =>
+    JSON.stringify({
+      session_id: sessionId,
+      turn_id: '019b3c4d-0000-7000-8000-000000000000',
+      transcript_path: null,
+      cwd: `C:\\Users\\someone\\${SECRET}`,
+      hook_event_name: hookEventName,
+      model: 'gpt-x',
+      permission_mode: 'default',
+      prompt: `deploy with ${SECRET}`,
+      tool_name: 'Bash',
+      tool_input: { command: `echo ${SECRET}` },
+      tool_response: SECRET,
+      last_assistant_message: SECRET,
+      stop_hook_active: false,
+    });
+  const expected: [string, string][] = [
+    ['SessionStart', 'session_start'],
+    ['UserPromptSubmit', 'prompt_submit'],
+    ['PreToolUse', 'tool_use_start'],
+    ['PermissionRequest', 'permission_request'],
+    ['PostToolUse', 'tool_use_end'],
+    ['Stop', 'agent_stop'],
+    ['SessionEnd', 'session_end'],
+  ];
+  for (const [name, type] of expected) {
+    it(`normalizes Codex ${name} to ${type} with provider codex and nothing else`, () => {
+      const result = normalizeClaudeCodeHookInput(codex(name), KEY, NOW, 'codex');
+      assert.ok(result.ok);
+      assert.equal(result.event.provider, 'codex');
+      assert.equal(result.event.event_type, type);
+      const ref = deriveSessionRef(KEY, 'codex', '019b3c4d-5e6f-7a8b-9c0d-1e2f3a4b5c6d');
+      assert.ok(ref.ok);
+      assert.equal(result.event.session_ref, ref.sessionRef);
+      assertExcludes(JSON.stringify(result), [SECRET, 'someone', '019b3c4d', 'gpt-x', 'Bash']);
+    });
+  }
+  it('rejects Claude-only and unmapped Codex events', () => {
+    for (const name of ['StopFailure', 'PostToolUseFailure', 'Interrupt', 'PostModelRequest', 'PreCompact', 'SubagentStart']) {
+      const result = normalizeClaudeCodeHookInput(codex(name), KEY, NOW, 'codex');
+      assert.deepEqual(result, { ok: false, error: { code: 'unsupported_event', field: 'hook_event_name' } }, name);
+    }
+  });
+  it('keeps the Claude Code event set for Claude Code payloads', () => {
+    assert.equal(normalizeClaudeCodeHookInput(codex('StopFailure'), KEY, NOW).ok, true);
+  });
+});

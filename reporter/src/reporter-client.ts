@@ -48,6 +48,8 @@ export interface ClientOptions {
 export interface EventMetadata {
   readonly hookEventName: string;
   readonly sessionId: string;
+  /** Omitted for Claude Code (the original frame format). */
+  readonly provider?: 'codex';
 }
 
 /** Submits one event's allow-listed metadata. Never rejects: invalid arguments give `invalid_argument`. */
@@ -70,11 +72,13 @@ async function sendEventUnchecked(
     typeof metadata !== 'object' ||
     metadata === null ||
     typeof metadata.hookEventName !== 'string' ||
-    typeof metadata.sessionId !== 'string'
+    typeof metadata.sessionId !== 'string' ||
+    (metadata.provider !== undefined && metadata.provider !== 'codex')
   ) {
     return { ok: false, code: 'invalid_argument' };
   }
-  const response = await exchange(options, { type: 'event', hook_event_name: metadata.hookEventName, session_id: metadata.sessionId });
+  const request = { type: 'event', hook_event_name: metadata.hookEventName, session_id: metadata.sessionId };
+  const response = await exchange(options, metadata.provider === undefined ? request : { ...request, provider: metadata.provider });
   if (!response.ok) {
     return response;
   }

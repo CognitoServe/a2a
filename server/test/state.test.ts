@@ -14,7 +14,8 @@ import { buildApp, type IngestionResponse } from '../src/app.js';
 import { createPool } from '../src/db.js';
 import { migrate } from '../src/migrate.js';
 import type { NormalizedEvent } from '../src/schema.js';
-import { compareEvents, deriveSessionStates, loadSessionStates, next, SESSION_STATUSES, STATUS_LABELS, type SessionState, type SessionStatus } from '../src/state.js';
+import { compareEvents, deriveSessionStates, loadSessionStates, next, sessionTimeline, SESSION_STATUSES, STATUS_LABELS, type SessionState, type SessionStatus } from '../src/state.js';
+import { LOCAL_TEAM_ID } from '../src/scope.js';
 import { newToken, post } from './support/fixtures.js';
 import { createCluster, type TestCluster } from './support/pg-cluster.js';
 
@@ -187,6 +188,46 @@ describe('duplicate, delayed, missing and out-of-order events', () => {
   });
 });
 
+describe('history notes (checkpoint 2)', () => {
+  const notes = (types: readonly Type[]) => sessionTimeline(session(types)).map((e) => e.note);
+
+  it('marks nothing in complete real histories', () => {
+    // Recorded from real sessions (EXP-4.3 run A: desktop binary with an approval; EXP-4.4 desktop session).
+    const runA: Type[] = ['session_start', 'prompt_submit', 'tool_use_start', 'permission_request', 'tool_use_end', 'agent_stop', 'prompt_submit', 'agent_stop', 'session_end'];
+    const desktop: Type[] = ['session_start', 'prompt_submit', 'tool_use_start', 'tool_use_end', 'tool_use_start', 'permission_request', 'tool_use_end', 'agent_stop'];
+    assert.deepEqual(notes(runA), runA.map(() => null));
+    assert.deepEqual(notes(desktop), desktop.map(() => null));
+    // Resumed after end: a new session_start is normal.
+    assert.deepEqual(notes(['session_start', 'session_end', 'session_start', 'prompt_submit']), [null, null, null, null]);
+  });
+
+  it('marks a missing start only on the first event and only when no start was observed', () => {
+    // Recorded: hooks installed while a desktop session was running (EXP-4.6).
+    assert.deepEqual(notes(['tool_use_end', 'tool_use_start', 'tool_use_end']), ['start_missing', null, null]);
+    const late = session(['prompt_submit', 'session_start'], undefined, [0, 1000]);
+    assert.deepEqual(sessionTimeline(late).map((e) => e.note), [null, null]);
+  });
+
+  it('marks turns whose prompt was not observed', () => {
+    assert.deepEqual(notes(['session_start', 'prompt_submit', 'agent_stop', 'agent_stop']), [null, null, null, 'prompt_missing']);
+    assert.deepEqual(notes(['session_start', 'agent_stop']), [null, 'prompt_missing']);
+    assert.deepEqual(notes(['prompt_submit', 'agent_turn_failure', 'agent_stop']), ['start_missing', null, 'prompt_missing']);
+  });
+
+  it('marks late turn events and events after the end, which the status ignores', () => {
+    const types: Type[] = ['session_start', 'prompt_submit', 'agent_stop', 'tool_use_end', 'permission_request', 'session_end', 'agent_stop', 'tool_use_start'];
+    const timeline = sessionTimeline(session(types));
+    assert.deepEqual(timeline.map((e) => e.note), [null, null, null, 'after_turn', 'after_turn', null, 'after_end', 'after_end']);
+    assert.deepEqual(timeline.map((e) => e.status_after).slice(3), ['your_turn', 'your_turn', 'ended', 'ended', 'ended']);
+  });
+
+  it('gives the same notes whatever the delivery order', () => {
+    const events = session(['session_start', 'prompt_submit', 'agent_stop', 'tool_use_end', 'agent_stop', 'session_end', 'prompt_submit']);
+    const expected = sessionTimeline(events).map((e) => [e.event.event_id, e.note]);
+    for (let i = 0; i < 20; i++) assert.deepEqual(sessionTimeline(shuffle([...events, ...events])).map((e) => [e.event.event_id, e.note]), expected);
+  });
+});
+
 describe('concurrent sessions', () => {
   it('tracks interleaved sessions independently', () => {
     const shapes: Type[][] = [
@@ -258,15 +299,15 @@ describe('recovery from the persisted event history (real PostgreSQL)', () => {
     }
     const pool = createPool(databaseUrl); // a fresh process's view of the same history
     try {
-      assert.deepEqual(await loadSessionStates(pool), expected);
+      assert.deepEqual(await loadSessionStates(pool, [LOCAL_TEAM_ID]), expected);
       assert.deepEqual(
-        (await loadSessionStates(pool)).map((s) => s.status),
+        (await loadSessionStates(pool, [LOCAL_TEAM_ID])).map((s) => s.status),
         expected.map((s) => s.status),
       );
       assert.deepEqual(new Set(expected.map((s) => s.status)), new Set(['ended', 'needs_approval', 'your_turn', 'failed']));
       const ref = sessions[1]?.[0]?.session_ref ?? '';
-      assert.deepEqual(await loadSessionStates(pool, [ref]), expected.filter((s) => s.session_ref === ref));
-      assert.deepEqual(await loadSessionStates(pool, [randomBytes(32).toString('hex')]), []);
+      assert.deepEqual(await loadSessionStates(pool, [LOCAL_TEAM_ID], [ref]), expected.filter((s) => s.session_ref === ref));
+      assert.deepEqual(await loadSessionStates(pool, [LOCAL_TEAM_ID], [randomBytes(32).toString('hex')]), []);
     } finally {
       await pool.end();
     }

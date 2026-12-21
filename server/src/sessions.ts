@@ -13,7 +13,8 @@
  */
 
 import { EVENT_TYPES, PROVIDERS, type NormalizedEvent } from './schema.js';
-import { compareEvents, SESSION_STATUSES, type SessionState, type SessionStatus, type TimelineEntry } from './state.js';
+import type { ContactState } from './contact.js';
+import { compareEvents, SESSION_STATUSES, type SessionSummary, type SessionStatus, type TimelineEntry, type StoredEvent } from './state.js';
 
 export const DEFAULT_PAGE_SIZE = 50;
 export const MAX_PAGE_SIZE = 200;
@@ -37,6 +38,7 @@ const NEEDS_ATTENTION: ReadonlySet<SessionStatus> = new Set(['needs_approval', '
 const SESSION_REF = /^[0-9a-f]{64}$/;
 const LIMIT = /^[1-9][0-9]{0,2}$/;
 const TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const REF_PREFIX = /^[0-9a-f]{4,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 export type QueryError = 'invalid_query' | 'invalid_cursor';
@@ -57,6 +59,21 @@ function readQuery(query: unknown, allowed: readonly string[]): Map<string, stri
     values.set(key, value);
   }
   return values;
+}
+
+/** Optional `from`/`to` timestamps (API format, real instants, from <= to); `undefined` when invalid. */
+function readRange(values: Map<string, string>, fromKey: string, toKey: string): { from?: string; to?: string } | undefined {
+  const from = values.get(fromKey);
+  const to = values.get(toKey);
+  for (const value of [from, to]) {
+    if (value !== undefined && (!TIMESTAMP.test(value) || Number.isNaN(Date.parse(value)) || new Date(value).toISOString() !== value)) {
+      return undefined;
+    }
+  }
+  if (from !== undefined && to !== undefined && from > to) {
+    return undefined;
+  }
+  return { ...(from === undefined ? {} : { from }), ...(to === undefined ? {} : { to }) };
 }
 
 function readLimit(values: Map<string, string>): number | undefined {
@@ -84,13 +101,18 @@ function decode(cursor: string): string[] | undefined {
 export interface SessionListQuery {
   readonly provider: string | undefined;
   readonly status: SessionStatus | undefined;
+  /** Hexadecimal prefix of `session_ref` (4 to 64 characters). */
+  readonly ref: string | undefined;
+  /** Sessions with an event in [`active_from`, `active_to`]: last event at or after the start, first at or before the end. */
+  readonly activeFrom: string | undefined;
+  readonly activeTo: string | undefined;
   readonly limit: number;
   /** Position after which the page starts. */
   readonly after: { readonly rank: number; readonly since: string; readonly ref: string } | undefined;
 }
 
 export function parseSessionListQuery(query: unknown): Parsed<SessionListQuery> {
-  const values = readQuery(query, ['provider', 'status', 'limit', 'cursor']);
+  const values = readQuery(query, ['provider', 'status', 'ref', 'active_from', 'active_to', 'limit', 'cursor']);
   if (values === undefined) {
     return { ok: false, error: 'invalid_query' };
   }
@@ -102,8 +124,10 @@ export function parseSessionListQuery(query: unknown): Parsed<SessionListQuery> 
   if (status !== undefined && !(SESSION_STATUSES as readonly string[]).includes(status)) {
     return { ok: false, error: 'invalid_query' };
   }
+  const ref = values.get('ref');
+  const range = readRange(values, 'active_from', 'active_to');
   const limit = readLimit(values);
-  if (limit === undefined) {
+  if (limit === undefined || range === undefined || (ref !== undefined && !REF_PREFIX.test(ref))) {
     return { ok: false, error: 'invalid_query' };
   }
   const cursor = values.get('cursor');
@@ -116,7 +140,7 @@ export function parseSessionListQuery(query: unknown): Parsed<SessionListQuery> 
     }
     after = { rank: Number(rank), since: since as string, ref };
   }
-  return { ok: true, value: { provider, status: status as SessionStatus | undefined, limit, after } };
+  return { ok: true, value: { provider, status: status as SessionStatus | undefined, ref, activeFrom: range.from, activeTo: range.to, limit, after } };
 }
 
 /** Attention rank, then most recent status change first, then `session_ref`: a total order. */
@@ -130,10 +154,10 @@ function compareSessions(a: { rank: number; since: string; ref: string }, b: { r
   return a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0;
 }
 
-const keyOf = (state: SessionState) => ({ rank: ATTENTION_RANK[state.status], since: state.status_since, ref: state.session_ref });
+const keyOf = (state: SessionSummary) => ({ rank: ATTENTION_RANK[state.status], since: state.status_since, ref: state.session_ref });
 
 /** The session fields the API returns. */
-export function sessionView(state: SessionState) {
+export function sessionView(state: ContactState & { readonly owner?: string | null; readonly device?: string | null }) {
   return {
     session_ref: state.session_ref,
     provider: state.provider,
@@ -141,12 +165,15 @@ export function sessionView(state: SessionState) {
     needs_attention: NEEDS_ATTENTION.has(state.status),
     status_since: state.status_since,
     last_event_at: state.last_event_at,
+    last_seen_at: state.last_seen_at,
     event_count: state.events,
     start_missing: state.start_missing,
+    owner: state.owner ?? null,
+    device: state.device ?? null,
   };
 }
 
-export function sessionPage(states: readonly SessionState[], query: SessionListQuery) {
+export function sessionPage(states: readonly (ContactState & { readonly owner?: string | null; readonly device?: string | null })[], query: SessionListQuery) {
   const matching = states
     .filter((state) => (query.provider === undefined || state.provider === query.provider) && (query.status === undefined || state.status === query.status))
     .sort((a, b) => compareSessions(keyOf(a), keyOf(b)));
@@ -164,14 +191,21 @@ export function sessionPage(states: readonly SessionState[], query: SessionListQ
 // ------------------------------------------------------------------------------------------------- events
 
 export interface EventPageQuery {
+  /** Only events of this type. */
+  readonly eventType: NormalizedEvent['event_type'] | undefined;
+  /** Only events observed in [`from`, `to`]. */
+  readonly from: string | undefined;
+  readonly to: string | undefined;
   readonly limit: number;
   readonly after: { readonly observed_at: string; readonly event_type: NormalizedEvent['event_type']; readonly event_id: string } | undefined;
 }
 
 export function parseEventPageQuery(query: unknown): Parsed<EventPageQuery> {
-  const values = readQuery(query, ['limit', 'cursor']);
+  const values = readQuery(query, ['event_type', 'from', 'to', 'limit', 'cursor']);
   const limit = values === undefined ? undefined : readLimit(values);
-  if (values === undefined || limit === undefined) {
+  const range = values === undefined ? undefined : readRange(values, 'from', 'to');
+  const eventType = values?.get('event_type');
+  if (values === undefined || limit === undefined || range === undefined || (eventType !== undefined && !isEventType(eventType))) {
     return { ok: false, error: 'invalid_query' };
   }
   const cursor = values.get('cursor');
@@ -184,13 +218,22 @@ export function parseEventPageQuery(query: unknown): Parsed<EventPageQuery> {
     }
     after = { observed_at: observedAt as string, event_type: eventType, event_id: eventId as string };
   }
-  return { ok: true, value: { limit, after } };
+  return { ok: true, value: { eventType: eventType as NormalizedEvent['event_type'] | undefined, from: range.from, to: range.to, limit, after } };
 }
 
 const isEventType = (value: unknown): value is NormalizedEvent['event_type'] => typeof value === 'string' && (EVENT_TYPES as readonly string[]).includes(value);
 
-/** A page of a session's timeline, in engine order (`compareEvents`). */
-export function eventPage(timeline: readonly TimelineEntry[], query: EventPageQuery) {
+/**
+ * A page of a session's timeline, in engine order (`compareEvents`). Filters select entries of the full timeline,
+ * so `status_after` and `note` are those of the whole history, not of the filtered subset.
+ */
+export function eventPage(all: readonly TimelineEntry<StoredEvent>[], query: EventPageQuery) {
+  const timeline = all.filter(
+    ({ event }) =>
+      (query.eventType === undefined || event.event_type === query.eventType) &&
+      (query.from === undefined || event.observed_at >= query.from) &&
+      (query.to === undefined || event.observed_at <= query.to),
+  );
   const after = query.after;
   const position = after === undefined ? undefined : ({ ...after, schema_version: 1, provider: 'claude-code', session_ref: '' } as NormalizedEvent);
   const start = position === undefined ? 0 : timeline.findIndex((entry) => compareEvents(entry.event, position) > 0);
@@ -202,7 +245,9 @@ export function eventPage(timeline: readonly TimelineEntry[], query: EventPageQu
       event_id: entry.event.event_id,
       event_type: entry.event.event_type,
       observed_at: entry.event.observed_at,
+      received_at: entry.event.received_at,
       status_after: entry.status_after,
+      note: entry.note,
     })),
     next_cursor: more && last !== undefined ? encode([last.event.observed_at, last.event.event_type, last.event.event_id]) : null,
   };

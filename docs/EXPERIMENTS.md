@@ -1073,3 +1073,355 @@ synchronous hooks' worst case is bounded by the hook's 2 s lifetime per event, n
   `A2A_DEV_TOKEN` in a UI hint; the check now looks for the token value, environment reads and browser
   storage instead (driver defect, not a product bug).
 - Server `npm test` 232/232 (189 s, slow disk).
+
+## EXP-4.3 — Empty dashboard while Claude Code runs; live end-to-end validation (2026-12-20)
+
+**Symptom:** dashboard Connected, zero sessions, while Claude Code was in use.
+
+**Diagnosis [Verified]** (read-only, on the user's running stack):
+- Its reporter's `counters.json` and `delivery.json` were all zero and there was no `hook-failures.log`: no
+  hook had ever reached it. Events were lost at the first link, Claude Code → Hooks.
+- The running Claude Code process was the desktop-bundled 2.1.353. Its inline `--settings` had no `hooks` key,
+  user settings had no hooks, the project had no hook settings file, and nothing referenced A2A.
+- **Root cause:** the development stack registers hooks only for sessions started with the printed
+  `claude --settings` command (by design, Stage 4.2). The desktop session never loaded them. No fault was
+  found in hook, reporter, queue, sender, server, database, API or dashboard.
+
+**Live runs** (throwaway stacks on separate ports; the user's stack was not touched):
+| Run | Result |
+|---|---|
+| A: desktop-bundled binary 2.1.353, hooks from a temporary project `.claude/settings.local.json`, `--setting-sources user,project,local`, stream-json with `--permission-prompt-tool stdio` (the desktop app's mode) | Working → Needs approval (real permission request, held) → Working → Your turn → Ended; 9 events; 0 hook errors |
+| B: CLI 2.1.168, `-p --settings`, concurrent with A | separate session, Working → Ended, 4 events |
+| C: CLI 2.1.168 **interactive** TUI in a terminal, `--settings` | session_start, prompt_submit, tool_use_start, permission_request; shown as Needs approval |
+
+- **Server outage:** during it, A's turn finished in 1.1 s and 2 events stayed queued; after restart the queue
+  emptied (3 network failures counted, 0 rejected) and both events appeared. Browser showed "Cannot reach the
+  A2A server", then recovered without reload.
+- **Duplicates:** replaying a stored event: `accepted=0 duplicates=1`, event count unchanged.
+- **Missing events:** a session with only PostToolUse and Stop showed Your turn, "Start not observed". Closing
+  C's terminal delivered no `SessionEnd`, as expected for a killed process; its status does not become Ended.
+- **Isolation:** reporter killed: hook exit 0 in 57 ms.
+- **Leakage:** 0 hits (token, database password, marker, command, home, user name, session IDs) in API
+  answers, `events` rows (15), reporter files (key file excluded) and process output.
+
+**Limitation [Unverified]:** the desktop **application** itself was not observed with A2A hooks; run A proves
+its bundled binary and settings mode only. EXP-0.2.7 showed the app (2.1.352) running project-scoped hooks.
+Verifying needs a desktop session opened by a person (`docs/DEVELOPMENT.md`).
+
+**Change:** the empty state said "Sessions appear here once a reporter delivers events", which did not explain
+the situation. It and the stack's start-up text now say which sessions report (UI test fails on the old text).
+
+**Observed, not fixed:** at about 1024 px width with the details panel open, the six counter labels are
+truncated.
+
+## EXP-4.4 — Real Claude desktop session monitored (2026-12-20)
+
+**Method:** desktop app 19.39161.4 (bundled Claude Code 2.1.353). A throwaway folder got the stack's
+hooks as `.claude/settings.local.json`; with the user's approval a new local desktop session (permission mode
+`default`) was started in it through the app's session API. No global, user or A2A project settings changed.
+
+**Result [Verified]:** one session whose `session_ref` matches the desktop session's ID: session_start >
+prompt_submit > tool_use_start > tool_use_end > tool_use_start > permission_request (Needs approval, ~7 s) >
+tool_use_end > agent_stop. Statuses Your turn, Working, Needs approval, Working, Your turn. Sender 8 accepted,
+0 rejected, 0 failures. Leakage: 0 hits (session ID, synthetic key, file content and name, command, home, user
+name) in API answers and reporter files. Hooks and test files deleted afterwards.
+
+**How the app loads hooks [Verified]:** it runs the bundled binary with
+`--setting-sources user,project,local` and an inline `--settings` without a `hooks` key; no managed settings
+were present. So user- or project-level hook files are what connect a desktop session.
+
+**Not tested:** `SessionEnd` on this version (seen on archive with 2.1.352, EXP-0.2.7); user-level hooks;
+whether an already-running session picks up newly added hooks; the folder-trust prompt.
+
+## EXP-4.5 — Persistent stack and project hooks (2026-12-20)
+**Live run [Verified]** (temporary root, CLI 2.1.168, hooks placed by `hooks.js`, no `--settings`): one session,
+4 events, Ended. Stack stopped: a hook exited 0 with no output in 70 ms. Restarted: identical sessions. Stack
+process killed without clean-up and started again: identical sessions. Temporary data removed.
+**Defect found and fixed:** a relative storage path created data inside the current folder and the reporter failed;
+relative paths are now refused (test).
+**Tests:** `local-stack.test.ts` 6 (merge, idempotence, exact restore, unreadable file untouched, user-level
+refused, restart, second-instance refusal, 30-day deletion). Server 238/238; dashboard 45/45; live driver passed
+without Claude.
+**[Unverified]:** a desktop session with installer-placed hooks (same file as EXP-4.4); Ctrl+C in a real console
+with `--persist`; retention over real elapsed time.
+
+## EXP-4.6 — Checkpoint 1: dated timestamps, receipt time, hook-loading wording (2026-12-20)
+- **Observation [Verified]:** the desktop session running this work (app 19.39161.4, 2.1.353) started reporting to
+  the persistent stack after `hooks.js install` added hooks to its project mid-session: 9 events, "Start not
+  observed", Working while tools ran. Corrects the earlier wording that already-running sessions never connect (G-3).
+- **Change:** timeline events carry `received_at` (server clock, UTC); the details panel shows dates and the zone
+  offset (`2026-12-20 15:50:53 UTC+05:30`), a date heading with zone whenever the local date changes, and
+  "received … later" when receipt is at least 10 s after observation. Times stay in the browser's zone; the
+  `title` of each time gives both UTC instants.
+- **Tests:** dashboard 46/46 (new: midnight crossing in UTC+05:30, late receipt shown once; vitest runs with
+  `TZ=Asia/Kolkata`), server 238/238 (`received_at` present, UTC format, recent).
+- **Live [Verified]:** CLI 2.1.168 session: receipt delays 11–80 ms, no late marker. Hook events made during a 15 s
+  server outage arrived 20–21 s late (sender backoff) and showed "received 21s later" / "received 20s later" in the
+  browser under the correct date heading.
+
+## EXP-4.7 — Checkpoint 2: history completeness notes (2026-12-20)
+- **Change:** each timeline event carries `note` (server `HISTORY_NOTES`, derived in the same fold as the status):
+  `start_missing` (first event, no `session_start` observed at all), `prompt_missing` (a turn ended with no
+  `prompt_submit` since the previous turn end), `after_turn` (tool event or permission request while no turn is
+  observed in progress), `after_end` (event after `session_end`, except a resuming `session_start`). The dashboard
+  shows each note under its event and "No events observed for …" between events 10 minutes or more apart. Nothing
+  is inferred about unobserved activity; status rules are unchanged.
+- **Live [Verified]** (CLI 2.1.168, real PostgreSQL, production reporter): a complete session had no notes. In a
+  second session the reporter was killed right after `session_start` and restarted 4 s later, during a
+  `sleep 12` tool call: the timeline was `session_start`, `tool_use_end` [after_turn], `agent_stop`
+  [prompt_missing], `session_end`; `prompt_submit` and `tool_use_start` were lost; status Ended; the agent exited 0.
+- **Defect found and fixed in this checkpoint:** the first `after_turn` label, "Arrived after the turn ended", was
+  false for that real case (the event belonged to a turn whose start was lost). Now "Not within an observed turn;
+  status unchanged".
+- **Tests:** server 243 (5 new history-note tests using sequences recorded in EXP-4.3, 4.4, 4.6; note order
+  independent of delivery order); dashboard 47/47 (notes, silence marker, no notes on complete sessions).
+
+## EXP-4.8 — Checkpoint 3: heartbeats and Lost contact (2026-12-20, D-033)
+**Live [Verified]** (real PostgreSQL, production reporter and hook launcher, CLI 2.1.168; session started, then the
+agent killed with `taskkill /T /F` mid-turn, so no Stop or SessionEnd):
+| Scenario | Result |
+|---|---|
+| Agent killed, reporter running, 100 s | Working (heartbeats vouch for the reporter, not the agent: documented limit) |
+| Reporter down 40 s | Working throughout; no gap recorded |
+| Reporter down 128 s | Lost contact 86 s after the kill (90 s after its last heartbeat); Working 0.5 s after restart; gap 128 s recorded |
+| Server down 100 s | Lost contact for 19 s after the server returned, until the next heartbeat; gap 120 s recorded |
+| Leakage | 0 hits (token, user name, home, command) in reporter files, contact tables, API answers |
+Browser: Lost contact card and details ("The agent may still be running; this is not Ended."), timeline marker
+"Contact lost: nothing heard from the reporter since"; after restart Working with "Contact restored after 1m 47s".
+A first run was invalid as a test (the model ended its turn normally, so the session was Ended and never Lost
+contact, as designed); repeated with the agent killed mid-turn.
+
+**Tests:** server 252 (8 new contact tests: timeout boundary, Ended never lost, latest-of contact, gap filtering,
+heartbeat validation, reporter mapping, recovery, legacy sessions; 1 new delivery test for heartbeats); reporter 576;
+dashboard 48. Full parallel runs had 4 failures: 2 were expected test updates (reporter-id file, second migration),
+2 were load-related (hook latency median, a connection reset while three suites and a live run shared the machine);
+all 4 passed when rerun alone. The 1,000-card truncation test takes about 6 s here even on the last commit, so it got
+a 30 s timeout.
+
+**Observed limits:** after a server outage, sessions show Lost contact until the next heartbeat (up to 30 s). Sessions
+stored before this change have no reporter mapping; if not Ended they show Lost contact 90 s after their last event.
+
+## EXP-4.9 — Checkpoint 4: session index and history filters (2026-12-20, D-034)
+**Load [Verified]** (throwaway cluster; 100,000 events, 1,000 sessions, ingested 10 per batch in 13.3 s):
+`GET /v1/sessions?limit=200` median 5 ms with the index vs 230 ms for the previous path (derive all events);
+session detail 1 ms; full index rebuild 1,000 sessions in 0.64 s; no-op reconcile 29 ms.
+**Correctness tests (new, 6):** index equals the engine for 600 random events (equal-millisecond ties, 15 %
+late events, repeats, random batch sizes); 24 concurrent batches on the same sessions; reconcile of missing,
+miscounted, outdated and orphaned rows; rollback with the events; list and timeline filters including invalid
+input. Mutation check: breaking the incremental fold makes the random-history test fail.
+**Live [Verified]** (real CLI 2.1.168 sessions, persistent stack): 2 sessions indexed; the index table dropped
+and migration 3 unrecorded to mimic a pre-checkpoint database; on restart migration 3 applied, reconcile rebuilt
+2 rows and the session list was identical. Ref, activity and event-type filters correct; invalid ref → 400.
+Browser: search (case-insensitive), filtered timeline with full-history status, filter note.
+**Tests:** server 258 (2 failures in the full run: one missed migration-count assertion, fixed; one transient
+"Cannot find module ipaddr.js" with the file present; both files pass 12/12 rerun), dashboard 52, reporter
+unchanged this checkpoint (576 at EXP-4.8). Fixture regeneration deterministic; contract 5/5.
+**Observed limits:** list cost is now proportional to indexed sessions (not events); the timeline route still
+reads one session's events. At 1,024 px the details panel clips the status column (G-5, unchanged).
+
+## EXP-4.10 — Checkpoint 5: duplicate hooks and installer (2026-12-20, D-035)
+**Duplicate registration [Verified]** (CLI 2.1.168, test stack): identical A2A hook commands in both
+`settings.local.json` and `settings.json`, or in a file and `--settings`, produced 4 events per session, the
+same as one registration: Claude Code runs identical commands once. Different commands (for example an old
+Node.js path) are not identical and would run twice; install refuses that case.
+**Live install [Verified]:** project install through `changeHooks` into a temporary project; a session started
+without `--settings` was recorded (Ended, 4 events); agent output and exit code unaffected; after uninstall the
+file was removed and the next session recorded nothing.
+**Read-only checks on this machine:** `status` read the real user and project files correctly (A2A project
+hooks installed 9/9, user settings not installed, local stack running); `install --user` without `--yes`
+wrote nothing (user settings hash unchanged); a home-folder project path was refused.
+**Tests:** installer tests 7 (dry run, unreadable files, user-path refusal, user install/uninstall round trip
+preserving other settings, version refusal, duplicate refusal and notes, status without secrets);
+local-stack file 10/10. Server code outside `scripts/` unchanged.
+**Not verified:** user-level install with a real session (would change real user settings: needs approval);
+versions older than 2.1.168 (none installed; the minimum is the oldest verified, not a known incompatibility).
+
+## EXP-4.11 — Checkpoint 6: Codex hooks (2026-12-20, D-036)
+**Docs** (developers.openai.com/codex/hooks, now learn.chatgpt.com/docs/hooks): `hooks.json` in `$CODEX_HOME`,
+or `.codex/hooks.json` in trusted projects only; hook definitions must be reviewed and trusted (hash);
+stdin JSON with `session_id`, `hook_event_name`, `cwd`, `transcript_path`, `model` and event fields.
+**Probes [Verified]** (Codex CLI 0.179.0, `codex exec --ephemeral --ignore-user-config`, a probe recording only
+field names, JSON types and character classes, never values; `~/.codex/config.toml` hash unchanged after every run):
+- Project hooks in an untrusted temporary folder were not loaded. Per-invocation `-c hooks.<Event>=[...]` with
+  `--dangerously-bypass-hook-trust` were.
+- Observed events: SessionStart (source startup), UserPromptSubmit, PreToolUse (tool `Bash`), PermissionRequest,
+  PostModelRequest, Stop, SessionEnd (fires when `codex exec` ends). `session_id` is a lowercase UUID on every event.
+- PostToolUse never fired: every shell command was "blocked by policy" in this sandbox, so no tool ran. Not
+  bypassed (A2A does not weaken Codex's sandbox to test); PostToolUse is mapped from the docs, unverified.
+- On Windows a hook command beginning with a quoted program path silently did not run; with `& ` it ran
+  (PowerShell). A failing hook did not affect Codex's output or exit code.
+- `codex exec` with an open stdin pipe waits for input (a test harness issue; fixed by closing stdin).
+**Live [Verified]** (test stack, real Codex and Claude Code sessions, concurrently): 2 Codex sessions (4 and 8
+events: start, prompt, tool start, permission request ×2, tool start, stop, end) and 1 Claude Code session, all
+separate and Ended; provider filter returned the 2 Codex sessions; dashboard labels them "Codex". With background
+SessionStart, one session recorded prompt_submit before session_start (hooks race); with SessionStart synchronous
+the order was correct. Agent output and exit code unchanged; durations 5.5–6.3 s vs 5.0–5.1 s baseline (single
+runs; model latency varies). Leakage: 0 hits for the prompt marker, user name, project path, token and command text
+in reporter files, a full data dump and API answers; reporter rejected nothing.
+**Tests:** reporter 587/587, server 262 (1 failure: a test used `codex` as its "unknown provider" example; changed to
+`openai-codex`, app tests 48/48 rerun), dashboard 52. New: reporter normalizer (7 Codex events, 6 rejected events, no field leakage), session-reference scoping,
+IPC frames (provider key), real hook subprocess with `--provider codex`.
+**Not verified:** PostToolUse; interactive Codex TUI and the Codex desktop app; permanent install with hook trust.
+
+## EXP-4.12 — Step 7a: team mode and transports (2026-12-20, D-037)
+**Tests [Verified]:** `team-mode.test.ts` 26 (configuration: TLS and proxy accepted; 20 refusals with fixed
+codes, including the development token in team mode, both or neither transport, a mismatched key, a public host
+behind the proxy, team settings in development mode, both database URL settings; real HTTPS listener: HSTS, the
+certificate verified rather than trusted blindly, TLS 1.1 and plain HTTP refused, 401 on authenticated routes;
+proxy: other peers and spoofed `X-Forwarded-For` 403, missing or `http` forwarded protocol 403, IPv4-mapped proxy
+address accepted; development mode sends no HSTS). `main.test.ts` 9 (real process in team mode with TLS: migrates,
+serves HTTPS, refuses the token, prints no path or secret; refuses start-up with the token or without a transport).
+Certificates are generated per run with OpenSSL (Git for Windows); no key is committed.
+**Full server suite:** 291/291.
+**Not covered:** a real reverse proxy (behaviour tested by injected peer addresses); IPv6 private ranges beyond
+`fc00::/7` and loopback; certificate expiry and reload (the certificate is read at start-up).
+
+## EXP-4.13 — Step 7b: teams and row-level security (2026-12-20, D-037)
+**Tests [Verified]:** `teams.test.ts` 7, as an ordinary role (NOSUPERUSER NOBYPASSRLS, owner of its database):
+migration 0004 over data from 0001–0003 moves every row to the local team (no team named: nothing visible); two
+teams through the API: the same event ID in both is stored twice (neither duplicate nor conflict), one reporter row
+per team; lists, detail, timeline, search and a cursor from a two-team user never reach the other team; another
+team's session gives a response byte-identical to a missing one (404); read-only and write-only scopes get 403 and
+store nothing; with the application filter asking for both teams under a one-team scope only that team's rows
+return; with no setting every data table is empty; writing into another team fails (42501); updates and deletes of
+its rows affect 0 rows; reconciliation per team. `main.test.ts`: team mode refuses the cluster superuser
+(`database_role_bypasses_rls`) and starts as the ordinary role. Full server suite 298/298; dashboard 52/52
+(fixtures regenerated: no `team_id`).
+**Bug found by these tests and fixed:** start-up migrated before checking the role, so a refused superuser start
+had already created the schema under the wrong owner; the next start as the ordinary role then failed. The check
+now runs before migrations, and a failing check reports `database_unavailable`, not a bypass.
+**Live [Verified]:** throwaway development stack, one real Claude Code CLI session (`claude -p`, haiku): migrations
+1–4, rows in the local team, timeline session_start → prompt_submit → agent_stop → session_end, no `team_id` in
+API output, 0 leak hits (prompt word, project path, home path) in stored rows, list identical after a restart.
+Global `~/.claude/settings.json` hash unchanged.
+**Not covered / limits:** a user of two teams that both hold the same session reference sees two list entries with
+the same reference (detail and timeline pick the lowest team id); this needs a reporter writing another reporter's
+reference and is left to step 7c's user model. The `teams` table itself has no row-level security (names only).
+Performance with many teams not measured.
+
+## EXP-4.14 — Step 7c: accounts, sign-in and the same-origin dashboard (2026-12-20, D-037)
+**Tests [Verified]:** `web.test.ts` 9 (ordinary database role): admin command bootstraps once, https links only,
+the token appears only on stdout; invitation creates the account with password rules (short, common, containing
+the login), login and display-name rules, works once, not after expiry; wrong password and unknown account give
+byte-identical 401s; case-insensitive logins; per-source delay sequence 0, 0, 0, 0.25 s … ≥ 4 s; lockout after 10
+failures even for the right password, lifted after the period; CSRF: missing `X-A2A`, foreign or `http` Origin,
+no Origin, cross-site or same-site `Sec-Fetch-Site` all 403 with no cookie set, `text/plain` 415; cookie reads only
+the user's teams (another team's session 404), cannot write events, ends on logout, 12 h idle and 7-day age while
+other sessions continue; admins invite to their own team only (other teams 404, members 404); a signed-in user
+joins a second team and then reads both; a password change needs the current one and ends every session; no
+password or cookie (base64url or hex) in the users, sessions or invitations tables, all hashes scrypt N=2^17; the
+dashboard is served with the CSP and headers, dotfiles, traversal and unknown paths 404. `main.test.ts`: the real
+process in team mode over TLS serves the built dashboard and its script under the CSP; the real `admin.js`
+bootstraps; the invited admin signs in through HTTPS, reads `/api/v1/sessions` with the cookie only, signs out and
+is then refused; nothing secret on stderr. `Root.test.tsx` 9: development mode without sign-in; sign-in, failure
+message with the password cleared, sign-out; return to sign-in on a 401; invitation from the fragment (removed
+from the address bar) for a new or a signed-in account; admin-only invitation links; client sends `X-A2A: 1`,
+same-origin cookies and no secret in URLs. Server 307/307, dashboard 61/61.
+**Browser [Verified]:** development stack in the built-in browser: the dashboard detects development mode (404
+from `/api/v1/auth/me`, the one expected console 404) and renders as before.
+**Not verified:** team mode in a real browser (it needs a certificate the browser trusts; installing one into the
+system store was not done); OIDC and MFA are out of scope (D-037 D2, D8); audit log and rate limits (7e).
+
+## EXP-4.15 — Step 7d: reporter enrollment and credentials (2026-12-20, D-037)
+**Tests [Verified]:** `enrollment.test.ts` 7 (ordinary role): codes for oneself, by admins for members of their
+team only, CSRF; enrollment once per code, not after expiry, strict body (no team field), label rules; an
+installation active for another user cannot be taken over (409), the owner can re-enroll it (old secret then 401);
+credentials write into their own team only, record contact for their own reporter ID even when the body omits
+it, are refused (403) for another reporter ID and on read routes; wrong secret, wrong ID and the bare secret are
+401; rotation is idempotent, the old secret works for 10 minutes then not; revocation by the owner or a team
+admin (not by members of other teams or for an admin's device) is effective on the next ingestion, heartbeat and
+rotation; device lists show the owner's devices and, to admins, the team's, with no secret field.
+`team-delivery.test.ts` 4 (real reporter in process, Windows ACLs, real TLS server with a generated
+certificate): `enroll` refuses an untrusted certificate (and leaves nothing behind), http://, a wrong code;
+saves the credential with the CA, stores only the hash, prints no code, secret or path, and is single use; a
+running unenrolled reporter keeps events queued, delivers them after enrollment without a restart, keeps new ones
+queued while revoked (`credential: refused`), and delivers them after re-enrollment; automatic rotation replaces
+the secret on both sides and delivery continues; a secret left in `credential.next` is used and promoted when
+the saved one is refused. A mutation check (promotion disabled) makes the last test fail. Reporter 587/587,
+server: two full runs of 318, each with one failure: first the `hooks.js status` test (expected a moved line; fixed,
+then passing on its own), then on the final run a race in an older
+test (Stage 2.1 `main.test.ts`): a 2 MiB upload to the 1 MiB limit got ECONNRESET instead of the 413 when the
+server closed the connection before the upload finished; `main.test.ts` then passed 9/9 three times in a row.
+Not changed in this step (flaky test, not product behaviour).
+**Live [Verified]:** a team-mode server process over TLS (generated certificate), the reporter process without a
+development token, the real `enroll-main.js` with `--ca`, and two real Claude Code CLI sessions (`claude -p`,
+haiku, temporary `--settings`): session 1 stored session_start → prompt_submit → agent_stop → session_end in the
+team; after revoking the credential, session 2 still exited 0 with the normal answer (the agent was unaffected),
+nothing more was stored, `delivery.json` said `refused` and the status line said re-enrollment is needed; 0 hits for
+the prompt words, project path, home path, secret or code in the database; global settings hash unchanged.
+**Not verified:** the dashboard's Devices panel in a real browser in team mode (same certificate limit as
+EXP-4.14; covered by component tests); Codex in team mode; macOS and Linux (no storage protection there).
+
+## EXP-4.16 — Step 7e: sharing, session owners, audit log, rate limits (2026-12-21, D-037)
+**Tests [Verified]:** `sharing.test.ts` 14 (ordinary role): name and label shown by default, no user ID; "nothing"
+hides past and new sessions in list, search, detail and timeline from members and admins, byte-identical to a
+missing session, while the owner still reads them; per team; only the member's own choice; `full_detail` refused;
+sessions of a former member hidden. Another user's events for a session are refused, also when two users report the
+same new session concurrently (10 rounds, exactly one accepted). Audit entries have the expected actor and target,
+contain no typed login, label, secret or cookie, and an action whose entry cannot be written is undone; entries
+older than a year are purged. Limits: 601st event 429 and not stored, accepted a minute later; 5th heartbeat 429;
+login session limited after 120 requests, others unaffected, sign-out still works. Migration 0007 gives step 7d
+sessions their owner. **Mutation checks:** removing the sharing condition, the viewer on detail, the viewer on the
+timeline, the owner check and the event charge each make a test fail. **Full suites:** server 333/333, reporter
+587/587, dashboard 64/64.
+**Live [Verified]:** team-mode server over TLS, real reporter and one real Claude Code CLI session: a team admin
+saw it with the owner's name and device label; after the owner chose "nothing" the admin's list was empty and
+detail and timeline 404, the owner still saw it; 0 hits for the prompt word, paths, secret or code in the events,
+credential, code and audit tables; global settings hash unchanged.
+**Not verified:** the new dashboard controls in a real browser in team mode (component tests only, as EXP-4.14);
+limits across several server processes (they are per process; one process is the supported deployment).
+
+## EXP-4.17 — Step 7f: team mode end to end, and security review (2026-12-21, D-037)
+**Live [Verified, `server/test/live/team-live.ts`, 20/20 checks, 43 s]:** server in team mode over TLS with an
+ordinary database role; two teams, three users, three enrolled devices with their own reporters; two real Claude
+Code CLI sessions and one real `codex exec` session at the same time.
+- Each team saw only its own sessions, with owner and device; timelines complete for both providers.
+- One device was revoked while its agent ran a tool: the agent finished normally (exit 0, right answer), nothing
+  more was stored, status asked for re-enrollment, and after it the queued events arrived without a restart.
+- The other team's sessions answer exactly like missing ones (detail, timeline, filter, search, cursor); changes to
+  the other team and admin actions by a member get 404; a reporter credential cannot read; forged events for
+  another team's session did not reach that team; "nothing" hid a session from the team's admin.
+- 0 hits for the prompt marker, user name, project path, passwords, codes, cookies and device secrets in the
+  database, reporter files (credential files excluded), process output and PostgreSQL log. User-level Claude Code and
+  Codex configuration unchanged (hashes).
+
+**Security review (`/a2a-security-review`, checkpoint 7): PASS WITH CONDITIONS.** No Critical or High. The Medium
+findings should be fixed before team mode is used on a network. Fixed in EXP-4.18.
+
+| ID | Severity | Finding | Evidence | Proposed fix |
+|---|---|---|---|---|
+| F1 | Medium | The account lockout and the per-address delay can be bypassed with simultaneous sign-ins: both are read before the slow password check and updated after it | `accounts.ts:141-170`, `web.ts:200-211`. Verified: 29 wrong and the right password at once: the right one was accepted (limit 10); one at a time it is refused | Count the attempt atomically before checking the password; limit attempts in progress per account and address |
+| F2 | Medium | Anyone who can reach the server can make it do scrypt work (128 MiB each) without limit: accepting an invitation hashes the password before looking the invitation up, and has no delay; sign-in has no limit on work in progress | `accounts.ts:85-95`, `web.ts:231-246`. Verified: 20 made-up invitations cost 1.9 s | Look the invitation up first; one small limit on concurrent hashing, 429 beyond it |
+| F3 | Medium | No way to remove a member, and a removed member's device would still be accepted | `reporter-credentials.ts:178-193` does not check membership; no code deletes memberships. Verified: after deleting the row by hand the device still stored an event | Require membership when resolving a reporter and using an enrollment code; add member removal (admin), revoking devices |
+| F4 | Medium | Queued events are not tied to a team: events recorded before enrolling, or left from a previous team, go to the team the device is enrolled in next (metadata only: provider, times, event types, session references) | `sender.ts` `cycle` sends the whole queue to the current credential's server; queue records hold no team. Mechanism seen live (queue delivered after re-enrollment); the change of team was not run | At first enrollment or a change of server, team or user, ask whether to keep or discard the queue; discard by default |
+| F5 | Low | Two members may use the same display name, so a card can show a name that looks like someone else's | `users.display_name` has no uniqueness (migration 0005) | Show the login beside the name when names in a team are equal, or refuse duplicates per team |
+| F6 | Low | If the server's answer to an enrollment is lost, the command discards a secret the server may already hold; the device must be enrolled again with a new code | `enroll-main.ts:84-86`, contrary to its header comment | Keep `credential.next` on timeout or connection loss |
+| F7 | Low | Expired sign-ins, invitations and enrollment codes (hashes) are never deleted | No `DELETE` for them in `server/` | Purge them daily with the audit log |
+| F8 | Low | `admin.js` migrates without the server's check that the role obeys row-level security | `scripts/admin.ts:64`; compare `main.ts` | Same check before migrating |
+| F9 | Info | An admin may create an enrollment code for a member and use it, so events can appear under that member's name | `web.ts:304-312`; by design §5, recorded in the audit log with the admin as actor | None, or require the member to confirm |
+
+**No issue found:** secrets in code, logs or errors; raw payloads; logging; SQL and shell injection; static file
+paths; CSRF, cookie and headers; role checks and team scoping of every route and query; sharing on every read; TLS
+verification (no option to disable it); proxy trust; dependencies (none added); hook isolation; audit content.
+**Not verified:** a real browser in team mode; macOS and Linux; a real reverse proxy; known-vulnerability lookup of
+existing dependencies (needs the network).
+
+## EXP-4.18 — Fixes for review findings F1–F8 (2026-12-21, D-037)
+**Regression tests [Verified]:** `review-fixes.test.ts` (9) and `team-delivery.test.ts` (3 new).
+- F1: 15 wrong and the right password at once from 16 addresses: all refused, exactly 10 checked, one lock.
+- F2: 2 hashes at a time, 16 waiting, the rest 429; made-up invitations are answered without a hash; a refused attempt
+  does not count against the account; at most 3 sign-ins in progress per address.
+- F3: removal by a team admin only; device, open code and invitation refused at once, other team unaffected; two admins
+  removing each other leave one; a device or code of a non-member is refused however the membership ended.
+- F4: events recorded before joining, or left from another team, are deleted unsent; same user and team keeps them;
+  nothing is deleted while the server refuses the credential.
+- F5: equal names (ASCII case ignored) are shown with the login; a name cannot contain `@`.
+- F6: with the answer lost, `credential.next` holds the secret the server accepted. F7: only live rows remain.
+- F8: a superuser role is refused before any table exists.
+
+**Mutation checks:** 8 of 8 caught (F1, F2 twice, F3 twice, F4 twice, F6). **Full suites:** server 345/345, reporter
+587/587, dashboard 66/66. The exact list of delivery counters in `delivery.test.ts` failed until `discarded` was added.
+**Live [Verified]:** `team-live.ts` 21/21 with real Claude Code and Codex sessions, now including member removal; global
+Claude Code settings unchanged.
+**Not verified:** the question at a real terminal (tests inject the answer; without a terminal it deletes); a second
+security review of these fixes; a real browser in team mode; a real reverse proxy; macOS and Linux.

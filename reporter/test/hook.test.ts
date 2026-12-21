@@ -218,6 +218,26 @@ describe('hook entry point (real subprocesses)', { skip: !WINDOWS }, () => {
       assert.ok((times[Math.floor(times.length / 2)] ?? Infinity) < 1_000, `median ${times.join(',')} ms`);
     });
 
+    it('delivers Codex events with --provider codex under a Codex-scoped reference, silently and with exit 0', async () => {
+      const root = freshRoot();
+      const reporter = await start(root);
+      const sessionId = randomUUID();
+      const events = ['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd'];
+      for (const name of events) {
+        assertQuiet(await runHook(root, { args: ['--root', root, '--provider', 'codex'], input: payload(name, sessionId, { turn_id: randomUUID(), prompt: 'hello', last_assistant_message: 'done' }) }));
+      }
+      // A Claude-only event from a Codex hook is rejected, and an unknown provider argument sends nothing.
+      assertQuiet(await runHook(root, { args: ['--root', root, '--provider', 'codex'], input: payload('StopFailure', sessionId) }));
+      assertQuiet(await runHook(root, { args: ['--root', root, '--provider', 'other'], input: payload('Stop', sessionId) }));
+      assert.equal(reporter.counters().accepted, events.length);
+      const key = loadOrCreateSessionKey({ root });
+      assert.ok(key.ok);
+      const ref = deriveSessionRef(key.key, 'codex', sessionId);
+      assert.ok(ref.ok);
+      const stored = storedEvents(root);
+      assert.deepEqual([...new Set(stored.map((e) => `${e.provider} ${e.session_ref}`))], [`codex ${ref.sessionRef}`]);
+    });
+
     it('accepts an upper-case session ID (one canonical session reference) and a payload of exactly 1 MiB', async () => {
       const root = freshRoot();
       await start(root);

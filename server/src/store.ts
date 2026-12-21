@@ -16,24 +16,28 @@
 import pg from 'pg';
 
 import type { NormalizedEvent } from './schema.js';
+import { setTeams } from './scope.js';
+import { indexNewEvents } from './session-index.js';
 
-export type StoreOutcome = 'new' | 'duplicate' | 'conflict';
+/** `foreign`: the session belongs to another user, so nothing was stored (D-037 step 7e). */
+export type StoreOutcome = 'new' | 'duplicate' | 'conflict' | 'foreign';
 
 const MAX_ATTEMPTS = 3;
 const RETRYABLE: ReadonlySet<string> = new Set(['40P01', '40001']);
 
 const INPUT = 'unnest($1::uuid[], $2::smallint[], $3::text[], $4::text[], $5::text[], $6::timestamptz[])';
 
-const INSERT = `INSERT INTO events (event_id, schema_version, provider, session_ref, event_type, observed_at)
-SELECT * FROM ${INPUT} ORDER BY 1
-ON CONFLICT (event_id) DO NOTHING
+// $7 is the team: events are unique per team, so another team's event IDs are neither visible nor in conflict.
+const INSERT = `INSERT INTO events (team_id, event_id, schema_version, provider, session_ref, event_type, observed_at)
+SELECT $7::uuid, i.* FROM ${INPUT} AS i ORDER BY 2
+ON CONFLICT (team_id, event_id) DO NOTHING
 RETURNING event_id::text`;
 
 const COMPARE = `SELECT i.event_id::text AS event_id,
   (e.schema_version, e.provider, e.session_ref, e.event_type, e.observed_at)
     IS NOT DISTINCT FROM (i.schema_version, i.provider, i.session_ref, i.event_type, i.observed_at) AS identical
 FROM ${INPUT} AS i (event_id, schema_version, provider, session_ref, event_type, observed_at)
-JOIN events e ON e.event_id = i.event_id`;
+JOIN events e ON e.team_id = $7::uuid AND e.event_id = i.event_id`;
 
 /**
  * The shared validator accepts any `toISOString` year from 0000 to 9999, but PostgreSQL rejects year 0000
@@ -55,14 +59,31 @@ function columns(events: readonly NormalizedEvent[]): unknown[][] {
   ];
 }
 
-/** Throws on any database failure (the caller maps it with `classifyDatabaseError`). */
-export async function storeEvents(pool: pg.Pool, events: readonly NormalizedEvent[]): Promise<Map<string, StoreOutcome>> {
+/**
+ * Makes `userId` the owner of the sessions that have none, and returns those owned by someone else. A concurrent
+ * first report waits here for the other transaction, then sees its owner.
+ */
+async function claimSessions(client: pg.PoolClient, teamId: string, userId: string, refs: readonly string[]): Promise<Set<string>> {
+  await client.query(
+    'INSERT INTO session_owners (team_id, session_ref, user_id) SELECT $1::uuid, ref, $2::uuid FROM unnest($3::text[]) AS ref ORDER BY ref ON CONFLICT DO NOTHING',
+    [teamId, userId, refs],
+  );
+  const foreign = await client.query<{ session_ref: string }>('SELECT session_ref FROM session_owners WHERE team_id = $1 AND user_id <> $2 AND session_ref = ANY($3::text[])', [teamId, userId, refs]);
+  return new Set(foreign.rows.map((row) => row.session_ref));
+}
+
+/**
+ * Stores `events` for `teamId`. `ownerId` (team mode) is the reporting user: their new sessions become theirs, and
+ * events for another user's session are not stored (`foreign`).
+ * Throws on any database failure (the caller maps it with `classifyDatabaseError`).
+ */
+export async function storeEvents(pool: pg.Pool, teamId: string, events: readonly NormalizedEvent[], ownerId?: string): Promise<Map<string, StoreOutcome>> {
   if (new Set(events.map((e) => e.event_id)).size !== events.length) {
     throw new Error('event_id values must be distinct');
   }
   for (let attempt = 1; ; attempt++) {
     try {
-      return await storeOnce(pool, events);
+      return await storeOnce(pool, teamId, events, ownerId);
     } catch (error) {
       const retryable = error instanceof pg.DatabaseError && error.code !== undefined && RETRYABLE.has(error.code);
       if (!retryable || attempt >= MAX_ATTEMPTS) {
@@ -72,16 +93,19 @@ export async function storeEvents(pool: pg.Pool, events: readonly NormalizedEven
   }
 }
 
-async function storeOnce(pool: pg.Pool, events: readonly NormalizedEvent[]): Promise<Map<string, StoreOutcome>> {
+async function storeOnce(pool: pg.Pool, teamId: string, batch: readonly NormalizedEvent[], ownerId: string | undefined): Promise<Map<string, StoreOutcome>> {
   const client = await pool.connect();
   let healthy = false;
   try {
     await client.query('BEGIN');
-    const inserted = new Set((await client.query<{ event_id: string }>(INSERT, columns(events))).rows.map((row) => row.event_id));
+    await setTeams(client, [teamId]);
+    const foreign = ownerId === undefined ? new Set<string>() : await claimSessions(client, teamId, ownerId, [...new Set(batch.map((e) => e.session_ref))]);
+    const events = batch.filter((e) => !foreign.has(e.session_ref));
+    const inserted = new Set((await client.query<{ event_id: string }>(INSERT, [...columns(events), teamId])).rows.map((row) => row.event_id));
     const outcomes = new Map<string, StoreOutcome>();
     const existing = events.filter((e) => !inserted.has(e.event_id));
     if (existing.length > 0) {
-      for (const row of (await client.query<{ event_id: string; identical: boolean }>(COMPARE, columns(existing))).rows) {
+      for (const row of (await client.query<{ event_id: string; identical: boolean }>(COMPARE, [...columns(existing), teamId])).rows) {
         outcomes.set(row.event_id, row.identical ? 'duplicate' : 'conflict');
       }
       if (outcomes.size !== existing.length) {
@@ -92,6 +116,11 @@ async function storeOnce(pool: pg.Pool, events: readonly NormalizedEvent[]): Pro
     for (const id of inserted) {
       outcomes.set(id, 'new');
     }
+    for (const e of batch) {
+      if (foreign.has(e.session_ref)) outcomes.set(e.event_id, 'foreign');
+    }
+    // Same transaction: the session index never disagrees with committed events (D-034).
+    await indexNewEvents(client, teamId, events.filter((e) => inserted.has(e.event_id)));
     await client.query('COMMIT');
     healthy = true;
     return outcomes;

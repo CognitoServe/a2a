@@ -1,0 +1,33 @@
+/**
+ * Security audit log (D-037 §9, step 7e): actor, action, target ID and time only. Never a secret, a login name
+ * that was typed, an address or a request body. Written in the same transaction as the action it records, so an
+ * action that cannot be recorded does not happen. `actor` null: not signed in, or the operator's admin command.
+ */
+
+import type { Queryable } from './state.js';
+
+export type AuditAction =
+  | 'login'
+  | 'login_failed'
+  | 'account_locked'
+  | 'password_changed'
+  | 'team_created'
+  | 'invitation_created'
+  | 'invitation_accepted'
+  | 'member_removed'
+  | 'enrollment_code_created'
+  | 'reporter_enrolled'
+  | 'reporter_rotated'
+  | 'reporter_revoked'
+  | 'sharing_nothing'
+  | 'sharing_status_only';
+
+export const AUDIT_RETENTION_DAYS = 365;
+
+export async function audit(db: Queryable, actor: string | null, action: AuditAction, target: string | null): Promise<void> {
+  await db.query('INSERT INTO audit_log (actor_user_id, action, target_id) VALUES ($1, $2, $3)', [actor, action, target]);
+}
+
+export async function purgeAuditLog(db: Queryable): Promise<number> {
+  return (await db.query('DELETE FROM audit_log WHERE at < now() - make_interval(days => $1)', [AUDIT_RETENTION_DAYS])).rowCount ?? 0;
+}

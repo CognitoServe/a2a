@@ -581,10 +581,13 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
       const root = freshRoot();
       await start(root);
       assert.match(sddlOf(reporterDir(root)), new RegExp(`^O:${USER_SID}G:[^D]+D:PAI\\(A;OICI;FA;;;${USER_SID}\\)$`));
-      for (const path of [secretPath(root), countersPath(root)]) {
+      for (const path of [secretPath(root), countersPath(root), join(reporterDir(root), 'reporter-id')]) {
         assert.equal(isOwnerOnlySddl(sddlOf(path), USER_SID, false), true);
       }
-      assert.deepEqual(readdirSync(reporterDir(root)).sort(), ['counters.json', 'ipc-secret']);
+      assert.deepEqual(readdirSync(reporterDir(root)).sort(), ['counters.json', 'ipc-secret', 'reporter-id']);
+      // The installation ID is a random UUID and survives a restart (D-033).
+      const id = readFileSync(join(reporterDir(root), 'reporter-id'), 'utf8');
+      assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\n$/);
     });
 
     it('rejects requests with a wrong, reflected or missing proof and stores nothing', async () => {
@@ -749,6 +752,9 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
         [{ request: (ctx) => eventLine(ctx, { session_id: 'not-a-uuid' }) }, 'invalid_metadata'],
         [{ request: (ctx) => eventLine(ctx, { session_id: 7 }) }, 'invalid_metadata'],
         [{ request: (ctx) => eventLine(ctx, { hook_event_name: 'Notification' }) }, 'unsupported_event'],
+        [{ request: (ctx) => eventLine(ctx, { provider: 'claude-code' }) }, 'malformed_request'],
+        [{ request: (ctx) => eventLine(ctx, { provider: 'other' }) }, 'malformed_request'],
+        [{ request: (ctx) => eventLine(ctx, { provider: 'codex', hook_event_name: 'StopFailure' }) }, 'unsupported_event'],
         [{ request: (ctx) => eventLine(ctx, { session_id: SECRET.repeat(40) }) }, 'oversized_request'],
         [{ hello: null }, 'timeout'],
       ];
@@ -759,10 +765,10 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
       await raw(root, { hello: '{"v":1,', closeAfter: 'hello' });
       await sleep(100);
       assert.deepEqual(rejected(reporter.counters()), {
-        malformed_request: 12,
+        malformed_request: 14,
         oversized_request: 3,
         invalid_metadata: 2,
-        unsupported_event: 1,
+        unsupported_event: 2,
         timeout: 1,
         incomplete_request: 1,
       });
