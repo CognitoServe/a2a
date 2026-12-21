@@ -506,6 +506,12 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
   errors are never logged or returned; the process prints only fixed status lines to stderr.
 - **Not implemented:** database health reporting. (Retention, credentials, TLS, rate limits, teams: see D-037, D-038.)
 
+## Device command (D-039)
+`reporter/src/a2a.ts` is what people run on a device: it calls `enroll-main.ts`, starts `reporter-main.js` as a detached
+process, and changes provider settings only through `hook-install.ts`. `stop` is a third request type of the local channel
+(`event`, `status`, `stop`), refused unless the reporter process offers it. The local stack's `hooks.js` uses the same
+installer for Claude Code.
+
 ## Retention and deployment (V1 checkpoint 8, D-038)
 - **Retention** (`server/src/retention.ts`): at start-up and hourly, deletes events by `received_at`, 50 sessions per
   transaction, under the same per-session locks as ingestion, and recomputes the index in that transaction. A session

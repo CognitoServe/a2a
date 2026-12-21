@@ -104,6 +104,8 @@ export interface ReporterOptions {
    * enrolled credential saved in the reporter directory (D-037 step 7d). Without it, events only accumulate.
    */
   readonly delivery?: DeliveryOptions | TeamDeliveryOptions;
+  /** Called when `a2a.js stop` asks for a graceful stop (same proof as every request, D-039). Without it such requests are refused. */
+  readonly onStopRequest?: () => void;
 }
 
 export interface DeliveryOptions {
@@ -231,6 +233,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       saveCounters: (counters) => writeAtomically(directory, COUNTERS_FILE_NAME, serializeCounters(counters)),
       removeSecret: () => removeFile(secretPath),
       onEnqueued: () => sender?.notify(),
+      onStop: options.onStopRequest,
     });
 
     // Holding the pipe makes this the only reporter for the root, so its files can be written from here on.
@@ -430,6 +433,8 @@ interface ServiceOptions {
   readonly removeSecret: () => void;
   /** Called after a new event was stored in the queue. */
   readonly onEnqueued: () => void;
+  /** A client that holds the run's secret asked this process to stop; without it such requests are refused. */
+  readonly onStop?: (() => void) | undefined;
 }
 
 function createService(options: ServiceOptions) {
@@ -574,7 +579,7 @@ function createService(options: ServiceOptions) {
             : request['provider'] === 'codex'
               ? PROVIDER_EVENT_KEYS
               : undefined
-          : request?.['type'] === 'status'
+          : request?.['type'] === 'status' || (request?.['type'] === 'stop' && options.onStop !== undefined)
             ? STATUS_KEYS
             : undefined;
       if (
@@ -602,6 +607,11 @@ function createService(options: ServiceOptions) {
           counters: snapshot(),
           queued: queueStatus.ok ? queueStatus.queued : -1,
         });
+        return;
+      }
+      if (request['type'] === 'stop') {
+        finish({ v: IPC_VERSION, type: 'result', ok: true });
+        setImmediate(() => options.onStop?.());
         return;
       }
       // The frame's other keys are ignored by the normalizer, which reads only the two allow-listed fields.
@@ -785,6 +795,7 @@ export function openReporterDirectory(root: string, directory: string, protectio
   if (existing === 'missing') {
     const staging = join(root, `${STAGING_PREFIX}${randomUUID()}`);
     try {
+      mkdirSync(root, { recursive: true }); // enrolling can come before the first reporter run
       mkdirSync(staging);
     } catch {
       return false;

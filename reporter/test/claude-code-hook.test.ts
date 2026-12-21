@@ -624,6 +624,7 @@ describe('Codex payloads (EXP-4.11 shapes)', () => {
     ['PermissionRequest', 'permission_request'],
     ['PostToolUse', 'tool_use_end'],
     ['Stop', 'agent_stop'],
+    ['Interrupt', 'agent_stop'],
     ['SessionEnd', 'session_end'],
   ];
   for (const [name, type] of expected) {
@@ -639,7 +640,7 @@ describe('Codex payloads (EXP-4.11 shapes)', () => {
     });
   }
   it('rejects Claude-only and unmapped Codex events', () => {
-    for (const name of ['StopFailure', 'PostToolUseFailure', 'Interrupt', 'PostModelRequest', 'PreCompact', 'SubagentStart']) {
+    for (const name of ['StopFailure', 'PostToolUseFailure', 'PostModelRequest', 'PreCompact', 'SubagentStart']) {
       const result = normalizeClaudeCodeHookInput(codex(name), KEY, NOW, 'codex');
       assert.deepEqual(result, { ok: false, error: { code: 'unsupported_event', field: 'hook_event_name' } }, name);
     }

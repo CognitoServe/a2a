@@ -1,0 +1,300 @@
+/**
+ * The device command (D-039): sets A2A up on this computer, and takes it off again.
+ *
+ *   node reporter/dist/src/a2a.js setup <https://server> <enrollment code> [--claude] [--codex] (--user | --project <folder>)
+ *        [--label <device label>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
+ *   node reporter/dist/src/a2a.js hooks  <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
+ *   node reporter/dist/src/a2a.js start | stop | status [--project <folder>]
+ *   node reporter/dist/src/a2a.js remove [--project <folder>] [--delete-data] [--yes]
+ *
+ * - `setup`, `hooks` and `remove` change nothing without `--yes`: they say what they would do. The scope is always
+ *   named: `--user` (every session of this user) or `--project` (sessions working in that folder).
+ * - `setup` checks every settings file before it uses the code, then enrolls (`enroll-main.ts`), starts the reporter
+ *   in the background and adds the hooks (`hook-install.ts`).
+ * - `--autostart` starts the reporter when this user signs in to Windows: one script in the user's Startup folder.
+ * - `remove` takes away the hooks (user settings, and the named project's), the start-up script and the running
+ *   reporter. The session key, queue and credential stay unless `--delete-data` is given. The server keeps the device
+ *   until it is revoked in the dashboard.
+ * Every command takes `--root <absolute path>` (default `%USERPROFILE%\.a2a`). Never prints secrets or file contents.
+ */
+
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { isAbsolute, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { askAtTerminal, enroll } from './enroll-main.js';
+import type { Provider } from './event.js';
+import { QUEUE_DIRECTORY } from './event-queue.js';
+import { changeHooks, claudeConfigDir, codexConfigDir, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
+import { REPORTER_DIRECTORY_NAME, SECRET_FILE_NAME } from './ipc.js';
+import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME } from './key-store.js';
+import { requestStatus, requestStop } from './reporter-client.js';
+
+const HOOK = fileURLToPath(new URL('./hook.js', import.meta.url));
+const REPORTER_MAIN = fileURLToPath(new URL('./reporter-main.js', import.meta.url));
+const SELF = fileURLToPath(import.meta.url);
+export const AUTOSTART_FILE_NAME = 'a2a-reporter.cmd';
+const START_TIMEOUT_MS = 30_000;
+const STOP_TIMEOUT_MS = 15_000;
+
+const USAGE = `usage:
+  a2a.js setup <https://server> <enrollment code> [--claude] [--codex] (--user | --project <folder>) [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
+  a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
+  a2a.js start | stop | status [--project <folder>]
+  a2a.js remove [--project <folder>] [--delete-data] [--yes]`;
+
+export interface Io {
+  readonly env: NodeJS.ProcessEnv;
+  readonly say: (line: string) => void;
+  /** Installed provider versions; replaced in tests. */
+  readonly version: (provider: Provider) => string | undefined;
+  readonly ask: () => Promise<boolean>;
+}
+
+class UsageError extends Error {}
+
+const VALUES: readonly string[] = ['--project', '--label', '--ca', '--root'];
+/** Each command's flags, besides `--root`. */
+const ALLOWED: Readonly<Record<string, readonly string[]>> = {
+  setup: ['--claude', '--codex', '--user', '--project', '--label', '--ca', '--keep-queued', '--discard-queued', '--autostart', '--yes'],
+  hooks: ['--claude', '--codex', '--user', '--project', '--yes'],
+  start: [],
+  stop: [],
+  status: ['--project'],
+  remove: ['--project', '--delete-data', '--yes'],
+};
+type Flags = ReadonlyMap<string, string>;
+
+function parse(args: readonly string[], allowed: readonly string[]): { words: string[]; flags: Flags } {
+  const words: string[] = [];
+  const flags = new Map<string, string>();
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i] as string;
+    if (!arg.startsWith('--')) {
+      words.push(arg);
+      continue;
+    }
+    const value = VALUES.includes(arg) ? args[++i] : '';
+    if (value === undefined || flags.has(arg) || !(arg === '--root' || allowed.includes(arg))) throw new UsageError(USAGE);
+    flags.set(arg, value);
+  }
+  return { words, flags };
+}
+
+function targetOf(flags: Flags): Target {
+  const project = flags.get('--project');
+  if (flags.has('--user') === (project !== undefined)) throw new UsageError(`choose --user or --project <folder>\n${USAGE}`);
+  return project === undefined ? { kind: 'user' } : { kind: 'project', project };
+}
+
+function providersOf(flags: Flags): Provider[] {
+  const chosen: Provider[] = [];
+  if (flags.has('--claude')) chosen.push('claude-code');
+  if (flags.has('--codex')) chosen.push('codex');
+  if (chosen.length === 0) throw new UsageError(`choose --claude, --codex or both\n${USAGE}`);
+  return chosen;
+}
+
+const configDirOf = (provider: Provider, env: NodeJS.ProcessEnv) => (provider === 'codex' ? codexConfigDir(env) : claudeConfigDir(env));
+
+/** The script that starts the reporter at sign-in, in the user's own Startup folder. */
+export function autostartFile(env: NodeJS.ProcessEnv): string | undefined {
+  const appData = env['APPDATA'];
+  return appData === undefined || !isAbsolute(appData) ? undefined : join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs', 'Startup', AUTOSTART_FILE_NAME);
+}
+
+/** `chcp 65001` (UTF-8): the paths may hold any character of the user's name. */
+function autostartScript(root: string): string {
+  if ([process.execPath, SELF, root].some((path) => /["%\r\n]/.test(path))) throw new Error('paths containing " or % cannot be used in the start-up script');
+  return `@rem A2A reporter, added by "a2a.js setup --autostart"; removed by "a2a.js remove".\r\n@chcp 65001 >nul\r\n@"${process.execPath}" "${SELF}" start --root "${root}" >nul 2>&1\r\n`;
+}
+
+const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms));
+const isRunning = async (root: string) => (await requestStatus({ root })).ok;
+
+/** Starts the reporter as a background process of this user, unless one runs already. */
+async function startReporterProcess(root: string, env: NodeJS.ProcessEnv): Promise<'started' | 'already running'> {
+  if (await isRunning(root)) return 'already running';
+  // Without the development variables: this reporter delivers only to the server it was enrolled with.
+  const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !/^A2A_/i.test(name)));
+  const child = spawn(process.execPath, [REPORTER_MAIN, '--root', root], { cwd: homedir(), env: clean, detached: true, stdio: 'ignore', windowsHide: true });
+  let ended = false;
+  child.once('error', () => (ended = true));
+  child.once('exit', () => (ended = true));
+  child.unref();
+  for (const deadline = Date.now() + START_TIMEOUT_MS; Date.now() < deadline && !ended; await sleep(200)) {
+    if (await isRunning(root)) return 'started';
+  }
+  if (await isRunning(root)) return 'already running'; // another start won the race
+  throw new Error(`the reporter did not start; run it in this window to see why: node "${REPORTER_MAIN}" --root "${root}"`);
+}
+
+async function stopReporterProcess(root: string): Promise<'stopped' | 'not running'> {
+  const asked = await requestStop({ root, timeoutMs: 5_000 });
+  if (!asked.ok) {
+    if (asked.code === 'unavailable') return 'not running';
+    throw new Error(`the reporter did not accept the request to stop (${asked.code})`);
+  }
+  for (const deadline = Date.now() + STOP_TIMEOUT_MS; Date.now() < deadline; await sleep(100)) {
+    if (!existsSync(join(root, REPORTER_DIRECTORY_NAME, SECRET_FILE_NAME))) {
+      await sleep(500); // it removed its secret; its last writes and its exit follow
+      return 'stopped';
+    }
+  }
+  throw new Error('the reporter did not stop in time');
+}
+
+function sayHooks(io: Io, provider: Provider, action: 'install' | 'uninstall', target: Target, report: ChangeReport): void {
+  const name = PROVIDER_NAME[provider];
+  if (!report.changed) io.say(`${name} hooks: nothing to ${action} in ${report.file}`);
+  else {
+    const verb = action === 'install' ? (report.written ? 'Added' : 'Would add') : report.written ? 'Removed' : 'Would remove';
+    io.say(`${verb} the ${name} hooks (${report.events.length} events) in ${report.file}`);
+    if (action === 'install') {
+      io.say(`  Monitored: ${target.kind === 'user' ? `every ${name} session of this user` : 'sessions working in this project'}, from the next session on.`);
+      if (provider === 'codex') io.say('  Codex runs new hooks only after you review them: start codex, enter /hooks and trust the A2A entries.');
+    }
+  }
+  for (const note of report.notes) io.say(`  Note: ${note}`);
+}
+
+function changeFor(io: Io, root: string, provider: Provider, action: 'install' | 'uninstall', target: Target, write: boolean): ChangeReport {
+  // A hook command that cannot start would show an error in every session.
+  if (action === 'install' && ![HOOK, REPORTER_MAIN].every((file) => existsSync(file))) throw new Error('the reporter build is incomplete; run "npm run build" in the reporter folder');
+  return changeHooks(action, target, { set: hookSet(provider, root, HOOK), configDir: configDirOf(provider, io.env), write, version: action === 'install' ? io.version(provider) : undefined });
+}
+
+const NOTHING_CHANGED = 'Nothing was changed. Run the same command with --yes to do it.';
+
+async function setup(io: Io, root: string, words: readonly string[], flags: Flags): Promise<number> {
+  const [server, code, ...extra] = words;
+  if (server === undefined || code === undefined || extra.length > 0) throw new UsageError(USAGE);
+  const target = targetOf(flags);
+  const providers = providersOf(flags);
+  const script = flags.has('--autostart') ? { file: autostartFile(io.env), text: autostartScript(root) } : undefined;
+  if (script !== undefined && script.file === undefined) throw new Error('the Startup folder was not found (APPDATA is not set)');
+  // Every settings file is checked first: a problem there must not use up the enrollment code.
+  const planned = providers.map((provider) => ({ provider, report: changeFor(io, root, provider, 'install', target, false) }));
+  if (!flags.has('--yes')) {
+    io.say(`Would enroll this device with ${server}, keep its data in ${root} and start the reporter`);
+    for (const { provider, report } of planned) sayHooks(io, provider, 'install', target, report);
+    if (script !== undefined) io.say(`Would start the reporter at sign-in: ${script.file}`);
+    io.say(NOTHING_CHANGED);
+    return 0;
+  }
+  const pass = ['--label', '--ca'].flatMap((flag) => (flags.has(flag) ? [flag, flags.get(flag) as string] : []));
+  const queued = ['--keep-queued', '--discard-queued'].filter((flag) => flags.has(flag));
+  const enrolled = await enroll([server, code, ...pass, ...queued, '--root', root], io.env, process.platform, io.ask);
+  io.say(enrolled.line.trimEnd());
+  if (enrolled.code !== 0) return enrolled.code;
+  io.say(`Reporter: ${await startReporterProcess(root, io.env)}`);
+  for (const provider of providers) sayHooks(io, provider, 'install', target, changeFor(io, root, provider, 'install', target, true));
+  if (script?.file !== undefined) {
+    mkdirSync(join(script.file, '..'), { recursive: true });
+    writeFileSync(script.file, script.text);
+    io.say(`The reporter starts at sign-in: ${script.file}`);
+  } else {
+    io.say('The reporter runs until you sign out or restart; start it again with "a2a.js start".');
+  }
+  return 0;
+}
+
+async function status(io: Io, root: string, project: string | undefined): Promise<number> {
+  const answer = await requestStatus({ root });
+  io.say(`Reporter: ${answer.ok ? `running; ${answer.queued} events waiting to be sent` : 'not running (agents are unaffected; nothing is recorded)'}`);
+  io.say(`Server: ${describeEnrollment(root)}`);
+  const file = autostartFile(io.env);
+  io.say(`Start at sign-in: ${file !== undefined && existsSync(file) ? 'on' : 'off'}`);
+  for (const provider of ['claude-code', 'codex'] as const) {
+    const set = hookSet(provider, root, HOOK);
+    io.say(`${PROVIDER_NAME[provider]}: ${io.version(provider) ?? 'not found on PATH'}`);
+    const targets: Target[] = [{ kind: 'user' }, ...(project === undefined ? [] : [{ kind: 'project' as const, project }])];
+    for (const target of targets) {
+      const settings = targetFile(target, configDirOf(provider, io.env), provider);
+      io.say(`  ${settings}: ${describeFile(settings, set)}`);
+    }
+  }
+  return 0;
+}
+
+async function remove(io: Io, root: string, flags: Flags): Promise<number> {
+  const write = flags.has('--yes');
+  const project = flags.get('--project');
+  const targets: Target[] = [{ kind: 'user' }, ...(project === undefined ? [] : [{ kind: 'project' as const, project }])];
+  let failed = false;
+  for (const target of targets) {
+    for (const provider of ['claude-code', 'codex'] as const) {
+      try {
+        sayHooks(io, provider, 'uninstall', target, changeFor(io, root, provider, 'uninstall', target, write));
+      } catch (error) {
+        failed = true;
+        io.say(`${PROVIDER_NAME[provider]} hooks: ${error instanceof Error ? error.message : 'failed'}`);
+      }
+    }
+  }
+  const file = autostartFile(io.env);
+  if (file !== undefined && existsSync(file)) {
+    if (readFileSync(file, 'utf8').includes(`--root "${root}"`)) {
+      if (write) rmSync(file);
+      io.say(`${write ? 'Removed' : 'Would remove'} the start-up script ${file}`);
+    } else io.say(`Note: ${file} starts a reporter for another data folder; left in place.`);
+  }
+  if (write) io.say(`Reporter: ${await stopReporterProcess(root)}`);
+  else if (await isRunning(root)) io.say('Would stop the reporter');
+  // Exactly the folders the reporter creates: the data folder can hold others (the local development stack's).
+  const data = [KEY_DIRECTORY_NAME, QUEUE_DIRECTORY, REPORTER_DIRECTORY_NAME].map((name) => join(root, name)).filter((path) => existsSync(path));
+  if (data.length > 0) {
+    if (!flags.has('--delete-data')) io.say(`Kept in ${root}: session key, credential and events not sent yet. Delete them with --delete-data.`);
+    else if (failed) io.say('Data was not deleted because some hooks could not be removed.');
+    else {
+      if (write) for (const path of data) rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+      io.say(`${write ? 'Deleted' : 'Would delete'} for good: ${data.join(', ')} (events not sent yet are lost)`);
+    }
+  }
+  if (!write) io.say(NOTHING_CHANGED);
+  else {
+    io.say('Revoke this device in the dashboard (Devices) to end its access to the server.');
+    if (project === undefined) io.say('Hooks added with --project stay in those projects: run remove with --project <folder> for each.');
+  }
+  return failed ? 1 : 0;
+}
+
+function hooks(io: Io, root: string, words: readonly string[], flags: Flags): number {
+  const [action, ...extra] = words;
+  if ((action !== 'install' && action !== 'uninstall') || extra.length > 0) throw new UsageError(USAGE);
+  const target = targetOf(flags);
+  const providers = providersOf(flags);
+  // All are checked before any is written.
+  for (const provider of providers) changeFor(io, root, provider, action, target, false);
+  for (const provider of providers) sayHooks(io, provider, action, target, changeFor(io, root, provider, action, target, flags.has('--yes')));
+  if (!flags.has('--yes')) io.say(NOTHING_CHANGED);
+  return 0;
+}
+
+export async function run(args: readonly string[], io: Io): Promise<number> {
+  try {
+    const [command, ...rest] = args;
+    const allowed = command === undefined || !Object.hasOwn(ALLOWED, command) ? undefined : ALLOWED[command];
+    if (allowed === undefined) throw new UsageError(USAGE);
+    const { words, flags } = parse(rest, allowed);
+    const given = flags.get('--root') ?? defaultKeyStoreRoot(io.env);
+    if (given === undefined || !isAbsolute(given)) throw new UsageError('--root must be an absolute path');
+    const root = resolve(given);
+    if (command === 'setup') return await setup(io, root, words, flags);
+    if (command === 'hooks') return hooks(io, root, words, flags);
+    if (words.length > 0) throw new UsageError(USAGE);
+    if (command === 'status') return await status(io, root, flags.get('--project'));
+    if (command === 'remove') return await remove(io, root, flags);
+    io.say(`Reporter: ${command === 'start' ? await startReporterProcess(root, io.env) : await stopReporterProcess(root)}`);
+    return 0;
+  } catch (error) {
+    io.say(`a2a: ${error instanceof Error ? error.message : 'failed'}`);
+    return error instanceof UsageError ? 2 : 1;
+  }
+}
+
+if (process.argv[1] !== undefined && SELF === resolve(process.argv[1])) {
+  process.exitCode = await run(process.argv.slice(2), { env: process.env, say: (line) => process.stdout.write(`${line}\n`), version: providerVersion, ask: askAtTerminal });
+}

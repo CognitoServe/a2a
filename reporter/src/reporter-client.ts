@@ -114,6 +114,17 @@ async function requestStatusUnchecked(
   return rejection(frame);
 }
 
+/** Asks the reporter to stop. `ok` means it accepted; it may take a moment. Never rejects. */
+export async function requestStop(options: ClientOptions = {}): Promise<{ readonly ok: true } | ClientFailure> {
+  try {
+    const response = await exchange(options, { type: 'stop' });
+    if (!response.ok) return response;
+    return response.frame['type'] === 'result' && response.frame['ok'] === true ? { ok: true } : rejection(response.frame);
+  } catch {
+    return { ok: false, code: 'internal_error' };
+  }
+}
+
 function rejection(frame: Record<string, unknown>): ClientFailure {
   const code = frame['code'];
   return frame['type'] === 'result' && frame['ok'] === false && (REJECTION_REASONS as readonly unknown[]).includes(code)

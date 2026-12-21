@@ -84,16 +84,15 @@ upgrading Node.js, run `status`: outdated entries are reported, and `install` ag
 - `settings.local.json` contains paths with your user name; do not commit it.
 - Activity from before the hooks were loaded is never captured (A2A does not read transcripts).
 
-## Codex (D-036)
-With the stack running, give one Codex invocation the A2A hooks (nothing is written to Codex's configuration):
+## Codex (D-036, D-039)
+With the local stack running, add the hooks to one project (`--user` for all; without `--yes` it only shows the change):
 ```powershell
-node -e "import('./server/dist/server/scripts/dev-stack.js').then(m => console.log(JSON.stringify(m.codexHookArgs(require('node:path').join(require('node:os').homedir(), '.a2a', 'local', 'reporter')))))"
+node reporter/dist/src/a2a.js hooks install --codex --project D:\path\to\project --root "$env:USERPROFILE\.a2a\local\reporter" --yes
 ```
-Pass the printed arguments to `codex exec` together with `--dangerously-bypass-hook-trust` (Codex otherwise runs
-only hooks you have reviewed and trusted). Verified with `codex exec` only; the interactive CLI, the desktop app and
-a permanent install are not verified yet. Codex sessions never show Failed (Codex has no failure hook).
+Codex runs them after you trust the project and review the hooks (`/hooks` in Codex). `uninstall` removes them. What is
+verified: `docs/RELEASE.md`. Codex sessions never show Failed (Codex has no failure hook).
 
-## Team mode (D-037, in progress)
+## Team mode (D-037)
 To deploy with Docker, see `docs/DEPLOYMENT.md`; this section explains the settings and everyday use.
 
 `A2A_MODE=team` is for a server reached over a network: dashboard sign-in (step 7c) and reporter enrollment
@@ -119,13 +118,9 @@ The server test suite's team-mode process test also needs `dashboard/dist`.
 
 Reporting from a device to a team server:
 1. In the dashboard, open “Devices” → “Enroll a device”; it shows a command with a single-use code (15 minutes).
-2. On the device (reporter built), run it, adding `--ca <file>` if the server uses a private CA:
-   ```powershell
-   node reporter/dist/src/enroll-main.js https://<server> <code> --label "laptop"
-   ```
-3. Run the reporter without `A2A_DEV_TOKEN`: `node reporter/dist/src/reporter-main.js`, and install the hooks
-   as above. `node server/dist/server/scripts/hooks.js status` shows the enrollment and whether the server
-   accepts it. A revoked device keeps its events queued until it is enrolled again.
+2. On the device (reporter built), run it, adding `--ca <file>` if the server uses a private CA. It shows what it will do;
+   `--yes` does it. Details, status and removal: `docs/RELEASE.md`.
+3. A revoked device keeps its events queued until it is enrolled again (`a2a.js status` shows it).
    Events recorded before a device joins a team (or for another team or user) are deleted unsent: the command asks
    first, or takes `--keep-queued` or `--discard-queued`. Enrolling again for the same team and user keeps them.
 

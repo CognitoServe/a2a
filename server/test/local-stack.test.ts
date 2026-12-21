@@ -143,7 +143,7 @@ describe('hook installer files', () => {
     assert.match(lines[0] ?? '', /2\.1\.100 \(older than 2\.1\.168: not supported\)/);
     assert.equal(lines[1], 'Hook launcher: present');
     assert.match(lines[2] ?? '', /^Local stack: not running/);
-    assert.equal(lines[3], 'Team server: not enrolled (development mode, or run enroll-main.js)');
+    assert.equal(lines[3], 'Team server: not enrolled (development mode, or run a2a.js setup)');
     assert.match(lines[4] ?? '', /settings\.json: installed for 9 of 9 events$/);
     assert.match(lines.at(-1) ?? '', /settings\.local\.json: no file$/);
     assert.equal(lines.join('\n').includes('secret-value'), false);
@@ -161,7 +161,7 @@ describe('Codex hooks file', () => {
   test('is created and deleted again, or keeps the hooks that were there', () => {
     assert.equal(changeHooks('install', { kind: 'user' }, opts()).file, file);
     const hooks = (JSON.parse(readFileSync(file, 'utf8')) as { hooks: Record<string, { hooks: { command: string; async?: boolean }[] }[]> }).hooks;
-    assert.deepEqual(Object.keys(hooks).sort(), ['PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
+    assert.deepEqual(Object.keys(hooks).sort(), ['Interrupt', 'PermissionRequest', 'PostToolUse', 'PreToolUse', 'SessionEnd', 'SessionStart', 'Stop', 'UserPromptSubmit']);
     assert.match(hooks['SessionStart']?.[0]?.hooks[0]?.command ?? '', /^& ".*hook\.js" --root "C:\/Users\/someone\/\.a2a\/local\/reporter" --provider codex$/);
     assert.deepEqual([hooks['SessionStart']?.[0]?.hooks[0]?.async, hooks['PreToolUse']?.[0]?.hooks[0]?.async], [undefined, true]);
     assert.equal(changeHooks('install', { kind: 'user' }, opts()).changed, false);

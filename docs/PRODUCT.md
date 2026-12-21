@@ -2,6 +2,9 @@
 
 Status: **Approved V1 specification.** Items marked *Open* are unresolved and must not be assumed.
 
+> **Scope change approved 2026-12-21:** features 19–21 (alerts), task descriptions (part of 13) and "full detail" sharing (part of
+> 18) move to V1.1 or later. Repository and branch appear only as optional labels (`docs/LABELS_PROPOSAL.md`).
+
 ## Long-term vision
 A unified AI Agent Control Plane supporting monitoring, coordination, centralized agent interaction,
 permission-based cross-team control and multi-agent communication.

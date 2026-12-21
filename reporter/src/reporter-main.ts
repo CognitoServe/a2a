@@ -7,7 +7,7 @@
  * The token is removed from this process's environment before anything else runs, so child processes (the
  * PowerShell access-control checks) never inherit it.
  * Writes only fixed status lines to stderr (never paths, input, URLs or secrets) and nothing to stdout.
- * Exit code 0 after a graceful stop (Ctrl+C / Ctrl+Break / SIGTERM), 1 if start-up fails, 2 for bad arguments
+ * Exit code 0 after a graceful stop (Ctrl+C / Ctrl+Break / SIGTERM, or `a2a.js stop`), 1 if start-up fails, 2 for bad arguments
  * or delivery settings.
  */
 
@@ -41,14 +41,15 @@ if (args.length === 2 && args[0] === '--root' && args[1] !== undefined && isAbso
   process.exit(2);
 }
 
-const started = await startReporter({ ...(root === undefined ? {} : { root }), ...(delivery === undefined ? {} : { delivery }) });
+let stop = (): void => undefined;
+const started = await startReporter({ onStopRequest: () => stop(), ...(root === undefined ? {} : { root }), ...(delivery === undefined ? {} : { delivery }) });
 if (!started.ok) {
   const { code, cause } = started.error;
   process.stderr.write(`a2a-reporter: start-up failed (${code}${cause === undefined ? '' : `: ${cause}`})\n`);
   process.exitCode = 1;
 } else {
   const { reporter } = started;
-  const stop = () => {
+  stop = () => {
     void reporter.close().then(() => {
       process.stderr.write('a2a-reporter: stopped\n');
       process.exit(0);

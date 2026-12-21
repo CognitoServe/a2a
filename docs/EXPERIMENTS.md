@@ -1486,3 +1486,49 @@ or a single element with a person's name.
 real: the installer move shared one hook object between settings (now copied). Two were a 9 s database wait under load and
 passed when run alone. All four passed on the rerun.
 **Not covered:** scan of dependencies and images for known vulnerabilities; an independent reviewer.
+
+## EXP-4.21 — Device command, real agents, browser and fresh deployment (2026-12-21, D-039)
+**Automated [Verified]:** `device-command.test.ts` (4) runs the built `a2a.js` against a real TLS server with the providers'
+folders and the Startup folder redirected: preview changes nothing; a broken settings file leaves the code unused; full cycle
+of setup, hook command run through PowerShell as Codex does, event in the database, status, stop, start through the start-up
+script, remove, delete data; other settings and foreign files kept. Codex `hooks.json` install and removal (2);
+the stop request, and its refusal by a reporter that does not offer it (1).
+**Defect found and fixed:** enrolling before the reporter had ever run failed (`storage_failed`), because the data folder
+did not exist: the documented order never worked on a new computer. Earlier tests created the folder first.
+**Real agents [Verified]:** `team-live.ts`, Claude Code 2.1.168 and Codex 0.179.0, three sessions at once, each hooked by
+`a2a.js setup --project`: 21 of 22 checks. The other one searched the command's own output for paths, which it prints on
+purpose; it now searches it for secrets and prompts. Rerun:
+22/22.
+- First real evidence that Codex runs hooks from an installed `hooks.json` (project trusted with `-c` for that run, hook
+  review skipped with `--dangerously-bypass-hook-trust`). User settings of both providers unchanged (hashes).
+**Browser [Verified]:** built-in Chromium in team mode against the TLS server (through a local forwarder, since the browser
+does not trust the test certificate): sign-in; two Claude Code sessions and one Codex session live with owner and device;
+Working, Your turn and Ended changing by themselves; Codex's real permission requests shown as Needs approval in the
+timeline; person filter; start time; enrollment command.
+**Fresh Docker deployment [Verified]:** from a copy of the working tree: built and healthy in 33 s, 19/19
+checks (the script of EXP-4.19). Test containers, volumes and image removed.
+**Dependencies:** `npm audit` reports 0 known vulnerabilities in all three packages.
+**Not verified:** Codex interactive and its `/hooks` review; a real `--user` installation; a real sign-in with `--autostart`
+(the script was run by hand); a clean second PC; Linux.
+**Full suites:** server 367/367, reporter 588/588, dashboard 67/67; no failures. The suites were run one after another:
+running all at once on a busy PC gives false time-outs. User settings of both providers unchanged (hashes).
+
+## EXP-4.22 — Interactive Codex and all-projects installation (2026-12-21)
+**Interactive Codex 0.179.0 [Verified]**, real terminal, hooks from an installed project `hooks.json`, throwaway team server,
+two sessions at once; project trust (`-c`) and hook trust (`--dangerously-bypass-hook-trust`) given for the run only:
+- Session start, prompt and answer: Working, then Your turn while it waited, Ended after leaving with Ctrl+C.
+- A command that needed approval: **Needs approval** within seconds and for as long as the question was open.
+- **Defect found and fixed:** after the question was cancelled the session stayed on Needs approval, because Codex sends no
+  `Stop` then. Codex's `Interrupt` hook is now registered and recorded as `agent_stop`. Repeated live: cancelling gives
+  Your turn, leaving gives Ended.
+- **Defect found and fixed:** Codex runs identical hooks from two places twice (one `codex exec` run with the hooks in the project and
+  on the command line stored each of its 4 events twice). `a2a.js` now refuses Codex hooks in a project when the user-level
+  file has them, and mentions the opposite case, which it cannot detect. Claude Code runs identical hooks once (EXP-4.10).
+- Codex itself wrote a counter for a start-up tip (`[tui.model_availability_nux]`) to the user's `config.toml`; nothing about
+  trust or hooks. Any interactive start of Codex can do this.
+
+**All-projects installation [Verified with redirected provider folders, not the real ones]:** `device-command.test.ts`: hooks
+are added beside existing ones for both providers, a second install changes nothing, removal restores both files byte for
+byte, no content is printed. A preview against the real user settings (nothing written) found nothing that blocks it.
+**Not verified:** a real `--user` installation and Codex's `/hooks` review: both change the user's global settings.
+**Full suites:** server 368/368, reporter 589/589, dashboard 67/67; no failures.

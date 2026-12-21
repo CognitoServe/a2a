@@ -29,7 +29,7 @@ import {
 } from '../src/ipc.js';
 import { isOwnerOnlySddl, isRestrictedPipeSddl } from '../src/key-store-windows.js';
 import { loadOrCreateSessionKey } from '../src/key-store.js';
-import { sendEvent, requestStatus } from '../src/reporter-client.js';
+import { sendEvent, requestStatus, requestStop } from '../src/reporter-client.js';
 import { REJECTION_REASONS, loadCounters, startReporter, type Reporter, type ReporterOptions } from '../src/reporter.js';
 import { deriveSessionRef } from '../src/session-ref.js';
 import { assertExcludes } from './helpers.js';
@@ -682,6 +682,22 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
       assert.equal(status.queued, 1);
       assert.equal(status.counters.accepted, 1);
       assert.equal(status.counters.rejected.unsupported_event, 1);
+    });
+  });
+
+  describe('stop request', () => {
+    it('is passed on once with the run’s secret, and refused by a reporter that does not offer it', async () => {
+      const root = freshRoot();
+      let stops = 0;
+      await start(root, { onStopRequest: () => (stops += 1) });
+      assert.deepEqual(await requestStop({ root }), { ok: true });
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      assert.equal(stops, 1);
+      const other = freshRoot();
+      await start(other);
+      assert.deepEqual(await requestStop({ root: other }), { ok: false, code: 'malformed_request' });
+      assert.ok((await requestStatus({ root: other })).ok);
+      assert.deepEqual(await requestStop({ root: freshRoot() }), { ok: false, code: 'unavailable' });
     });
   });
 

@@ -8,6 +8,7 @@
  *   printed (user settings can hold environment variables and tokens).
  * - Install refuses a provider older than the oldest verified version, and refuses when another settings file holds
  *   A2A hooks with different commands: Claude Code runs identical commands once (EXP-4.10), different ones twice.
+ *   Codex runs even identical ones twice (EXP-4.22), so there any second copy is refused.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -47,8 +48,11 @@ export interface HookSet {
 /** Synchronous where the event could otherwise be lost or overtaken (D-023, EXP-4.11). */
 const SYNC: Readonly<Record<Provider, readonly string[]>> = {
   'claude-code': ['Stop', 'StopFailure', 'SessionEnd'],
-  codex: ['SessionStart', 'Stop', 'SessionEnd'],
+  codex: ['SessionStart', 'Stop', 'Interrupt', 'SessionEnd'],
 };
+
+/** Codex allows these hooks 3 seconds at most; A2A's hook ends itself after 2. */
+const SHORT: readonly string[] = ['Interrupt', 'SessionEnd'];
 
 /**
  * `hookFile` is the reporter's compiled `hook.js`. On Windows Codex runs hook commands with PowerShell (EXP-4.11): the
@@ -63,7 +67,7 @@ export function hookSet(provider: Provider, dataDir: string, hookFile: string): 
   return {
     provider,
     marker,
-    events: Object.fromEntries(events.map((event) => [event, [{ hooks: [{ type: 'command', command, timeout: 10, ...(SYNC[provider].includes(event) ? {} : { async: true as const }) }] }]])),
+    events: Object.fromEntries(events.map((event) => [event, [{ hooks: [{ type: 'command', command, timeout: codex && SHORT.includes(event) ? 3 : 10, ...(SYNC[provider].includes(event) ? {} : { async: true as const }) }] }]])),
   };
 }
 
@@ -253,8 +257,12 @@ export function changeHooks(action: 'install' | 'uninstall', target: Target, opt
       if (found.commands.some((command) => !mine.has(command))) {
         throw new Error(`${other} has A2A hooks with other commands; events would be reported twice. Uninstall or reinstall there first`);
       }
-      if (found.events.length > 0) notes.push(`${other} already has the same A2A hooks${set.provider === 'claude-code' ? '; Claude Code runs identical hooks once' : ''}.`);
+      if (found.events.length === 0) continue;
+      // Claude Code runs identical hooks once (EXP-4.10); Codex runs each copy (EXP-4.22).
+      if (set.provider === 'codex') throw new Error(`${other} already has the A2A hooks, so this project is monitored; Codex would report its events twice`);
+      notes.push(`${other} already has the same A2A hooks; Claude Code runs identical hooks once.`);
     }
+    if (set.provider === 'codex' && target.kind === 'user') notes.push('If a project has its own A2A hooks for Codex, remove them there first: Codex would report its events twice.');
   }
   const next = action === 'install' ? addHooks(settings, set) : removeHooks(settings, set);
   const changed = JSON.stringify(next) !== JSON.stringify(settings);
@@ -310,7 +318,7 @@ export function describeEnrollment(dataDir: string): string {
   const directory = join(dataDir, REPORTER_DIRECTORY_NAME);
   const { current, next } = readCredentials(directory);
   const enrolled = current ?? next;
-  if (enrolled === undefined) return 'not enrolled (development mode, or run enroll-main.js)';
+  if (enrolled === undefined) return 'not enrolled (development mode, or run a2a.js setup)';
   let state: unknown;
   try {
     state = (JSON.parse(readFileSync(join(directory, 'delivery.json'), 'utf8')) as Record<string, unknown>)['credential'];

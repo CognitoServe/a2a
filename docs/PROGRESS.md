@@ -605,5 +605,14 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   dashboard filters by person and shows when a session started; the hook installer moved to the reporter
   (`reporter/src/hook-install.ts`) and can write Codex's `hooks.json`. Committed locally; not pushed.
 
+- V1 completion, part 2 (EXP-4.21, D-039): `a2a.js` sets a device up and removes it with one command, for Claude Code and
+  Codex; enrolling on a new computer fixed; validated with real agents, a browser and a fresh Docker deployment.
+  Readiness, compatibility, limits and blockers: `docs/RELEASE.md`. V1 is **not** complete.
+
+- Decisions of 2026-12-21: alerts (19–21), task descriptions and "full detail" sharing move to V1.1 or later. Developer
+  identity and optional repository/branch labels, all-projects installation and interactive Codex stay in V1.
+- V1 completion, part 3 (EXP-4.22): interactive Codex verified, two defects fixed (cancelled approval, double Codex
+  hooks), all-projects installation tested on redirected folders. Labels reviewed: `docs/LABELS_PROPOSAL.md` (P-022).
+
 ## Next step
-V1 completion: device command (D-039), live validation and release documents.
+Approval of P-022, and permission for one real `--user` installation with Codex's `/hooks` review.

@@ -1,5 +1,7 @@
 # A2A V1 — Gap analysis and implementation plan
 
+> Audit of 2026-12-20, kept as a record. Current state: `docs/RELEASE.md`.
+
 Date: 2026-12-20. Baseline: commit `71a0376` plus uncommitted Stages 4.3/4.4 (reviewed separately). Read-only
 audit; no code changed for this document.
 

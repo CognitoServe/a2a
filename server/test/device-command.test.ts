@@ -1,0 +1,187 @@
+/**
+ * The device command `a2a.js` (D-039) against a real TLS server: setup, status, stop, start and removal, with the
+ * providers' configuration folders and the Startup folder redirected to a temporary directory. Windows only, like
+ * the reporter storage.
+ */
+
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, before, describe, it } from 'node:test';
+
+import type { FastifyInstance } from 'fastify';
+import pg from 'pg';
+
+import { autostartFile } from '../../reporter/src/a2a.js';
+import { requestStatus } from '../../reporter/src/reporter-client.js';
+import { REPO } from '../scripts/dev-stack.js';
+import { buildApp } from '../src/app.js';
+import { createPool } from '../src/db.js';
+import { migrate } from '../src/migrate.js';
+import { createEnrollmentCode } from '../src/reporter-credentials.js';
+import { createAppDatabase } from './support/app-role.js';
+import { createCluster, type TestCluster } from './support/pg-cluster.js';
+import { createTeam, createUser } from './support/team.js';
+import { makeCertificate } from './support/tls.js';
+
+const WINDOWS = process.platform === 'win32';
+const BASE = mkdtempSync(join(tmpdir(), 'a2a-device-test-'));
+const root = join(BASE, 'data folder', 'app');
+const claude = join(BASE, 'claude');
+const codex = join(BASE, 'codex');
+const env = { ...process.env, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, APPDATA: join(BASE, 'appdata'), A2A_DEV_TOKEN: 'x'.repeat(43) };
+const claudeFile = join(claude, 'settings.json');
+const codexFile = join(codex, 'hooks.json');
+const mine = { env: { SOME_TOKEN: 'secret-value' }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } };
+const tls = makeCertificate(BASE);
+
+let cluster: TestCluster;
+let pool: pg.Pool;
+let admin: pg.Pool;
+let app: FastifyInstance;
+let url: string;
+let code: () => Promise<string>;
+
+before(async () => {
+  for (const folder of [join(BASE, 'data folder'), claude, codex]) mkdirSync(folder);
+  writeFileSync(claudeFile, `${JSON.stringify(mine, null, 2)}\n`);
+  cluster = await createCluster();
+  const created = await createAppDatabase(cluster);
+  pool = createPool(created.url);
+  admin = new pg.Pool({ connectionString: cluster.url(new URL(created.url).pathname.slice(1)) });
+  assert.ok((await migrate(pool)).ok);
+  const team = await createTeam(pool, 'Team A');
+  const user = await createUser(pool, team, 'ada');
+  code = async () => (await createEnrollmentCode(pool, team, user.userId, user.userId)).code;
+  app = buildApp({ devToken: undefined, pool, transport: { kind: 'tls', cert: tls.cert, key: tls.key }, web: {} });
+  await app.listen({ host: '127.0.0.1', port: 0 });
+  const address = app.server.address();
+  assert.ok(typeof address === 'object' && address !== null);
+  url = `https://localhost:${address.port}`;
+});
+after(async () => {
+  await a2a('stop');
+  await app?.close();
+  await admin?.end();
+  await cluster?.destroy();
+  if (WINDOWS) spawnSync(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'icacls.exe'), [BASE, '/reset', '/T', '/C', '/Q'], { windowsHide: true });
+  rmSync(BASE, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+/** The built command itself (`npm run build` in reporter/), as a user runs it. */
+const a2a = (...args: string[]) =>
+  new Promise<{ code: number | null; text: string }>((resolve) => {
+    const child = spawn(process.execPath, [join(REPO, 'reporter', 'dist', 'src', 'a2a.js'), ...args, '--root', root], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+    let text = '';
+    for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk: Buffer) => (text += chunk.toString()));
+    child.on('close', (code) => resolve({ code, text }));
+  });
+const json = (file: string) => JSON.parse(readFileSync(file, 'utf8')) as { hooks: Record<string, unknown> };
+
+describe('device command', { skip: !WINDOWS }, () => {
+  it('shows what setup would do, and does nothing, without --yes', async () => {
+    const c = await code();
+    const preview = await a2a('setup', url, c, '--claude', '--codex', '--user', '--ca', tls.certPath, '--autostart');
+    assert.equal(preview.code, 0, preview.text);
+    assert.match(preview.text, /Would enroll this device/);
+    assert.match(preview.text, /Would add the Claude Code hooks \(9 events\)/);
+    assert.match(preview.text, /Would add the Codex hooks \(8 events\)/);
+    assert.match(preview.text, /Nothing was changed/);
+    assert.ok(!preview.text.includes(c));
+    assert.deepEqual([existsSync(root), existsSync(codexFile), existsSync(autostartFile(env) ?? '')], [false, false, false]);
+    assert.deepEqual(json(claudeFile), mine);
+  });
+
+  it('does not use the enrollment code when a settings file has a problem', async () => {
+    writeFileSync(codexFile, '{ broken');
+    const refused = await a2a('setup', url, await code(), '--claude', '--codex', '--user', '--ca', tls.certPath, '--yes');
+    assert.equal(refused.code, 1);
+    assert.match(refused.text, /left unchanged/);
+    assert.equal(existsSync(root), false);
+    assert.deepEqual(json(claudeFile), mine);
+    assert.equal((await admin.query('SELECT 1 FROM enrollment_codes WHERE used_at IS NOT NULL')).rowCount, 0);
+    rmSync(codexFile);
+  });
+
+  it('sets up, monitors, stops, starts and removes everything it added, and nothing else', { timeout: 120_000 }, async () => {
+    const c = await code();
+    const done = await a2a('setup', url, c, '--claude', '--codex', '--user', '--label', 'laptop', '--ca', tls.certPath, '--autostart', '--yes');
+    assert.equal(done.code, 0, done.text);
+    assert.match(done.text, /Reporter: started/);
+    assert.match(done.text, /enter \/hooks and trust/);
+    assert.ok(!done.text.includes(c) && !done.text.includes('secret-value'));
+    assert.deepEqual([Object.keys(json(claudeFile).hooks).length, Object.keys(json(codexFile).hooks).length], [9, 8]);
+
+    // The installed command itself, run as Codex runs it on Windows, reaches the server through the reporter.
+    const command = (json(codexFile).hooks['SessionStart'] as { hooks: { command: string }[] }[])[0]?.hooks[0]?.command ?? '';
+    const input = JSON.stringify({ session_id: randomUUID(), hook_event_name: 'SessionStart', source: 'startup' });
+    const hook = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { input, encoding: 'utf8', windowsHide: true });
+    assert.deepEqual([hook.status, hook.stdout], [0, '']);
+    let stored = 0;
+    for (const deadline = Date.now() + 20_000; stored === 0 && Date.now() < deadline; ) {
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      stored = (await admin.query("SELECT 1 FROM events WHERE provider = 'codex'")).rowCount ?? 0;
+    }
+    assert.equal(stored, 1);
+
+    const status = await a2a('status');
+    assert.match(status.text, /Reporter: running; \d+ events waiting/);
+    assert.match(status.text, /as "laptop"/);
+    assert.match(status.text, /Start at sign-in: on/);
+    assert.match(status.text, /installed for 9 of 9 events[\s\S]*installed for 8 of 8 events/);
+
+    assert.match((await a2a('stop')).text, /stopped/);
+    assert.equal((await requestStatus({ root })).ok, false);
+    assert.match((await a2a('stop')).text, /not running/);
+    // The start-up script, run as Windows runs it.
+    const script = autostartFile(env) ?? '';
+    assert.equal(spawnSync('cmd.exe', ['/d', '/s', '/c', `""${script}""`], { windowsHide: true, windowsVerbatimArguments: true, stdio: 'ignore' }).status, 0);
+    assert.match((await a2a('start')).text, /already running/);
+
+    assert.match((await a2a('remove')).text, /Would stop the reporter[\s\S]*Nothing was changed/);
+    assert.equal((await requestStatus({ root })).ok, true);
+    writeFileSync(join(root, 'not-ours.txt'), 'keep');
+    const removed = await a2a('remove', '--yes');
+    assert.equal(removed.code, 0, removed.text);
+    assert.match(removed.text, /Reporter: stopped[\s\S]*Kept in/);
+    assert.deepEqual(json(claudeFile), mine);
+    assert.deepEqual([existsSync(codexFile), existsSync(script), existsSync(join(root, 'session-key'))], [false, false, true]);
+    assert.match((await a2a('remove', '--delete-data', '--yes')).text, /Deleted for good/);
+    assert.deepEqual(readdirSync(root), ['not-ours.txt']);
+  });
+
+  it('adds the hooks for all projects beside existing ones, once, and takes only its own away', async () => {
+    const project = join(BASE, 'project');
+    mkdirSync(project);
+    const before = [claudeFile, codexFile].map((file) => {
+      writeFileSync(file, `${JSON.stringify(mine, null, 2)}\n`);
+      return readFileSync(file, 'utf8');
+    });
+    const both = ['--claude', '--codex'];
+    const installed = await a2a('hooks', 'install', ...both, '--user', '--yes');
+    assert.equal(installed.code, 0, installed.text);
+    assert.ok(!installed.text.includes('secret-value'));
+    for (const file of [claudeFile, codexFile]) {
+      const now = JSON.parse(readFileSync(file, 'utf8')) as typeof mine;
+      assert.deepEqual([now.env, now.hooks.Stop[0], now.hooks.Stop.length], [mine.env, mine.hooks.Stop[0], 2]);
+    }
+    const once = readFileSync(codexFile, 'utf8');
+    assert.match((await a2a('hooks', 'install', ...both, '--user', '--yes')).text, /nothing to install[\s\S]*nothing to install/);
+    assert.equal(readFileSync(codexFile, 'utf8'), once);
+    // Codex would run a second copy; Claude Code runs identical hooks once.
+    const second = await a2a('hooks', 'install', '--codex', '--project', project, '--yes');
+    assert.deepEqual([second.code, /report its events twice/.test(second.text), existsSync(join(project, '.codex'))], [1, true, false]);
+    assert.match((await a2a('hooks', 'install', '--claude', '--project', project)).text, /runs identical hooks once/);
+    assert.equal((await a2a('hooks', 'uninstall', ...both, '--user', '--yes')).code, 0);
+    assert.deepEqual([claudeFile, codexFile].map((file) => readFileSync(file, 'utf8')), before);
+  });
+
+  it('refuses unclear commands', async () => {
+    for (const args of [['setup', url, 'c', '--claude'], ['setup', url, 'c', '--user'], ['setup', url, 'c', '--claude', '--user', '--project', BASE], ['hooks', 'install', '--user'], ['remove', '--user'], ['start', 'x'], ['toString'], ['stop', '--yes']]) {
+      assert.equal((await a2a(...args)).code, 2, args.join(' '));
+    }
+  });
+});

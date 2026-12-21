@@ -668,6 +668,20 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-039 — One device command for setup and removal (V1 completion)
+- **Context:** V1 requires a one-command install and a clean uninstall for Claude Code and Codex. Before, a device needed
+  three programs and Codex had no installation at all.
+- **Decision:** `a2a.js` (reporter package, no new dependency) with `setup`, `hooks`, `start`, `stop`, `status`, `remove`.
+  The hook installer moved from the server's scripts to the reporter so that a device needs only the reporter.
+- **Choices for review:** (1) Nothing is changed without `--yes`, and `--user` or `--project` must be named. (2) Settings files
+  are checked before the single-use code is used. (3) Codex hooks go to `hooks.json`; Codex's own review of new hooks
+  is not bypassed: the user is told to use `/hooks`. (4) Start at sign-in is opt-in (`--autostart`): one script in the
+  user's Startup folder, no service and no registry change. (5) `stop` is a new request on the existing local channel with
+  the same proof as every other request; it adds no power, since the same user can already end the process. (6) `remove`
+  keeps the key, credential and queue unless `--delete-data` is given, and deletes only the reporter's own three folders.
+- **Trade-offs:** projects set up with `--project` are not remembered, so each needs its own `remove --project`.
+- **Status:** Implemented (EXP-4.21), awaiting review.
+
 ---
 
 ## Proposed (not approved)

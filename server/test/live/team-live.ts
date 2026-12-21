@@ -6,16 +6,18 @@
  *   node server/dist/server/test/live/team-live.js --cli <path to claude.exe>
  *
  * Production components as their own processes: the server in team mode over TLS (generated certificate) with an
- * ordinary database role, `admin.js`, `enroll-main.js --ca`, and one reporter per user. Accounts, devices, sharing and
+ * ordinary database role, `admin.js`, and for each user `a2a.js setup --project` in a project of their own (it enrolls,
+ * starts the reporter and adds the hooks to that project's settings), taken off again with `a2a.js remove`. Accounts, devices, sharing and
  * revocation go through the HTTP API only. Two teams, three users:
  *   ada (admin, Team A): Claude Code; its credential is revoked while the agent works.
- *   grace (member, Team A): Claude Code.   bob (admin, Team B): Codex (`codex exec`, hooks passed by `-c`).
+ *   grace (member, Team A): Claude Code.   bob (admin, Team B): Codex (`codex exec`; the project is trusted for
+ *   that one run with `-c`, and the hooks with `--dangerously-bypass-hook-trust`).
  * No user configuration is written (hashes compared). Prints one line per check; exit code 1 if any fails.
  */
 
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import https from 'node:https';
 import { homedir, tmpdir, userInfo } from 'node:os';
 import { join } from 'node:path';
@@ -23,7 +25,7 @@ import { fileURLToPath } from 'node:url';
 
 import pg from 'pg';
 
-import { cleanEnv, codexHookArgs, hookSettings, REPO, REPORTER_MAIN, SERVER_MAIN } from '../../scripts/dev-stack.js';
+import { cleanEnv, REPO, SERVER_MAIN } from '../../scripts/dev-stack.js';
 import { describeEnrollment } from '../../../reporter/src/hook-install.js';
 import { createAppDatabase } from '../support/app-role.js';
 import { createCluster, freePort } from '../support/pg-cluster.js';
@@ -33,7 +35,7 @@ const at = process.argv.indexOf('--cli');
 const cli = at < 0 ? undefined : process.argv[at + 1];
 if (cli === undefined || !existsSync(cli)) throw new Error('usage: team-live.js --cli <path to claude.exe>');
 const ADMIN = fileURLToPath(new URL('../../scripts/admin.js', import.meta.url));
-const ENROLL = join(REPO, 'reporter', 'dist', 'src', 'enroll-main.js');
+const A2A = join(REPO, 'reporter', 'dist', 'src', 'a2a.js');
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 const hash = (path: string) => (existsSync(path) ? createHash('sha256').update(readFileSync(path)).digest('hex') : 'absent');
@@ -64,10 +66,18 @@ const configBefore = USER_CONFIG.map(hash);
 const work = mkdtempSync(join(tmpdir(), 'a2a-team-live-'));
 const children: ChildProcess[] = [];
 let output = '';
+/** What `a2a.js` told its user: it names the files it changes, but must never print a secret. */
+let commands = '';
 const secrets: string[] = [];
 const cluster = await createCluster();
 const project = join(work, 'project');
 mkdirSync(project);
+const roots: string[] = [];
+const a2a = (...args: string[]) => {
+  const run = spawnSync(process.execPath, [A2A, ...args], { env: cleanEnv(), encoding: 'utf8', windowsHide: true });
+  commands += run.stdout + run.stderr;
+  return run;
+};
 let db: pg.Pool | undefined;
 
 /** Starts a component and waits for `ready` in its stderr. */
@@ -78,9 +88,9 @@ async function component(script: string, args: string[], env: NodeJS.ProcessEnv,
   for (const stream of [child.stdout, child.stderr]) stream.on('data', (chunk: Buffer) => ((text += chunk.toString()), (output += chunk.toString())));
   if (!(await until(() => ready.test(text), 30_000))) throw new Error(`component did not start: ${text}`);
 }
-const agent = (command: string, args: string[]) =>
+const agent = (command: string, args: string[], cwd: string) =>
   new Promise<Run>((resolve) => {
-    const child = spawn(command, args, { cwd: project, env: { ...cleanEnv(), DISABLE_AUTOUPDATER: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 120_000 });
+    const child = spawn(command, args, { cwd, env: { ...cleanEnv(), DISABLE_AUTOUPDATER: '1' }, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, timeout: 120_000 });
     let out = '';
     child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
     child.stderr.resume();
@@ -128,20 +138,18 @@ try {
   const bob = await join_(operator('add-team', 'Team B'), 'bob');
   check('two teams, three users', ada.team === grace.team && ada.team !== bob.team);
 
-  // Devices: a code from the API, the real enroll command, a reporter process each.
+  // Devices: a code from the API and one setup command each.
   const device = async (user: { cookie: string; team: string }, label: string) => {
     const code = (await call('/v1/enrollment-codes', { cookie: user.cookie, body: { team_id: user.team } })).json.code as string;
     const root = join(work, label);
-    mkdirSync(root);
-    const enrolled = spawnSync(process.execPath, [ENROLL, url, code, '--label', label, '--ca', tls.certPath, '--root', root], { env: cleanEnv(), encoding: 'utf8', windowsHide: true });
-    output += enrolled.stdout + enrolled.stderr;
-    if (enrolled.status !== 0) throw new Error(enrolled.stderr);
-    await component(REPORTER_MAIN, ['--root', root], cleanEnv(), /ready/);
+    const folder = join(project, label);
+    mkdirSync(folder);
+    roots.push(root);
+    const set = a2a('setup', url, code, '--claude', '--codex', '--project', folder, '--label', label, '--ca', tls.certPath, '--root', root, '--yes');
+    if (set.status !== 0) throw new Error(set.stdout + set.stderr);
     const saved = JSON.parse(readFileSync(join(root, 'reporter', 'credential'), 'utf8')) as { reporter_id: string; secret: string };
     secrets.push(code, saved.secret);
-    const settings = join(work, `${label}.json`);
-    writeFileSync(settings, JSON.stringify({ hooks: hookSettings(root) }));
-    return { root, settings, id: saved.reporter_id, credential: `${saved.reporter_id}.${saved.secret}` };
+    return { root, folder, id: saved.reporter_id, credential: `${saved.reporter_id}.${saved.secret}` };
   };
   const [adaPc, gracePc, bobPc] = [await device(ada, 'ada-pc'), await device(grace, 'grace-pc'), await device(bob, 'bob-pc')];
 
@@ -150,10 +158,10 @@ try {
 
   // Three agents at once; ada's device is revoked while her agent runs a command.
   const mark = `mark${randomBytes(4).toString('hex')}`;
-  const claude = (settings: string, prompt: string, ...extra: string[]) => agent(cli, ['-p', prompt, '--settings', settings, '--model', 'haiku', ...extra]);
-  const adaRun = claude(adaPc.settings, `Use the Bash tool to run exactly: sleep 12 && echo ${mark}. Then reply with only the word DONE.`, '--allowedTools', 'Bash', '--max-turns', '4');
-  const graceRun = claude(gracePc.settings, `Reply with only the word OK. (${mark})`, '--max-turns', '1');
-  const bobRun = agent('codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--dangerously-bypass-hook-trust', '-s', 'read-only', ...codexHookArgs(bobPc.root), `Reply with only the word OK. (${mark})`]);
+  const claude = (folder: string, prompt: string, ...extra: string[]) => agent(cli, ['-p', prompt, '--model', 'haiku', ...extra], folder);
+  const adaRun = claude(adaPc.folder, `Use the Bash tool to run exactly: sleep 12 && echo ${mark}. Then reply with only the word DONE.`, '--allowedTools', 'Bash', '--max-turns', '4');
+  const graceRun = claude(gracePc.folder, `Reply with only the word OK. (${mark})`, '--max-turns', '1');
+  const bobRun = agent('codex', ['exec', '--skip-git-repo-check', '--ephemeral', '--ignore-user-config', '--dangerously-bypass-hook-trust', '-s', 'read-only', '-c', `projects={'${bobPc.folder}'={trust_level="trusted"}}`, `Reply with only the word OK. (${mark})`], bobPc.folder);
   const working = await until(async () => (await sql.query("SELECT 1 FROM events e JOIN session_reporters s USING (team_id, session_ref) WHERE s.reporter_id = $1 AND e.event_type = 'tool_use_start'", [adaPc.id])).rowCount === 1, 60_000);
   const revoked = await call(`/v1/reporters/${adaPc.id}/revoke`, { cookie: ada.cookie, body: {} });
   let adaDone = false;
@@ -182,7 +190,7 @@ try {
   check('status reports re-enrollment needed', describeEnrollment(adaPc.root).includes('re-enrollment needed'));
   const again = (await call('/v1/enrollment-codes', { cookie: ada.cookie, body: { team_id: ada.team } })).json.code as string;
   secrets.push(again);
-  spawnSync(process.execPath, [ENROLL, url, again, '--label', 'ada-pc', '--ca', tls.certPath, '--root', adaPc.root], { env: cleanEnv(), windowsHide: true });
+  a2a('setup', url, again, '--claude', '--project', adaPc.folder, '--label', 'ada-pc', '--ca', tls.certPath, '--root', adaPc.root, '--yes');
   const resumed = await until(async () => (await timeline(ada.cookie, refOf('ada'))).at(-1) === 'session_end', 90_000);
   check('queued events delivered after re-enrollment, reporter not restarted', resumed, (await timeline(ada.cookie, refOf('ada'))).join(' > '));
 
@@ -231,17 +239,21 @@ try {
   }
   const terms = [mark, userInfo().username, project, project.replaceAll('\\', '/'), ...secrets].filter((t) => t !== '');
   const hits = (text: string) => terms.filter((t) => text.toLowerCase().includes(t.toLowerCase())).length;
-  check('no leaks', hits(stored) + hits(files) + hits(output) + hits(cluster.logText()) === 0 && stored.length > 1000, `database ${hits(stored)}, reporter files ${hits(files)}, process output ${hits(output)}, PostgreSQL log ${hits(cluster.logText())}; ${terms.length} terms`);
+  check('no leaks', hits(stored) + hits(files) + hits(output) + hits(cluster.logText()) === 0 && ![mark, ...secrets].some((s) => commands.includes(s)) && stored.length > 1000, `database ${hits(stored)}, reporter files ${hits(files)}, process output ${hits(output)}, PostgreSQL log ${hits(cluster.logText())}; ${terms.length} terms`);
+  const off = [adaPc, gracePc, bobPc].map((d) => a2a('remove', '--project', d.folder, '--root', d.root, '--delete-data', '--yes').status);
+  const left = readdirSync(project, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && /^(settings\.local|hooks)\.json$/.test(f.name)).length;
+  check('a2a.js remove takes hooks, reporters and data away', off.every((s) => s === 0) && left === 0 && [adaPc, gracePc, bobPc].every((d) => readdirSync(d.root).length === 0), `exit ${off.join()}, ${left} settings files left`);
   check('user configuration unchanged', USER_CONFIG.map(hash).join() === configBefore.join());
 } catch (error) {
   failed++;
   console.log(`FAIL ${(error as Error).stack}`);
 } finally {
+  for (const root of roots) a2a('stop', '--root', root);
   for (const child of children) child.kill();
   await db?.end();
   await sleep(500);
   await cluster.destroy();
-  rmSync(join(homedir(), '.claude', 'projects', project.replace(/[^A-Za-z0-9]/g, '-')), { recursive: true, force: true });
+  for (const label of ['ada-pc', 'grace-pc', 'bob-pc']) rmSync(join(homedir(), '.claude', 'projects', join(project, label).replace(/[^A-Za-z0-9]/g, '-')), { recursive: true, force: true });
   spawnSync('icacls', [work, '/reset', '/T', '/C', '/Q'], { windowsHide: true });
   rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

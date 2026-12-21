@@ -139,7 +139,7 @@ export async function enroll(args: readonly string[], env: Readonly<Record<strin
       discardNextCredential(directory); // never reached the server
       return done(1, 'failed (server_unreachable)');
     }
-    return done(1, 'no answer: the server may have accepted this device. The reporter tries it; if `hooks.js status` does not show this server as accepted, enroll again with a new code');
+    return done(1, 'no answer: the server may have accepted this device. The reporter tries it; if `a2a.js status` does not show this server as accepted, enroll again with a new code');
   }
   if (response.status !== 200) {
     // A server error can follow a commit too, so only a clear refusal discards the secret.
@@ -153,17 +153,18 @@ export async function enroll(args: readonly string[], env: Readonly<Record<strin
   return done(0, `enrolled with ${server.origin}${label === undefined ? '' : ` as "${label}"`}; the reporter delivers there from its next request`);
 }
 
+export async function askAtTerminal(): Promise<boolean> {
+  if (!process.stdin.isTTY) return false;
+  const prompt = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    return /^y(es)?$/i.test((await prompt.question('Events recorded before now are waiting on this device. Send them to this team too? If not, they are deleted. [y/N] ')).trim());
+  } finally {
+    prompt.close();
+  }
+}
+
 if (process.argv[1] !== undefined && /enroll-main\.js$/.test(process.argv[1])) {
-  const ask = async () => {
-    if (!process.stdin.isTTY) return false;
-    const prompt = createInterface({ input: process.stdin, output: process.stderr });
-    try {
-      return /^y(es)?$/i.test((await prompt.question('Events recorded before now are waiting on this device. Send them to this team too? If not, they are deleted. [y/N] ')).trim());
-    } finally {
-      prompt.close();
-    }
-  };
-  const result = await enroll(process.argv.slice(2), process.env, process.platform, ask);
+  const result = await enroll(process.argv.slice(2), process.env, process.platform, askAtTerminal);
   process.stderr.write(result.line);
   process.exitCode = result.code;
 }
