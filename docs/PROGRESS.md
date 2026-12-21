@@ -620,4 +620,4 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - All-projects installation verified once in the real user settings and removed without a trace (EXP-4.24).
 
 ## Next step
-The user does Codex's `/hooks` review (manual test in `docs/RELEASE.md`), then decides on the release.
+Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

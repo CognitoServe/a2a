@@ -1,7 +1,7 @@
 # A2A V1 release guide and readiness
 
-**State on 2026-12-21: not ready to release as V1.** Everything in the reduced V1 scope works and is verified below, except
-Codex's `/hooks` review (see Blockers).
+**State on 2026-12-21: the reduced V1 scope is complete, with the limitations below; not released.** Codex's `/hooks` review
+is untested, which the project owner accepted on 2026-12-21.
 
 Moved to V1.1 or later (decided 2026-12-21): alerts, task descriptions, "full detail" sharing.
 
@@ -65,6 +65,8 @@ Older versions than 2.1.168 and 0.179.0 are refused at installation. Codex has n
 Failed.
 
 ## Known limitations
+- Codex's `/hooks` review, which every Codex user has to do once, was never tested with the A2A hooks. It stores a lasting
+  trust entry in the user's Codex settings that `a2a.js remove` does not take away.
 - Statuses come from hooks. An agent process that is killed while the reporter runs keeps its last status.
 - Claude Code 2.1.168 does not send a permission event in every case.
 - Events are lost while the reporter is not running. While only the server is unreachable they wait (up to 10,000).
@@ -98,15 +100,12 @@ Done = verified with recorded evidence. Real = with real agents; Auto = automate
 | 18 | Sharing levels | "Nothing" and "status only": done, enforced by the server. "Full detail": V1.1 |
 | 19–21 | Alerts | V1.1 |
 
-## Blockers
-1. **Codex's `/hooks` review**, which every Codex user has to do once. It stores a lasting trust entry in the user's Codex
-   settings, so the user does it (step 3 of the manual test).
+## Open before a general release
+No known blocker for the reduced scope. To be done, or stated as limitations:
 
-Before calling it a general release, or stated as limitations:
-
-2. A Linux host for the server; a second clean Windows PC for a device; a real sign-in with `--autostart`.
-3. An independent security review; a vulnerability scan of the two Docker images (`npm audit`: 0 known).
-4. An upgrade between two released versions (between two commits it is verified, EXP-4.23).
+1. A Linux host for the server; a second clean Windows PC for a device; a real sign-in with `--autostart`.
+2. An independent security review; a vulnerability scan of the two Docker images (`npm audit`: 0 known).
+3. An upgrade between two released versions (between two commits it is verified, EXP-4.23).
 
 ## Manual test (about 15 minutes)
 1. Deploy with `docs/DEPLOYMENT.md`; create the first admin; sign in.
