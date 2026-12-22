@@ -28,7 +28,7 @@ Classes: **VC** verified complete · **NL** implemented, not live-verified · **
 | 30-day retention | VC (auto) | EXP-4.19 | 30 real days not passed |
 | Repository and branch labels (opt-in) | VC | EXP-4.23 | |
 | Overview: running vs history | VC | EXP-4.28 | Running and waiting first; latest 10 ended, all on request |
-| `a2a.js` setup, status, start, stop, remove | VC | EXP-4.21, 4.24 | Status does not explain lost events or uncovered folders |
+| `a2a.js` setup, status, start, stop, remove | VC | EXP-4.21, 4.24, 4.29 | Status: coverage, lost events, delivery health |
 | Start at sign-in (`--autostart`) | NL | EXP-4.21 (script run by hand) | No real sign-in tested |
 | Events lost while reporter stopped | VC | EXP-4.26 | Counted in `a2a.js status` |
 | Docker deployment, backup, restore, upgrade | VC | EXP-4.19, 4.23 | Docker Desktop only |

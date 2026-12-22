@@ -212,6 +212,7 @@ async function status(io: Io, root: string, project: string | undefined): Promis
   const answer = await requestStatus({ root });
   io.say(`Reporter: ${answer.ok ? `running; ${answer.queued} events waiting to be sent` : 'not running (agents are unaffected; nothing is recorded)'}`);
   io.say(`Server: ${describeEnrollment(root)}`);
+  if (answer.ok) sayDelivery(io, root);
   const file = autostartFile(io.env);
   io.say(`Start at sign-in: ${file !== undefined && existsSync(file) ? 'on' : 'off'}`);
   for (const provider of ['claude-code', 'codex'] as const) {
@@ -229,6 +230,24 @@ async function status(io: Io, root: string, project: string | undefined): Promis
   io.say(`Folder labels: ${labels === undefined ? 'the file cannot be read, so no labels are sent' : labels.length === 0 ? 'none' : ''}`.trimEnd());
   for (const l of labels ?? []) io.say(`  ${l.folder}: "${l.repository}"${l.branch ? ' and the current branch' : ''}`);
   return 0;
+}
+
+/** Whether the running reporter currently reaches the server, from its own counts in `delivery.json` (D-043). */
+function sayDelivery(io: Io, root: string): void {
+  let stats: Record<string, unknown>;
+  try {
+    stats = JSON.parse(readFileSync(join(root, REPORTER_DIRECTORY_NAME, 'delivery.json'), 'utf8')) as Record<string, unknown>;
+  } catch {
+    return;
+  }
+  const failing = typeof stats['consecutive_failures'] === 'number' ? stats['consecutive_failures'] : 0;
+  if (failing === 0) {
+    io.say('Delivery: working');
+    return;
+  }
+  const failures = typeof stats['failures'] === 'object' && stats['failures'] !== null ? (stats['failures'] as Record<string, unknown>) : {};
+  const reasons = Object.entries(failures).filter(([, n]) => typeof n === 'number' && n > 0).map(([reason]) => reason.replaceAll('_', ' '));
+  io.say(`Delivery: failing (${failing} attempts in a row${reasons.length === 0 ? '' : `; seen this run: ${reasons.join(', ')}`}). Events wait in the queue and are sent when the server answers.`);
 }
 
 /** Why a session might not appear: which sessions the installed hooks cover (D-042). */

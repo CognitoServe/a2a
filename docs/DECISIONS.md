@@ -668,6 +668,11 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-043 — Delivery health in `a2a.js status` (personal V1 block 4, 2026-12-22)
+- **Decision:** while the reporter runs, `status` reads its delivery counts and says "Delivery: working" or "failing"
+  with the failure reasons of this run and that events wait in the queue. No new file, field or network call.
+- **Status:** Accepted.
+
 ## D-042 — Unconfirmed activity and lost-event diagnostics (personal V1 block 1, 2026-12-22)
 - **Decision:** never change a status without an event. When Working or Needs approval has had no event for 10 minutes,
   the card and details add "No event for …: still working, or stopped without A2A seeing it end". `a2a.js status` reports

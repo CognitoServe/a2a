@@ -134,6 +134,7 @@ describe('device command', { skip: !WINDOWS }, () => {
     assert.match(status.text, /installed for 9 of 9 events[\s\S]*installed for 8 of 8 events/);
     assert.match(status.text, /Claude Code: every new session of this user reports[\s\S]*Codex: every new session of this user reports, once you trusted/);
     assert.match(status.text, /Events lost in the last 7 days: none recorded/);
+    assert.match(status.text, /Delivery: working/);
 
     assert.match((await a2a('stop')).text, /stopped/);
     assert.equal((await requestStatus({ root })).ok, false);
@@ -242,6 +243,24 @@ describe('device command', { skip: !WINDOWS }, () => {
     for (const term of ['client-acme', 'private words', 'forged']) assert.ok(!everything.includes(term), term);
     assert.equal((await a2a('remove', '--delete-data', '--yes')).code, 0);
     assert.equal(existsSync(file), false);
+  });
+
+  it('says when delivery fails because the server is down, and that events wait (D-043)', { timeout: 120_000 }, async () => {
+    const done = await a2a('setup', url, await code(), '--codex', '--project', BASE, '--ca', tls.certPath, '--yes');
+    assert.equal(done.code, 0, done.text);
+    await app.close();
+    const command = (json(join(BASE, '.codex', 'hooks.json')).hooks['SessionStart'] as { hooks: { command: string }[] }[])[0]?.hooks[0]?.command ?? '';
+    const input = JSON.stringify({ session_id: randomUUID(), hook_event_name: 'SessionStart', source: 'startup' });
+    const hook = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { input, encoding: 'utf8', windowsHide: true });
+    assert.deepEqual([hook.status, hook.stdout], [0, '']);
+    let text = '';
+    for (const deadline = Date.now() + 30_000; !/Delivery: failing/.test(text) && Date.now() < deadline; ) {
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      text = (await a2a('status', '--project', BASE)).text;
+    }
+    assert.match(text, /Reporter: running; 1 events waiting/);
+    assert.match(text, /Delivery: failing \(\d+ attempts in a row; seen this run: network\)\. Events wait in the queue/);
+    assert.equal((await a2a('remove', '--project', BASE, '--delete-data', '--yes')).code, 0);
   });
 
   it('refuses unclear commands', async () => {

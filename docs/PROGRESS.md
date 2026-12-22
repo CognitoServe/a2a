@@ -634,5 +634,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Personal V1 block 3: running sessions above ended ones, counters wrap instead of cutting labels, browser check with
   real Claude Code sessions (EXP-4.28).
 
+- Personal V1 block 4: `a2a.js status` reports delivery health (D-043, EXP-4.29); real sign-in start and Codex `/hooks`
+  review left to the manual acceptance test.
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

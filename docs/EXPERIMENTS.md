@@ -1622,3 +1622,14 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   before `SessionStart`; the timeline shows them in that order, status Working, no note.
 - **Not done:** approving the request from the browser run (Claude Code's own start-up offer covered the approval prompt;
   approval transitions were verified in EXP-4.3, 4.22); Codex in the browser (usage limit, EXP-4.27).
+
+## EXP-4.29 — Personal V1 block 4: installation and runtime audit (2026-12-22)
+- **Delivery health in `a2a.js status` [Verified, automated with the real command and hook]:** server stopped, one
+  Codex hook run: status showed "Reporter: running; 1 events waiting" and "Delivery: failing (N attempts in a row; seen
+  this run: network). Events wait in the queue and are sent when the server answers." With the server up: "Delivery:
+  working". Read from the reporter's own counts (`delivery.json`), no new data.
+- **Re-checked by the suites, not repeated live:** setup, status, stop, start and removal for one project and for all
+  projects with unrelated settings kept (EXP-4.21, 4.24); duplicate hooks refused; queued events delivered after an
+  outage; reporter restart and server restart (EXP-4.5, 4.8, 4.21); agents unaffected while the reporter is stopped.
+- **Not verified, needs the user:** start at sign-in through a real Windows sign-in (only the Startup-folder script was
+  run by hand, EXP-4.21); Codex's `/hooks` trust review (accepted limitation). Both are in the manual acceptance test.
