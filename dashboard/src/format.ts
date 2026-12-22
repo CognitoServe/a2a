@@ -140,7 +140,8 @@ export function unconfirmedFor(session: { readonly status: SessionStatus; readon
   return silent >= SILENCE_MS ? silent : undefined;
 }
 
-export const UNCONFIRMED_TEXT = (ms: number) => `No event for ${formatDuration(ms)}: still working, or stopped without A2A seeing it end`;
+export const UNCONFIRMED_TEXT = (ms: number, status: SessionStatus) =>
+  `No event for ${formatDuration(ms)}: still ${status === 'needs_approval' ? 'waiting for approval' : 'working'}, or stopped without A2A seeing it end`;
 
 /** Delivery delays shown in the timeline; shorter ones are normal hook and delivery latency. */
 export const LATE_RECEIPT_MS = 10_000;

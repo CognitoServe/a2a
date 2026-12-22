@@ -631,5 +631,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Personal V1 block 2: start time on cards, last contact in details; live check passed for Claude Code, Codex blocked by
   its usage limit (EXP-4.27).
 
+- Personal V1 block 3: running sessions above ended ones, counters wrap instead of cutting labels, browser check with
+  real Claude Code sessions (EXP-4.28).
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

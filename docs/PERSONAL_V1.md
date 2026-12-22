@@ -27,7 +27,7 @@ Classes: **VC** verified complete · **NL** implemented, not live-verified · **
 | History survives restarts, duplicates, reordering | VC | EXP-2.4, 4.5, 4.9 | |
 | 30-day retention | VC (auto) | EXP-4.19 | 30 real days not passed |
 | Repository and branch labels (opt-in) | VC | EXP-4.23 | |
-| Overview: running vs history | DF (usability) | — | Ended sessions share one list with running ones; no "running" count |
+| Overview: running vs history | VC | EXP-4.28 | Running and waiting first; latest 10 ended, all on request |
 | `a2a.js` setup, status, start, stop, remove | VC | EXP-4.21, 4.24 | Status does not explain lost events or uncovered folders |
 | Start at sign-in (`--autostart`) | NL | EXP-4.21 (script run by hand) | No real sign-in tested |
 | Events lost while reporter stopped | VC | EXP-4.26 | Counted in `a2a.js status` |

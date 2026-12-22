@@ -53,7 +53,7 @@ export function SessionDetails({
             <p className="mt-1 text-sm text-zinc-500">{STATUS_DESCRIPTION[value.value.session.status]}</p>
             {(() => {
               const silent = unconfirmedFor(value.value.session, now);
-              return silent === undefined ? null : <p role="note" className="mt-1 text-sm text-amber-200/80">{UNCONFIRMED_TEXT(silent)}.</p>;
+              return silent === undefined ? null : <p role="note" className="mt-1 text-sm text-amber-200/80">{UNCONFIRMED_TEXT(silent, value.value.session.status)}.</p>;
             })()}
             <dl className="mt-4 divide-y divide-zinc-800/70 border-y border-zinc-800/70">
               <Field label="Session reference">

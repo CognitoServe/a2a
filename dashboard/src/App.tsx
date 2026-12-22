@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import type { Provider, SessionStatus, StatusApi } from './api/types.ts';
+import type { Provider, SessionStatus, SessionView, StatusApi } from './api/types.ts';
 import { Filters, refSearch } from './components/Filters.tsx';
 import { FailureNotice, Notice } from './components/Notice.tsx';
 import { Overview } from './components/Overview.tsx';
@@ -9,6 +9,9 @@ import { SessionDetails } from './components/SessionDetails.tsx';
 import { Sidebar } from './components/Sidebar.tsx';
 import { MAX_SESSIONS, REFRESH_MS, useNow, useSessions } from './data.ts';
 import { STATUS_ORDER } from './format.ts';
+
+/** Ended sessions shown before "Show all". */
+const ENDED_PREVIEW = 10;
 
 export interface AppProps {
   readonly api: StatusApi;
@@ -57,6 +60,16 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
     return result;
   }, [all]);
   const shown = all?.filter((s) => status === undefined || s.status === status);
+  /** Running and waiting sessions first; ended ones below, the latest few unless the user asks for all. */
+  const [allEnded, setAllEnded] = useState(false);
+  const active = shown?.filter((s) => s.status !== 'ended') ?? [];
+  const ended = shown?.filter((s) => s.status === 'ended') ?? [];
+  const endedShown = allEnded ? ended : ended.slice(0, ENDED_PREVIEW);
+  const card = (s: SessionView) => (
+    <li key={s.session_ref}>
+      <SessionCard session={s} now={time} selected={s.session_ref === selected} onSelect={() => setSelected(s.session_ref)} />
+    </li>
+  );
 
   return (
     <div className="flex h-screen min-w-[1100px] overflow-hidden">
@@ -99,7 +112,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
             <section aria-label="Sessions list">
               {sessions.state === 'loading' && <Notice title="Loading sessions…" />}
               {sessions.state === 'failed' && <FailureNotice failure={sessions.failure} />}
-              {all !== undefined && all.length === 0 && !filtered && <Notice title="No sessions yet" detail="Only sessions that load the A2A hooks report here. Set up the hooks for Claude Code or Codex, then start a new session." />}
+              {all !== undefined && all.length === 0 && !filtered && <Notice title="No sessions yet" detail="Only sessions that load the A2A hooks report here. On your computer, run node a2a.js status: it shows which sessions the hooks cover and whether events were lost. Then start a new session." />}
               {all !== undefined && (all.length > 0 || filtered) && shown?.length === 0 && (
                 <Notice title="No sessions match these filters">
                   <button type="button" className="text-sm text-zinc-300 underline underline-offset-2" onClick={clearFilters}>
@@ -108,13 +121,29 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
                 </Notice>
               )}
               {shown !== undefined && shown.length > 0 && (
-                <ul className="grid grid-cols-1 gap-2 2xl:grid-cols-2">
-                  {shown.map((s) => (
-                    <li key={s.session_ref}>
-                      <SessionCard session={s} now={time} selected={s.session_ref === selected} onSelect={() => setSelected(s.session_ref)} />
-                    </li>
-                  ))}
-                </ul>
+                <>
+                  {status !== 'ended' && (
+                    <>
+                      <h2 className="mb-2 text-xs font-medium tracking-wide text-zinc-500 uppercase">Running and waiting ({active.length})</h2>
+                      {active.length === 0 ? (
+                        <p className="mb-4 text-sm text-zinc-500">No session is running or waiting. New sessions appear here when they start.</p>
+                      ) : (
+                        <ul aria-label="Running and waiting sessions" className="mb-5 grid grid-cols-1 gap-2 2xl:grid-cols-2">{active.map(card)}</ul>
+                      )}
+                    </>
+                  )}
+                  {ended.length > 0 && (
+                    <>
+                      <h2 className="mb-2 text-xs font-medium tracking-wide text-zinc-500 uppercase">Ended ({ended.length})</h2>
+                      <ul aria-label="Ended sessions" className="grid grid-cols-1 gap-2 2xl:grid-cols-2">{endedShown.map(card)}</ul>
+                      {ended.length > endedShown.length && (
+                        <button type="button" onClick={() => setAllEnded(true)} className="mt-2 w-full rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:border-zinc-500">
+                          Show all {ended.length} ended sessions
+                        </button>
+                      )}
+                    </>
+                  )}
+                </>
               )}
             </section>
           </div>

@@ -1604,3 +1604,21 @@ Throwaway team server, two disposable project folders set up with `a2a.js setup 
   Codex turn (Codex has no failure hook). Codex timelines were verified at the same versions in EXP-4.25.
 - Restart, replay, duplicates and reordering were verified before (EXP-2.4, 4.5, 4.9) and not repeated; the engine
   version bump that fills `last_event_type` is covered by the session-index recomputation test.
+
+## EXP-4.28 — Personal V1 block 3: dashboard in a browser with real sessions (2026-12-22)
+Throwaway team server on loopback, test account, built dashboard, 1280×800, two Claude Code 2.1.168 sessions
+(one interactive waiting for approval, one `-p` that ended).
+- **List [Verified]:** "Running and waiting (1)" above "Ended (1)"; cards show status, reference, provider, owner and
+  device, last observed event ("Permission requested 10s ago", "Session ended 8s ago"), start time and event count.
+- **Details [Verified]:** status, reference, provider, owner, device, status since, last event, last contact (moved with
+  each heartbeat, 30 s), started, and the timeline with local date, zone and status changes.
+- **Filters [Verified]:** Status Ended shows only the Ended section; Provider Codex shows "No sessions match these
+  filters" with Clear filters; the open details stay selected through filtering and refreshes.
+- **Privacy [Verified]:** the session list and both timelines (2,820 bytes) contain no folder name, prompt text, file
+  name or user name. The only console error is the expected 401 of the session check before sign-in.
+- **Defect found and fixed:** with details open, four of six counter labels were cut ("Needs …", "Lost co…"), the old
+  G-5. The counters now wrap into rows instead (screenshot after the fix: all labels whole).
+- **Observed fact:** an interactive Claude Code session started with a prompt argument sent `UserPromptSubmit` 12 ms
+  before `SessionStart`; the timeline shows them in that order, status Working, no note.
+- **Not done:** approving the request from the browser run (Claude Code's own start-up offer covered the approval prompt;
+  approval transitions were verified in EXP-4.3, 4.22); Codex in the browser (usage limit, EXP-4.27).

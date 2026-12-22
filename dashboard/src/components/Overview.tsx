@@ -13,7 +13,7 @@ export function Overview({
   onSelect: (status: SessionStatus | undefined) => void;
 }) {
   return (
-    <section aria-label="Overview" className="grid grid-cols-6 gap-3">
+    <section aria-label="Overview" className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-3">
       {STATUS_ORDER.map((status) => {
         const active = selected === status;
         return (

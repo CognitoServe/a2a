@@ -46,7 +46,7 @@ export function SessionCard({ session, now, selected, onSelect }: { session: Ses
         <span className="tabular-nums">{session.event_count} events</span>
         {session.start_missing && <span className="rounded border border-zinc-700 px-1.5 py-px text-zinc-400">Start not observed</span>}
       </div>
-      {silent !== undefined && <div className="mt-1 text-xs text-amber-200/80">{UNCONFIRMED_TEXT(silent)}</div>}
+      {silent !== undefined && <div className="mt-1 text-xs text-amber-200/80">{UNCONFIRMED_TEXT(silent, session.status)}</div>}
     </button>
   );
 }

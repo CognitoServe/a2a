@@ -79,7 +79,7 @@ Failed.
 - Roles cannot be changed later; people cannot leave a team themselves; an unused invitation cannot be cancelled except by
   removing its maker or waiting for it to expire.
 - Anyone who knows a login name can keep that account locked (10 attempts in 15 minutes).
-- The dashboard needs a window at least 1,100 pixels wide.
+- The dashboard needs a window at least 1,100 pixels wide (checked at 1,280 with details open, EXP-4.28).
 
 ## Acceptance checklist
 Done = verified with recorded evidence. Real = with real agents; Auto = automated tests.

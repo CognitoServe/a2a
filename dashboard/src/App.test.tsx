@@ -74,6 +74,25 @@ describe('repository and branch labels', () => {
   });
 });
 
+describe('running sessions before ended ones', () => {
+  it('lists running and waiting sessions first and the latest ten ended ones below, all on request', async () => {
+    const base = data.sessions[0] as (typeof data.sessions)[number];
+    const ref = (n: number) => n.toString(16).padStart(64, '0');
+    const sessions = [
+      { ...base, session_ref: ref(1), status: 'working' as const },
+      { ...base, session_ref: ref(2), status: 'your_turn' as const },
+      ...Array.from({ length: 12 }, (_, i) => ({ ...base, session_ref: ref(100 + i), status: 'ended' as const })),
+    ];
+    renderApp({ api: { ...factory('fixtures'), listSessions: async () => ({ ok: true, data: { sessions, next_cursor: null } }) } });
+    const running = await screen.findByRole('list', { name: 'Running and waiting sessions' });
+    expect(within(running).getAllByRole('button', { name: /^Session / })).toHaveLength(2);
+    const ended = screen.getByRole('list', { name: 'Ended sessions' });
+    expect(within(ended).getAllByRole('button', { name: /^Session / })).toHaveLength(10);
+    fireEvent.click(screen.getByRole('button', { name: 'Show all 12 ended sessions' }));
+    expect(within(ended).getAllByRole('button', { name: /^Session / })).toHaveLength(12);
+  });
+});
+
 describe('no event for a long time', () => {
   it('says so under Working and Needs approval, never under other statuses, and keeps the status', async () => {
     const at = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
@@ -89,7 +108,8 @@ describe('no event for a long time', () => {
     const texts = cards().map((c) => c.textContent ?? '');
     expect(texts[0]).toContain('No event for 42m 00s');
     expect(texts[0]).toContain('Working');
-    expect(texts[1]).toContain('No event for 11m 00s');
+    expect(texts[0]).toContain('still working');
+    expect(texts[1]).toContain('No event for 11m 00s: still waiting for approval');
     expect(texts[2]).not.toContain('No event for');
     expect(texts[3]).not.toContain('No event for');
   });
@@ -354,7 +374,7 @@ describe('states', () => {
   it('shows an empty state when no session exists', async () => {
     renderApp({ scenario: 'empty' });
     expect(await screen.findByText('No sessions yet')).toBeTruthy();
-    expect(screen.getByText(/Set up the hooks for Claude Code or Codex/)).toBeTruthy();
+    expect(screen.getByText(/run node a2a.js status: it shows which sessions the hooks cover/)).toBeTruthy();
     expect(screen.getByTestId('count-working').textContent).toBe('0');
   });
 
