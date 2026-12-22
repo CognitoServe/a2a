@@ -53,7 +53,7 @@ async function rows(url: string, sql: string): Promise<Record<string, unknown>[]
 describe('migrate', () => {
   it('applies the bundled migrations to an empty database once, recording version and checksum', async () => {
     const url = await cluster.createDatabase();
-    assert.deepEqual(await withPool(url, migrate), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8] });
+    assert.deepEqual(await withPool(url, migrate), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9] });
     assert.deepEqual(await withPool(url, migrate), { ok: true, applied: [] });
     const recorded = await rows(url, 'SELECT version, name, length(checksum) AS n FROM schema_migrations');
     assert.deepEqual(recorded, [
@@ -65,6 +65,7 @@ describe('migrate', () => {
       { version: 6, name: 'reporter_credentials', n: 64 },
       { version: 7, name: 'sharing_audit', n: 64 },
       { version: 8, name: 'labels', n: 64 },
+      { version: 9, name: 'last_event_type', n: 64 },
     ]);
     assert.equal((await rows(url, "SELECT to_regclass('events') IS NOT NULL AS t"))[0]?.['t'], true);
   });
@@ -73,8 +74,8 @@ describe('migrate', () => {
     const url = await cluster.createDatabase();
     const results = await Promise.all(Array.from({ length: 5 }, () => withPool(url, migrate)));
     assert.ok(results.every((r) => r.ok));
-    assert.deepEqual(results.flatMap((r) => (r.ok ? r.applied : [])), [1, 2, 3, 4, 5, 6, 7, 8]);
-    assert.deepEqual(await rows(url, 'SELECT count(*)::int AS n FROM schema_migrations'), [{ n: 8 }]);
+    assert.deepEqual(results.flatMap((r) => (r.ok ? r.applied : [])), [1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    assert.deepEqual(await rows(url, 'SELECT count(*)::int AS n FROM schema_migrations'), [{ n: 9 }]);
   });
 
   it('accepts the same migration with CRLF line endings (Windows checkout)', async () => {

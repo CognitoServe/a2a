@@ -167,6 +167,8 @@ export function sessionView(state: ContactState & { readonly first_event_at: str
     /** The first event in the history; the session's start unless `start_missing`. */
     first_event_at: state.first_event_at,
     last_event_at: state.last_event_at,
+    /** The latest observed event's type: what the agent was last seen doing. */
+    last_event_type: state.last_event_type,
     last_seen_at: state.last_seen_at,
     event_count: state.events,
     start_missing: state.start_missing,

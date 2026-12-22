@@ -60,7 +60,7 @@ describe('migration 0004 on existing data', () => {
       const r = ref();
       await pool.query("INSERT INTO events (event_id, schema_version, provider, session_ref, event_type, observed_at) VALUES ($1, 1, 'claude-code', $2, 'session_start', now())", [randomUUID(), r]);
       await pool.query("INSERT INTO session_index VALUES ($1, 'claude-code', 'your_turn', now(), now(), now(), now(), 1, false, 1)", [r]);
-      assert.deepEqual(await migrate(pool), { ok: true, applied: [4, 5, 6, 7, 8] });
+      assert.deepEqual(await migrate(pool), { ok: true, applied: [4, 5, 6, 7, 8, 9] });
       assert.equal((await pool.query('SELECT 1 FROM events')).rowCount, 0, 'no team named: nothing visible');
       const local = await withTeams(pool, [LOCAL_TEAM_ID], (c) => loadIndexedSessions(c, [LOCAL_TEAM_ID]));
       assert.deepEqual(local.map((s) => [s.team_id, s.session_ref]), [[LOCAL_TEAM_ID, r]]);

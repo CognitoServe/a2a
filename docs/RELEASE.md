@@ -54,7 +54,7 @@ would do. Then revoke the device in the dashboard.
 | Provider | Version | State | Evidence |
 |---|---|---|---|
 | Claude Code CLI, `-p` | 2.1.168, 2.1.353 | Verified, hooks installed by `a2a.js` | EXP-2.4, EXP-4.21 |
-| Claude Code CLI, interactive | – | Not verified separately | |
+| Claude Code CLI, interactive | 2.1.168 | Verified: two at once, approval, end of turn | EXP-4.26 |
 | Claude Code desktop | 2.1.352, 2.1.353 | Verified with project hooks | EXP-0.2.7, EXP-4.4 |
 | Codex CLI, `codex exec` | 0.179.0 | Verified, hooks installed in a trusted project | EXP-4.11, EXP-4.21 |
 | Codex CLI, interactive | 0.179.0 | Verified: approval, cancel, idle, exit. The `/hooks` review itself is **not verified** | EXP-4.22 |
@@ -67,7 +67,8 @@ Failed.
 ## Known limitations
 - Codex's `/hooks` review, which every Codex user has to do once, was never tested with the A2A hooks. It stores a lasting
   trust entry in the user's Codex settings that `a2a.js remove` does not take away.
-- Statuses come from hooks. An agent process that is killed while the reporter runs keeps its last status.
+- Statuses come from hooks. An agent process that is killed while the reporter runs keeps its last status; after 10 minutes
+  without an event, Working and Needs approval carry a note saying so (D-042).
 - Claude Code 2.1.168 does not send a permission event in every case.
 - Events are lost while the reporter is not running. While only the server is unreachable they wait (up to 10,000).
 - Repository and branch appear only for folders someone labelled. A session inside another repository within a labelled

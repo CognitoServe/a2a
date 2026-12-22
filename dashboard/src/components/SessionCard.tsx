@@ -1,8 +1,9 @@
 import type { SessionView } from '../api/types.ts';
-import { elapsedSince, PROVIDER_LABEL, shortRef, STATUS_TONE } from '../format.ts';
+import { elapsedSince, EVENT_LABEL, PROVIDER_LABEL, shortRef, STATUS_TONE, UNCONFIRMED_TEXT, unconfirmedFor } from '../format.ts';
 import { StatusLabel } from './StatusDot.tsx';
 
 export function SessionCard({ session, now, selected, onSelect }: { session: SessionView; now: number; selected: boolean; onSelect: () => void }) {
+  const silent = unconfirmedFor(session, now);
   return (
     <button
       type="button"
@@ -36,10 +37,13 @@ export function SessionCard({ session, now, selected, onSelect }: { session: Ses
         </div>
       )}
       <div className="mt-1.5 flex items-center gap-3 text-xs text-zinc-500">
-        <span className="tabular-nums">Last event {elapsedSince(session.last_event_at, now)} ago</span>
+        <span className="truncate tabular-nums" title="Last observed event">
+          {EVENT_LABEL[session.last_event_type]} {elapsedSince(session.last_event_at, now)} ago
+        </span>
         <span className="tabular-nums">{session.event_count} events</span>
         {session.start_missing && <span className="rounded border border-zinc-700 px-1.5 py-px text-zinc-400">Start not observed</span>}
       </div>
+      {silent !== undefined && <div className="mt-1 text-xs text-amber-200/80">{UNCONFIRMED_TEXT(silent)}</div>}
     </button>
   );
 }

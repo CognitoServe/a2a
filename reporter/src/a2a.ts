@@ -223,10 +223,68 @@ async function status(io: Io, root: string, project: string | undefined): Promis
       io.say(`  ${settings}: ${describeFile(settings, set)}`);
     }
   }
+  sayCoverage(io, root);
+  sayLostEvents(io, root, Date.now());
   const labels = readLabels(root);
   io.say(`Folder labels: ${labels === undefined ? 'the file cannot be read, so no labels are sent' : labels.length === 0 ? 'none' : ''}`.trimEnd());
   for (const l of labels ?? []) io.say(`  ${l.folder}: "${l.repository}"${l.branch ? ' and the current branch' : ''}`);
   return 0;
+}
+
+/** Why a session might not appear: which sessions the installed hooks cover (D-042). */
+function sayCoverage(io: Io, root: string): void {
+  for (const provider of ['claude-code', 'codex'] as const) {
+    const name = PROVIDER_NAME[provider];
+    const user = describeFile(targetFile({ kind: 'user' }, configDirOf(provider, io.env), provider), hookSet(provider, root, HOOK));
+    if (user.startsWith('installed')) io.say(`${name}: every new session of this user reports${provider === 'codex' ? ', once you trusted the hooks with /hooks in Codex' : ''}.`);
+    else io.say(`${name}: only sessions in folders set up with --project report; others do not appear. Check a folder with: status --project <folder>`);
+  }
+  io.say('Sessions opened before the hooks were added may not report, or show "Start not observed".');
+}
+
+/** Reasons the hook records when an event could not be handed to the reporter (`hook-main.ts`). */
+const LOST_REASON: Readonly<Record<string, string>> = {
+  unavailable: 'the reporter was not running',
+  timeout: 'the reporter did not answer in time',
+  lifetime_exceeded: 'the hook ran out of its 2-second limit (busy computer)',
+  server_unverified: 'the reporter could not be verified',
+  protocol_error: 'internal error',
+  internal_error: 'internal error',
+};
+const LOST_WINDOW_MS = 7 * 86_400_000;
+
+/** Events lost in the last 7 days, from `hook-failures.log`: counts and causes, never more. */
+export function lostEvents(root: string, now: number): { count: number; latest: string | undefined; causes: Map<string, number> } {
+  const causes = new Map<string, number>();
+  let count = 0;
+  let latest: string | undefined;
+  let text = '';
+  try {
+    text = readFileSync(join(root, REPORTER_DIRECTORY_NAME, 'hook-failures.log'), 'utf8');
+  } catch {
+    // no file: nothing recorded
+  }
+  for (const line of text.split('\n')) {
+    const [at, reason] = line.split(' ');
+    const cause = reason === undefined ? undefined : LOST_REASON[reason];
+    const time = Date.parse(at ?? '');
+    if (cause === undefined || Number.isNaN(time) || now - time > LOST_WINDOW_MS) continue;
+    count += 1;
+    causes.set(cause, (causes.get(cause) ?? 0) + 1);
+    if (latest === undefined || (at as string) > latest) latest = at;
+  }
+  return { count, latest, causes };
+}
+
+function sayLostEvents(io: Io, root: string, now: number): void {
+  const lost = lostEvents(root, now);
+  if (lost.count === 0) {
+    io.say('Events lost in the last 7 days: none recorded');
+    return;
+  }
+  const causes = [...lost.causes].map(([cause, n]) => `${n} because ${cause}`).join(', ');
+  io.say(`Events lost in the last 7 days: ${lost.count} (${causes}); latest ${new Date(lost.latest as string).toLocaleString()}`);
+  io.say('  Sessions with lost events can show an old status or "Start not observed". Keep the reporter running: a2a.js start, or setup --autostart.');
 }
 
 function label(io: Io, root: string, words: readonly string[], flags: Flags): number {

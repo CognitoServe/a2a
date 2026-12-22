@@ -668,6 +668,15 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-042 — Unconfirmed activity and lost-event diagnostics (personal V1 block 1, 2026-12-22)
+- **Decision:** never change a status without an event. When Working or Needs approval has had no event for 10 minutes,
+  the card and details add "No event for …: still working, or stopped without A2A seeing it end". `a2a.js status` reports
+  hook coverage and recently lost events (counts and causes from `hook-failures.log`). Cards show the last observed
+  event type (`session_index.last_event_type`, migration 0009; derived like the other index columns).
+- **Rejected:** a timeout that turns such sessions into Ended or Lost contact (a long tool run is silent too, and the
+  reporter is alive, so either would be invented); process scanning for agents without hooks (new data collection).
+- **Status:** Accepted.
+
 ## D-041 — `/a2a-live-check` skill (P-023 item 1, approved 2026-12-22)
 - **Decision:** one project skill, invoked by hand only, that runs `server/test/live/team-live.ts`. The script gained a
   check of what it needs before starting, named steps with hints, a repository and branch label, a 4-minute deadline,

@@ -330,7 +330,7 @@ describe('migration 0007 on step 7d data', () => {
       await old.query("INSERT INTO users (user_id, login, display_name, password_hash) VALUES ($1, 'old', 'Old', 'scrypt$x')", [user]);
       await old.query("INSERT INTO reporter_credentials (reporter_id, team_id, user_id, secret_hash) VALUES ($1, $2, $3, decode(repeat('00', 32), 'hex'))", [reporter, team, user]);
       await withTeams(old, [team], (c) => c.query("INSERT INTO session_reporters (team_id, session_ref, reporter_id) VALUES ($1, repeat('a', 64), $2)", [team, reporter]));
-      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8] });
+      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8, 9] });
       assert.deepEqual((await withTeams(old, [team], (c) => c.query('SELECT user_id::text AS u FROM session_owners'))).rows, [{ u: user }]);
     } finally {
       await old.end();

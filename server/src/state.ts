@@ -116,6 +116,8 @@ export interface SessionState {
   readonly status_since: string;
   /** `observed_at` of the session's latest event. */
   readonly last_event_at: string;
+  /** The type of that event: the last observed activity. */
+  readonly last_event_type: EventType;
   /** Distinct events of the session. */
   readonly events: number;
   /** Events that did not change the status: continued activity, repeats, or late events of a finished turn or ended session. */
@@ -130,7 +132,7 @@ export interface SessionState {
 }
 
 /** What the status API needs of a session's state (also what the session index stores). */
-export type SessionSummary = Pick<SessionState, 'session_ref' | 'provider' | 'status' | 'status_since' | 'last_event_at' | 'events' | 'start_missing' | 'repository' | 'branch'>;
+export type SessionSummary = Pick<SessionState, 'session_ref' | 'provider' | 'status' | 'status_since' | 'last_event_at' | 'last_event_type' | 'events' | 'start_missing' | 'repository' | 'branch'>;
 
 /** The labels of the newest labelled event, both from that one event: never a branch with another event's repository. */
 function newestLabels(ordered: readonly NormalizedEvent[]): Pick<SessionState, 'repository' | 'branch'> | undefined {
@@ -158,6 +160,7 @@ export function continueSummary(summary: SessionSummary, ordered: readonly Norma
     status,
     status_since: since,
     last_event_at: last?.observed_at ?? summary.last_event_at,
+    last_event_type: last?.event_type ?? summary.last_event_type,
     events: summary.events + ordered.length,
     start_missing: summary.start_missing && !ordered.some((event) => event.event_type === 'session_start'),
     ...newestLabels(ordered),
@@ -223,6 +226,7 @@ export function deriveSessionStates(events: readonly NormalizedEvent[]): Session
       status: current,
       status_since: since,
       last_event_at: last.observed_at,
+      last_event_type: last.event_type,
       events: ordered.length,
       unchanged,
       duplicates: duplicates.get(ref) ?? 0,

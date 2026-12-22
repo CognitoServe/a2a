@@ -123,6 +123,19 @@ export function contactMarkers(gaps: readonly { lost_at: string; restored_at: st
 /** Gaps between consecutive events this long are shown; they state only that nothing was observed. */
 export const SILENCE_MS = 10 * 60_000;
 
+/**
+ * How long an active-looking status (Working, Needs approval) has gone without any event, once that is at least
+ * `SILENCE_MS`; otherwise undefined. A long tool run is silent too, so this is shown as a fact, never as a status:
+ * the agent may still be working, or may have stopped without A2A seeing it end (D-042).
+ */
+export function unconfirmedFor(session: { readonly status: SessionStatus; readonly last_event_at: string }, now: number): number | undefined {
+  if (session.status !== 'working' && session.status !== 'needs_approval') return undefined;
+  const silent = now - Date.parse(session.last_event_at);
+  return silent >= SILENCE_MS ? silent : undefined;
+}
+
+export const UNCONFIRMED_TEXT = (ms: number) => `No event for ${formatDuration(ms)}: still working, or stopped without A2A seeing it end`;
+
 /** Delivery delays shown in the timeline; shorter ones are normal hook and delivery latency. */
 export const LATE_RECEIPT_MS = 10_000;
 

@@ -74,6 +74,27 @@ describe('repository and branch labels', () => {
   });
 });
 
+describe('no event for a long time', () => {
+  it('says so under Working and Needs approval, never under other statuses, and keeps the status', async () => {
+    const at = (minutes: number) => new Date(NOW - minutes * 60_000).toISOString();
+    const base = data.sessions[0] as (typeof data.sessions)[number];
+    const sessions = [
+      { ...base, session_ref: 'a'.repeat(64), status: 'working' as const, last_event_at: at(42) },
+      { ...base, session_ref: 'b'.repeat(64), status: 'needs_approval' as const, last_event_at: at(11) },
+      { ...base, session_ref: 'c'.repeat(64), status: 'working' as const, last_event_at: at(9) },
+      { ...base, session_ref: 'd'.repeat(64), status: 'your_turn' as const, last_event_at: at(300) },
+    ];
+    renderApp({ api: { ...factory('fixtures'), listSessions: async () => ({ ok: true, data: { sessions, next_cursor: null } }) } });
+    await waitFor(() => expect(cards()).toHaveLength(4));
+    const texts = cards().map((c) => c.textContent ?? '');
+    expect(texts[0]).toContain('No event for 42m 00s');
+    expect(texts[0]).toContain('Working');
+    expect(texts[1]).toContain('No event for 11m 00s');
+    expect(texts[2]).not.toContain('No event for');
+    expect(texts[3]).not.toContain('No event for');
+  });
+});
+
 describe('rendering', () => {
   it('shows the sidebar, the overview counters and every session card in API order', async () => {
     renderApp();

@@ -587,7 +587,7 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Step 7f executed (EXP-4.17): live end-to-end run (two teams, three users, TLS, real Claude Code and Codex, mid-run
   revocation, cross-team attempts) 20/20. Security review: PASS WITH CONDITIONS, four Medium findings (F1 lockout
   bypass, F2 unlimited password hashing, F3 member removal, F4 queue not tied to a team) and four Low, none fixed.
-  Not committed.
+  Committed (`d07ce87`).
 - Review findings F1–F8 fixed (EXP-4.18), each with a regression test: atomic lockout, bounded password hashing,
   member removal, events tied to an enrollment, equal names shown with the login, no secret lost with a lost answer,
   deletion of ended access, admin command role check. Awaiting review; not committed. Next: checkpoint 8
@@ -624,6 +624,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 
 - `/a2a-live-check` built (D-041, EXP-4.25): manual skill over the extended `team-live.ts`; two full real runs and a failure
   run passed with verified clean-up. Not committed.
+
+- Personal V1 (`docs/PERSONAL_V1.md`) block 1: interactive Claude Code verified, no-event note, last activity on cards,
+  `a2a.js status` coverage and lost events (D-042, EXP-4.26).
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

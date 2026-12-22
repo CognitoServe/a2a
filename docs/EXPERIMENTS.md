@@ -1578,3 +1578,17 @@ The skill runs the extended `server/test/live/team-live.ts` (P-023 item 1, D-041
 - **Not verified:** the 4-minute deadline (it would need a stuck agent); a failure while the agents run (it costs quota;
   the clean-up path is the same one tested).
 - `~/.claude.json` holds no entry for the temporary folders of earlier runs (counted, contents not read).
+
+## EXP-4.26 — Personal V1 block 1: interactive sessions, closed windows, diagnostics (2026-12-22)
+Throwaway team server, two disposable project folders set up with `a2a.js setup --project` (no user settings touched).
+- **Two interactive Claude Code 2.1.168 sessions at once [Verified]:** both appeared within 1 s of their first prompt and
+  stayed apart. One: `session_start > prompt_submit > agent_stop` → Your turn. Other: `... > tool_use_start >
+  permission_request` → Needs approval, matching the approval prompt on screen.
+- **Window closed while the agent ran [Verified]:** Ctrl+C was ignored by Claude Code's start-up prompt; closing both
+  terminal tabs ended the agents with no further event (no `SessionEnd`). Both kept their last status, as before; nothing
+  was invented. The new note under Working and Needs approval (below) is what the user now sees after 10 minutes.
+- **Status diagnostics [Verified, automated with the real hook]:** `a2a.js status` now says which sessions the installed
+  hooks cover and how many events were lost in the last 7 days and why (from the hook's own failure log, counts only).
+  With the reporter stopped, one real hook run produced "1 (1 because the reporter was not running)".
+- **Not done:** detecting agents that run without hooks. It would need listing the user's processes, a new kind of data
+  collection; not built (personal V1 matrix: unsupported).

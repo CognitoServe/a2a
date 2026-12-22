@@ -34,6 +34,8 @@ export interface SessionView {
   /** The first event in the history: the session's start, unless `start_missing`. */
   readonly first_event_at: string;
   readonly last_event_at: string;
+  /** The latest observed event's type: what the agent was last seen doing (personal V1). */
+  readonly last_event_type: EventType;
   /** Server time of the latest contact: an event of the session or a heartbeat of its reporter (D-033). */
   readonly last_seen_at: string;
   readonly event_count: number;

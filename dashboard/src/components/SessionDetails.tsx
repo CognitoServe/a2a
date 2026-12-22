@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 import { EVENT_TYPES, type EventType, type SessionStatus, type StatusApi } from '../api/types.ts';
 import { useSessionDetail, type Failure } from '../data.ts';
-import { elapsedSince, EVENT_LABEL, formatClock, formatDate, formatDateTime, contactMarkers, type ContactMarker, formatDuration, NOTE_LABEL, PROVIDER_LABEL, receiptDelay, SILENCE_MS, zoneLabel, STATUS_DESCRIPTION, STATUS_LABEL, STATUS_TONE } from '../format.ts';
+import { elapsedSince, EVENT_LABEL, formatClock, formatDate, formatDateTime, contactMarkers, type ContactMarker, formatDuration, NOTE_LABEL, PROVIDER_LABEL, receiptDelay, SILENCE_MS, zoneLabel, STATUS_DESCRIPTION, STATUS_LABEL, STATUS_TONE, UNCONFIRMED_TEXT, unconfirmedFor } from '../format.ts';
 import { FailureNotice, Notice } from './Notice.tsx';
 import { StatusDot, StatusLabel } from './StatusDot.tsx';
 
@@ -51,6 +51,10 @@ export function SessionDetails({
           <>
             <StatusLabel status={value.value.session.status} />
             <p className="mt-1 text-sm text-zinc-500">{STATUS_DESCRIPTION[value.value.session.status]}</p>
+            {(() => {
+              const silent = unconfirmedFor(value.value.session, now);
+              return silent === undefined ? null : <p role="note" className="mt-1 text-sm text-amber-200/80">{UNCONFIRMED_TEXT(silent)}.</p>;
+            })()}
             <dl className="mt-4 divide-y divide-zinc-800/70 border-y border-zinc-800/70">
               <Field label="Session reference">
                 <span className="font-mono text-xs break-all text-zinc-300">{value.value.session.session_ref}</span>

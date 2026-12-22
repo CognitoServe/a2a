@@ -54,8 +54,8 @@ describe('session index (real PostgreSQL)', () => {
 
   /** Index rows and engine results for `refs`, in the fields both have. */
   async function compare(refs: readonly string[]) {
-    const pick = (s: { session_ref: string; provider: string; status: string; status_since: string; last_event_at: string; events: number; start_missing: boolean; repository: string | null; branch: string | null }) =>
-      [s.session_ref, s.provider, s.status, s.status_since, s.last_event_at, s.events, s.start_missing, s.repository, s.branch];
+    const pick = (s: { session_ref: string; provider: string; status: string; status_since: string; last_event_at: string; last_event_type: string; events: number; start_missing: boolean; repository: string | null; branch: string | null }) =>
+      [s.session_ref, s.provider, s.status, s.status_since, s.last_event_at, s.last_event_type, s.events, s.start_missing, s.repository, s.branch];
     const indexed = (await loadIndexedSessions(pool, [LOCAL_TEAM_ID], { refs })).map(pick).sort();
     const derived = (await loadSessionStates(pool, [LOCAL_TEAM_ID], refs)).map(pick).sort();
     assert.deepEqual(indexed, derived);

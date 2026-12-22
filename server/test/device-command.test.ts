@@ -132,10 +132,16 @@ describe('device command', { skip: !WINDOWS }, () => {
     assert.match(status.text, /as "laptop"/);
     assert.match(status.text, /Start at sign-in: on/);
     assert.match(status.text, /installed for 9 of 9 events[\s\S]*installed for 8 of 8 events/);
+    assert.match(status.text, /Claude Code: every new session of this user reports[\s\S]*Codex: every new session of this user reports, once you trusted/);
+    assert.match(status.text, /Events lost in the last 7 days: none recorded/);
 
     assert.match((await a2a('stop')).text, /stopped/);
     assert.equal((await requestStatus({ root })).ok, false);
     assert.match((await a2a('stop')).text, /not running/);
+    // An event while the reporter is stopped is lost, and status says so (D-042).
+    const lost = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { input, encoding: 'utf8', windowsHide: true });
+    assert.deepEqual([lost.status, lost.stdout], [0, '']);
+    assert.match((await a2a('status')).text, /Events lost in the last 7 days: 1 \(1 because the reporter was not running\)/);
     // The start-up script, run as Windows runs it.
     const script = autostartFile(env) ?? '';
     assert.equal(spawnSync('cmd.exe', ['/d', '/s', '/c', `""${script}""`], { windowsHide: true, windowsVerbatimArguments: true, stdio: 'ignore' }).status, 0);
