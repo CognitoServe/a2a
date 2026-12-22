@@ -6,7 +6,8 @@
  * reporter for the same root gets `already_running`); restrict the pipe's DACL to the current user and verify
  * it; write a fresh per-run IPC secret; only then accept requests (see `ipc.ts` for the protocol).
  *
- * Each request carries only `hook_event_name` and `session_id`. They are normalized and validated by the
+ * Each request carries only `hook_event_name` and `session_id` (with the optional provider, labels and activity
+ * category). They are normalized and validated by the
  * existing modules, and the event is persisted in the queue. Rejections are counted per fixed reason (R8);
  * counters are bounded integers, never input, and are saved to `counters.json` at most once per
  * `countersFlushMs` and at shutdown. Nothing is logged; results carry fixed codes only.
@@ -71,7 +72,8 @@ import {
 } from './credential.js';
 import { startDiscovery } from './discovery.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
-import { isBranchName, isRepositoryLabel } from './validate.js';
+import { ACTIVITY_EVENT_TYPES } from './event.js';
+import { isActivity, isBranchName, isRepositoryLabel, validateEvent } from './validate.js';
 
 export { REJECTION_REASONS, type Counters, type RejectionReason } from './ipc.js';
 
@@ -172,7 +174,7 @@ const HELLO_KEYS = ['v', 'type', 'nonce'] as const;
 const EVENT_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id'] as const;
 const STATUS_KEYS = ['v', 'type', 'proof'] as const;
 /** An event may also name its provider (Codex, checkpoint 6) and carry labels (D-040). */
-const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch'] as const;
+const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch', 'activity'] as const;
 
 /** Starts the reporter. Never throws; nothing is left listening if it fails. */
 export async function startReporter(options: ReporterOptions = {}): Promise<{ readonly ok: true; readonly reporter: Reporter } | StartFailure> {
@@ -583,7 +585,7 @@ function createService(options: ServiceOptions) {
       const keys =
         request?.['type'] === 'event'
           ? (request['provider'] === undefined || request['provider'] === 'codex') && (request['branch'] === undefined || request['repository'] !== undefined)
-            ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch'] as const).filter((key) => request[key] !== undefined)]
+            ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch', 'activity'] as const).filter((key) => request[key] !== undefined)]
             : undefined
           : request?.['type'] === 'status' || (request?.['type'] === 'stop' && options.onStop !== undefined)
             ? STATUS_KEYS
@@ -620,8 +622,8 @@ function createService(options: ServiceOptions) {
         setImmediate(() => options.onStop?.());
         return;
       }
-      const { repository, branch } = request;
-      if ((repository !== undefined && !isRepositoryLabel(repository)) || (branch !== undefined && !isBranchName(branch))) {
+      const { repository, branch, activity } = request;
+      if ((repository !== undefined && !isRepositoryLabel(repository)) || (branch !== undefined && !isBranchName(branch)) || (activity !== undefined && !isActivity(activity))) {
         reject('invalid_metadata');
         return;
       }
@@ -633,7 +635,13 @@ function createService(options: ServiceOptions) {
         reject(code === 'unsupported_event' ? 'unsupported_event' : code === 'invalid_key' || code === 'internal_error' ? 'internal_error' : 'invalid_metadata');
         return;
       }
-      const stored = options.queue.enqueue(normalized.event);
+      // The category the hook derived (D-045) is kept on tool and permission events only, and validated again.
+      const event = activity !== undefined && ACTIVITY_EVENT_TYPES.includes(normalized.event.event_type) ? validateEvent({ ...normalized.event, activity }) : { ok: true as const, event: normalized.event };
+      if (!event.ok) {
+        reject('invalid_metadata');
+        return;
+      }
+      const stored = options.queue.enqueue(event.event);
       if (!stored.ok) {
         const code = stored.error.code;
         reject(code === 'queue_full' ? 'queue_full' : code === 'write_failed' ? 'write_failed' : 'internal_error');

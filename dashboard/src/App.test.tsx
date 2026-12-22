@@ -137,7 +137,7 @@ describe('rendering', () => {
       expect(card.textContent).toContain(STATUS_LABEL[session.status]);
       expect(card.textContent).toContain(`for ${formatDuration(NOW - Date.parse(session.status_since))}`);
       expect(card.textContent).toContain(PROVIDER_LABEL[session.provider]);
-      expect(card.textContent).toContain(`${session.event_count} events`);
+      expect(card.textContent).toContain(`${session.event_count} ${session.event_count === 1 ? 'event' : 'events'}`);
       expect(card.textContent?.includes('Start not observed')).toBe(session.start_missing);
     }
   });

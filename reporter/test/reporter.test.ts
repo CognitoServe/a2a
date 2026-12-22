@@ -1025,3 +1025,16 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
   });
 });
 
+
+describe('activity category over IPC (D-045, EXP-4.31 regression)', { skip: !WINDOWS }, () => {
+  it('stores the category with a tool event, drops it on other events, and rejects an unknown one', async () => {
+    const root = freshRoot();
+    await start(root);
+    const session = randomUUID();
+    assert.deepEqual(await sendEvent({ ...event('PreToolUse', session), activity: 'edit' }, { root }), { ok: true, duplicate: false });
+    assert.deepEqual(await sendEvent({ ...event('SessionStart', session), activity: 'edit' }, { root }), { ok: true, duplicate: false });
+    assert.deepEqual(await sendEvent({ ...event('PreToolUse', session), activity: 'Bash' }, { root }), { ok: false, code: 'invalid_argument' });
+    const stored = storedEvents(root);
+    assert.deepEqual(stored.map((e) => [e.event_type, e.activity]), [['tool_use_start', 'edit'], ['session_start', undefined]]);
+  });
+});

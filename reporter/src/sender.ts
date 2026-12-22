@@ -416,16 +416,7 @@ export function createSender(options: SenderOptions): Sender {
     // Only the normalized fields are sent (queue records hold nothing else; copied explicitly anyway).
     const payload = Buffer.from(
       JSON.stringify({
-        events: events.map((e) => ({
-          schema_version: e.schema_version,
-          event_id: e.event_id,
-          provider: e.provider,
-          session_ref: e.session_ref,
-          event_type: e.event_type,
-          observed_at: e.observed_at,
-          ...(e.repository === undefined ? {} : { repository: e.repository }),
-          ...(e.branch === undefined ? {} : { branch: e.branch }),
-        })),
+        events: events.map(wireEvent),
         ...(reporterId === undefined ? {} : { reporter_id: reporterId }),
       }),
       'utf8',
@@ -632,4 +623,19 @@ function saturatingIncrement(value: number): number {
 
 function saturatingAdd(value: number, add: number): number {
   return Math.min(Number.MAX_SAFE_INTEGER, value + add);
+}
+
+/** The fields of a queued event that are sent, copied explicitly: the schema fields, labels and activity category. */
+export function wireEvent(e: NormalizedEvent): Record<string, unknown> {
+  return {
+    schema_version: e.schema_version,
+    event_id: e.event_id,
+    provider: e.provider,
+    session_ref: e.session_ref,
+    event_type: e.event_type,
+    observed_at: e.observed_at,
+    ...(e.repository === undefined ? {} : { repository: e.repository }),
+    ...(e.branch === undefined ? {} : { branch: e.branch }),
+    ...(e.activity === undefined ? {} : { activity: e.activity }),
+  };
 }

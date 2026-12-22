@@ -4,7 +4,8 @@
  * Reads the hook payload from stdin (at most 1 MiB, enforced while reading), extracts only the validated
  * `hook_event_name` and `session_id`, and hands them to the running reporter through the authenticated IPC
  * client. If the person labelled folders on this device (D-040), it also compares the session's `cwd` with them in
- * memory and hands over only the label. It never loads the session key, never opens the queue and never stores the payload.
+ * memory and hands over only the label. For tool and permission events it maps `tool_name` to an activity category
+ * (D-045) and hands over only the category. It never loads the session key, never opens the queue and never stores the payload.
  *
  * Failure isolation (R1–R3): it writes nothing to stdout or stderr, exits with code 0 on every path, and ends
  * itself after `LIFETIME_MS` whatever stdin or the reporter do. Failures the reporter cannot see (no reporter,

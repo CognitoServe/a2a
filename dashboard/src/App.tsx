@@ -92,7 +92,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
   );
 
   return (
-    <div className="flex h-screen min-w-[1100px] overflow-hidden">
+    <div className="flex h-screen min-w-[960px] overflow-hidden">
       <Sidebar sessions={sessions} devices={devices} view={view} onView={(v) => { setView(v); }} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} />
       <main id="sessions" className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-start justify-between gap-4 border-b border-zinc-800 px-6 py-4">

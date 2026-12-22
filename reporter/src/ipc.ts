@@ -11,7 +11,8 @@
  * The client sends request data only after the server has proved it knows the secret, so a process that
  * occupies the pipe name never receives event metadata. One request per connection.
  *
- * Event requests carry only `hook_event_name` and `session_id`; any other field is rejected.
+ * Event requests carry only `hook_event_name` and `session_id` (plus the optional provider, folder labels and activity
+ * category, each validated); any other field is rejected.
  */
 
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';

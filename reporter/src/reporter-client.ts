@@ -1,7 +1,7 @@
 /**
  * Client for the local reporter process (Stage 1.5.1); used by tests now and by the hook entry point later.
  *
- * Sends only `hook_event_name` and `session_id`, and only after the server has proved it holds the current
+ * Sends only `hook_event_name` and `session_id` (with the optional provider, labels and activity category), and only after the server has proved it holds the current
  * per-run secret (see `ipc.ts`). Bounded in time and size; never throws, never logs, never retries.
  */
 
@@ -25,7 +25,7 @@ import {
 } from './ipc.js';
 import { defaultKeyStoreRoot } from './key-store.js';
 import type { Counters, RejectionReason } from './ipc.js';
-import { isBranchName, isRepositoryLabel } from './validate.js';
+import { isActivity, isBranchName, isRepositoryLabel } from './validate.js';
 
 export const DEFAULT_CLIENT_TIMEOUT_MS = 1_000;
 
@@ -54,6 +54,8 @@ export interface EventMetadata {
   /** Labels of the session's folder (D-040); `branch` only with `repository`. */
   readonly repository?: string;
   readonly branch?: string;
+  /** Activity category of a tool event (D-045), derived in the hook process; the tool name never crosses IPC. */
+  readonly activity?: string;
 }
 
 /** Submits one event's allow-listed metadata. Never rejects: invalid arguments give `invalid_argument`. */
@@ -79,7 +81,8 @@ async function sendEventUnchecked(
     typeof metadata.sessionId !== 'string' ||
     (metadata.provider !== undefined && metadata.provider !== 'codex') ||
     (metadata.repository !== undefined && !isRepositoryLabel(metadata.repository)) ||
-    (metadata.branch !== undefined && (metadata.repository === undefined || !isBranchName(metadata.branch)))
+    (metadata.branch !== undefined && (metadata.repository === undefined || !isBranchName(metadata.branch))) ||
+    (metadata.activity !== undefined && !isActivity(metadata.activity))
   ) {
     return { ok: false, code: 'invalid_argument' };
   }
@@ -90,6 +93,7 @@ async function sendEventUnchecked(
     ...(metadata.provider === undefined ? {} : { provider: metadata.provider }),
     ...(metadata.repository === undefined ? {} : { repository: metadata.repository }),
     ...(metadata.branch === undefined ? {} : { branch: metadata.branch }),
+    ...(metadata.activity === undefined ? {} : { activity: metadata.activity }),
   });
   if (!response.ok) {
     return response;

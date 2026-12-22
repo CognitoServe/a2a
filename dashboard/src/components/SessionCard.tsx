@@ -51,7 +51,7 @@ export function SessionCard({ session, now, selected, onSelect }: { session: Ses
         <span className="tabular-nums" title={formatDateTime(session.first_event_at)}>
           {session.start_missing ? 'First event' : 'Started'} {formatWhen(session.first_event_at, now)}
         </span>
-        <span className="tabular-nums">{session.event_count} events</span>
+        <span className="tabular-nums">{session.event_count} {session.event_count === 1 ? 'event' : 'events'}</span>
         <span className="font-mono text-zinc-600">{shortRef(session.session_ref)}</span>
         {session.start_missing && <span className="rounded border border-zinc-700 px-1.5 py-px text-zinc-400">Start not observed</span>}
       </div>
