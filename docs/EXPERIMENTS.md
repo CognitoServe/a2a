@@ -1659,3 +1659,36 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   start; it will likely recur at the next Docker restart on this Windows build.
 - **Not verified:** a Linux host; a second Windows PC; a real Windows sign-in with `--autostart`; Codex `/hooks` review;
   30 real days of retention; an independent (external) security review.
+
+## EXP-4.31 — Level 1: automated suites and real-session validation (2026-12-22)
+- **Setup:** throwaway team server (TLS, own PostgreSQL cluster, port 8797, `http://localhost:8799` in front for the
+  built-in browser); users ada (devices "one", "two") and grace (device "gdev", sharing status only); project-only hooks
+  in a temporary folder; Claude Code 2.1.168 on Windows. The owner's own deployment and hooks were not touched (its
+  reporter kept running and delivering). Everything was removed afterwards (verified: folders, Claude project folders,
+  ports, database cluster).
+- **Bugs found by real sessions [Verified, fixed, regression tests]:** tool events arrived without a category although
+  every unit test passed. (1) The hook sends the reporter only fixed IPC fields, so the category computed in the hook
+  never crossed IPC; it is now an optional, validated IPC field (`reporter.test.ts` "activity category over IPC").
+  (2) The queue record and the sender payload copied a fixed field list that predates `activity`
+  (`activity.test.ts`: 2 of 3 fail on the old code, 3 pass now). Also fixed: a throwing discovery scan escaped as an
+  unhandled rejection (`discovery.test.ts`); "1 events"; a fixed 1100 px layout width overflowing a 1024 px window.
+- **Scenarios (real Claude Code sessions unless stated):**
+  1. Opened without a prompt → **Idle**, "Waiting for your first instruction" [Pass].
+  2. Reading, searching, editing, creating files → timeline "Started reading files" … "Finished writing a file", last
+     activity `create` [Pass]. 3. Terminal command → `command` [Pass].
+  4. Three sessions at once (Idle, searching, running a command) shown separately with their own states [Pass].
+  5. Session close → Ended [Pass]. 6. Reporter stopped → Lost contact after 90 s (not Ended), Idle again after restart
+     [Pass]. 7. Server stopped during a session → events queued and delivered after restart, categories kept, no
+     duplicates [Pass]. 8. Reporter restarts (three) during the run: no loss [Pass].
+  9. Detected but unmonitored: 3–4 `claude.exe` counted per device against 0–1 monitored; shown per device [Pass].
+  10. Team visibility: grace sees ada's 7 sessions (status sharing) with `last_activity`, `name` null and `mine` false,
+      including a session ada had named; `/v1/devices` shows grace only her own device [Pass].
+  11. Owner names a session in the browser → card and details show it at once [Pass].
+  12. Browser: all five views, signed in as ada, 1024×768, real data [Pass].
+  13. Needs approval in a real session: **not re-run** (needs interactive input, which this environment cannot type
+      into Claude Code; Level 0 evidence EXP-4.22/4.26; the category on `permission_request` is covered by tests).
+  14. Codex sessions: **blocked** (account usage limit until about 20:19 local); Codex activity mapping is unit-tested
+      only. 15. Claude Code desktop app: not re-run for Level 1 (same hooks as the CLI, EXP-0.2.7, EXP-4.26).
+- **Observed limits:** two reporters on one computer both count the same processes, so the Overview's "Detected agents"
+  double-counts in that (test-only) arrangement; one reporter per computer is the supported setup.
+- **Automated:** server 385, reporter 612, dashboard 79, all passing (final run after the fixes).

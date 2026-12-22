@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-21
+Last updated: 2026-12-22
 
 | Item | State |
 |---|---|
@@ -639,6 +639,11 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 
 - Personal V1 block 5: scans, upgrade with data, 19 deployment checks, review of the changes; npm removed from the
   server image (D-044, EXP-4.30). Personal V1 is a release candidate (`docs/PERSONAL_V1.md`).
+
+- Product direction revised: observation-only permanently, no control level (D-050; `docs/ROADMAP.md` "Product levels").
+
+- Level 1 command center (`docs/LEVEL_1.md`): process discovery, Idle, activity categories, session names, owner-only
+  Level 1 fields, five-view dashboard (D-045 to D-049, EXP-4.31).
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

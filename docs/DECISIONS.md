@@ -668,6 +668,62 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-050 — Observation only, permanently (product direction, 2026-12-22)
+- **Decision (user):** A2A remains an observation-only agent observability and transparency platform. The former
+  long-term control plane (remote prompts, agent control, permission management, session termination) is removed
+  from the product, not deferred. Levels: 0 basic monitoring, 1 command center, 2 individual opt-in detailed
+  transparency (separate privacy and architecture review first), then team expansion (SSO, shared workspaces,
+  authorized read-only teammate observability). Supersedes the "long-term product includes agent control" context of
+  D-001; D-001's decision stands and now applies to every version.
+- **Status:** Accepted.
+
+## D-049 — Command-center dashboard (Level 1 block E, 2026-12-22)
+- **Decision:** five views (Overview, Live agents, Activity history, Devices and connections, Settings). Live agents
+  groups every open session into exactly one of Needs your attention (Needs approval, Failed), Working now, Idle or
+  awaiting input (Idle, Your turn), Disconnected or uncertain (Lost contact, or Working with no event for 10 minutes),
+  plus Detected but unmonitored (from process counts) and Recently ended (24 h). Every Overview counter shows its
+  definition. Activity is described in fixed phrases built from status, last event type and category only
+  ("Editing files" only while that tool call has started and not ended). Navy palette by re-tinting the neutral
+  scale; no new dependency; reduced motion respected. The development proxy forwards one write, the session name
+  POST, same-origin with `x-a2a: 1` and a 1 KiB body limit.
+- **Status:** Accepted (Level 1 mandate).
+
+## D-048 — Agent process counts (Level 1 block A, approved 2026-12-22 "Enable counts")
+- **Decision:** on Windows the reporter counts `claude.exe` and `codex.exe` processes every 60 s with one bounded
+  PowerShell query (15 s timeout), outside `WindowsApps` (the Claude desktop app itself) and excluding a process whose
+  parent is the same kind. Only two integers 0–64 leave PowerShell; paths are compared inside it. The heartbeat
+  carries `processes: {claude_code, codex}` when the latest scan is under 3 minutes old; the server stores them on the
+  reporter row (migration 0010) and `GET /v1/devices` shows a reader their own devices only. The dashboard shows
+  max(0, processes − monitored non-ended sessions) per device and provider as "Detected but unmonitored".
+- **Limits:** counts are not sessions (no per-process correlation without reading command lines); Claude Code started
+  through `node.exe` (npm install) is not counted; other platforms report no counts.
+- **Rejected:** reading command lines, window titles or process memory; matching processes to sessions.
+- **Status:** Accepted.
+
+## D-047 — Session names and owner-only Level 1 fields (Level 1 block D, approved 2026-12-22 "Only me for now")
+- **Decision:** the owner may name a session (1–60 characters, no control or format characters; empty removes it),
+  stored in `session_names` per team with row-level security and the 30-day purge. Activity categories, process
+  counts and names are returned to the session's owner only (`mine`); teammates get `null` and see no new field,
+  whatever the sharing level, so existing sharing is not widened. Cookie writes need the same-origin checks.
+- **Status:** Accepted.
+
+## D-046 — Idle status (Level 1 block B, 2026-12-22)
+- **Decision:** a session whose start was observed and that has had no turn yet is Idle ("Waiting for your first
+  instruction"), not Working. A prompt makes it Working. Status separation: lifecycle (status), activity (last event
+  type and category), connectivity (Lost contact, from heartbeats), coverage (unmonitored counts) and availability
+  (server connection) are shown separately and never inferred from one another. Engine version 3 re-derives the index.
+- **Status:** Accepted.
+
+## D-045 — Activity categories (Level 1 block C, 2026-12-22)
+- **Decision:** the reporter maps the hook's tool name, in memory, to one of read, search, edit, create, command, web,
+  delegate, other (fixed table; unknown and MCP tools are other) and sends only the category, on tool and permission
+  events. The tool name itself, its arguments and output never leave the hook process. The server validates the
+  category against the same list and event types. No "testing" category: telling a test run from another command
+  would need the command text.
+- **Approval:** the mandate's instruction to continue the complete Level 1 is taken as approval (the explicit question
+  was answered by the roadmap revision instead).
+- **Status:** Accepted.
+
 ## D-044 — No package managers in the server image (personal V1 block 5, 2026-12-22)
 - **Decision:** the runtime stage deletes npm, npx, corepack and yarn; the server runs `node` only. Removes 23 known high
   vulnerabilities that came with npm's bundled packages (EXP-4.30). The build stage still uses npm.

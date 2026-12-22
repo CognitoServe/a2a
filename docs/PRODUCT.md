@@ -5,9 +5,12 @@ Status: **Approved V1 specification.** Items marked *Open* are unresolved and mu
 > **Scope change approved 2026-12-21:** features 19–21 (alerts), task descriptions (part of 13) and "full detail" sharing (part of
 > 18) move to V1.1 or later. Repository and branch appear only as optional labels (`docs/LABELS_PROPOSAL.md`).
 
-## Long-term vision
-A unified AI Agent Control Plane supporting monitoring, coordination, centralized agent interaction,
-permission-based cross-team control and multi-agent communication.
+## Long-term vision (revised 2026-12-22)
+A self-hosted, **observation-only** platform for AI coding agent observability and transparency: one place to see
+which agents run, what they are doing, which need you, and what happened, for an individual and later for a team.
+A2A never controls agents. Remote prompt submission, agent control, permission management (approving or denying an
+agent's requests) and session termination are **out of scope permanently**, not deferred. The levels are in
+`docs/ROADMAP.md` ("Product levels") and Level 1 in `docs/LEVEL_1.md`.
 
 ## Highest-priority requirements
 1. **Never disrupt someone's agent.**
@@ -79,11 +82,11 @@ experimentally. A Claude Code mapping is accepted as D-029 (`docs/ARCHITECTURE.m
 - What each person shares is controlled by the three sharing levels (feature 18); default is status only.
 - Agent card fields are shown subject to privacy permissions (feature 13).
 
-## Non-goals for V1 (future features)
-- Remote prompting.
-- Remote approvals.
-- Remote termination.
-- Orchestration.
+## Never in scope (revised 2026-12-22)
+- Remote prompting, remote approvals or any permission management, remote termination, orchestration, or any
+  other control of an agent, by its owner or by teammates.
+
+## Not in V1 (may come later)
 - Cost tracking.
 - Additional agent providers.
 - Cloud agent sessions.

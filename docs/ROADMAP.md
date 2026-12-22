@@ -4,6 +4,18 @@ Each stage is complete only when all its acceptance criteria are met with record
 (`docs/EXPERIMENTS.md` or test results). Stages run in order; each step within a stage needs approval.
 Feature numbers (F1–F21) refer to `docs/PRODUCT.md`.
 
+## Product levels (revised 2026-12-22)
+A2A stays an observation-only agent observability and transparency platform. There is no control level: remote
+prompts, agent control, permission management and session termination are never built (`docs/PRODUCT.md`).
+- **Level 0 — basic monitoring** (Stages 0–9 below, V1 and personal V1; `docs/PERSONAL_V1.md`).
+- **Level 1 — command center** (`docs/LEVEL_1.md`): agent process discovery, Idle and uncertain states,
+  human-readable activity categories, recognizable named sessions, filters, and the command-center dashboard.
+- **Level 2 — individual detailed transparency** (not started; needs its own privacy and architecture review first):
+  opt-in, for the individual only, prompts, responses, task context and searchable history, kept on infrastructure
+  the individual controls, never visible to teammates by default.
+- **Team expansion** (after individual mode is complete): SSO, shared workspaces, and authorized read-only
+  teammate observability.
+
 **Cross-cutting rule:** privacy enforcement and failure isolation begin with the first reporter
 implementation (Stage 1) and are re-tested in every later stage.
 
@@ -125,7 +137,7 @@ Stage acceptance criteria:
 ## Stage 8 — Coordination and alerts (F19–F21)
 - Alerts fire for excessive approval waiting, agent failure or lost contact, and potential overlapping file modifications across developers, at *TBD* thresholds (tests).
 - Alerts are delivered to Slack or Discord (initial order undecided) (integration test).
-- Alerts and coordination features are observational only; no agent control paths exist (review).
+- Alerts are observational only; no agent control paths exist, now or later (review).
 
 ## Stage 9 — Packaging and validation (F1, F11)
 - Server deploys with a single Docker command on a clean machine from documented steps. (Fresh checkout on Docker

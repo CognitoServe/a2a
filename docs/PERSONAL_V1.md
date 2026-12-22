@@ -1,7 +1,8 @@
 # Personal V1: one developer, one laptop
 
 Status of each capability for the personal workflow, from code and recorded evidence (audit of 2026-12-22, `d07ce87`).
-Updated as each block of the personal V1 mandate completes.
+Updated as each block of the personal V1 mandate completes. Level 1 (discovery, Idle, activity categories, session
+names, command-center dashboard) builds on this: `docs/LEVEL_1.md`.
 
 Classes: **VC** verified complete · **NL** implemented, not live-verified · **DF** defective · **MI** missing · **UN** unsupported.
 
