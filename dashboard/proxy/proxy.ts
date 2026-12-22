@@ -54,7 +54,10 @@ export interface ProxyOptions {
   readonly staticDir?: string | undefined;
 }
 
-const API_ROUTE = /^\/api(\/v1\/sessions(?:\/[0-9a-f]{64}(?:\/events)?)?)$/;
+const API_ROUTE = /^\/api(\/v1\/(?:devices|sessions(?:\/[0-9a-f]{64}(?:\/events)?)?))$/;
+/** The one write the dashboard makes (Level 1, D-047): the owner's name for a session. */
+const NAME_ROUTE = /^\/api(\/v1\/sessions\/[0-9a-f]{64}\/name)$/;
+const MAX_NAME_BODY = 1024;
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
@@ -92,7 +95,7 @@ function allowedHosts(port: number): Set<string> {
 
 type UpstreamAnswer = { readonly kind: 'ok'; readonly status: number; readonly body: Buffer } | { readonly kind: 'unreachable' } | { readonly kind: 'bad' };
 
-function forward(options: ProxyOptions, path: string): Promise<UpstreamAnswer> {
+function forward(options: ProxyOptions, path: string, payload?: Buffer): Promise<UpstreamAnswer> {
   return new Promise((resolve) => {
     let settled = false;
     const done = (answer: UpstreamAnswer) => {
@@ -105,10 +108,10 @@ function forward(options: ProxyOptions, path: string): Promise<UpstreamAnswer> {
       {
         host: options.upstream.address,
         port: options.upstream.port,
-        method: 'GET',
+        method: payload === undefined ? 'GET' : 'POST',
         path,
         agent: false,
-        headers: { authorization: `Bearer ${options.token}`, accept: 'application/json', connection: 'close' },
+        headers: { authorization: `Bearer ${options.token}`, accept: 'application/json', connection: 'close', ...(payload === undefined ? {} : { 'content-type': 'application/json', 'content-length': String(payload.length) }) },
         timeout: UPSTREAM_TIMEOUT_MS,
       },
       (response) => {
@@ -135,7 +138,7 @@ function forward(options: ProxyOptions, path: string): Promise<UpstreamAnswer> {
       done({ kind: 'unreachable' });
     });
     request.on('error', () => done({ kind: 'unreachable' }));
-    request.end();
+    request.end(payload);
   });
 }
 
@@ -173,6 +176,26 @@ export function createProxy(options: ProxyOptions): http.Server {
       const port = typeof address === 'object' && address !== null ? address.port : 0;
       if (!allowedHosts(port).has(req.headers.host ?? '')) {
         return fail(res, 421, 'misdirected_request', head);
+      }
+      if (req.method === 'POST' && NAME_ROUTE.test((req.url ?? '').split('?')[0] ?? '')) {
+        // Same origin only, with the dashboard's own header; a small JSON body, forwarded as is.
+        const site = req.headers['sec-fetch-site'];
+        const origin = req.headers.origin;
+        if (req.headers['x-a2a'] !== '1' || origin === undefined || !allowedHosts(port).has(origin.replace(/^http:\/\//, '')) || (site !== undefined && site !== 'same-origin')) {
+          return fail(res, 403, 'forbidden');
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        for await (const chunk of req) {
+          size += (chunk as Buffer).length;
+          if (size > MAX_NAME_BODY) return fail(res, 413, 'payload_too_large');
+          chunks.push(chunk as Buffer);
+        }
+        const route = NAME_ROUTE.exec(req.url ?? '');
+        const answer = await forward(options, route?.[1] ?? '', Buffer.concat(chunks));
+        if (answer.kind === 'unreachable') return fail(res, 502, 'server_unreachable');
+        if (answer.kind === 'bad') return fail(res, 502, 'bad_gateway');
+        return json(res, answer.status, answer.body.toString('utf8'), false);
       }
       if (req.method !== 'GET' && !head) {
         res.setHeader('allow', 'GET, HEAD');

@@ -25,18 +25,18 @@ export type StoreOutcome = 'new' | 'duplicate' | 'conflict' | 'foreign';
 const MAX_ATTEMPTS = 3;
 const RETRYABLE: ReadonlySet<string> = new Set(['40P01', '40001']);
 
-const INPUT = 'unnest($1::uuid[], $2::smallint[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $8::text[], $9::text[])';
+const INPUT = 'unnest($1::uuid[], $2::smallint[], $3::text[], $4::text[], $5::text[], $6::timestamptz[], $8::text[], $9::text[], $10::text[])';
 
 // $7 is the team: events are unique per team, so another team's event IDs are neither visible nor in conflict.
-const INSERT = `INSERT INTO events (team_id, event_id, schema_version, provider, session_ref, event_type, observed_at, repository, branch)
+const INSERT = `INSERT INTO events (team_id, event_id, schema_version, provider, session_ref, event_type, observed_at, repository, branch, activity)
 SELECT $7::uuid, i.* FROM ${INPUT} AS i ORDER BY 2
 ON CONFLICT (team_id, event_id) DO NOTHING
 RETURNING event_id::text`;
 
 const COMPARE = `SELECT i.event_id::text AS event_id,
-  (e.schema_version, e.provider, e.session_ref, e.event_type, e.observed_at, e.repository, e.branch)
-    IS NOT DISTINCT FROM (i.schema_version, i.provider, i.session_ref, i.event_type, i.observed_at, i.repository, i.branch) AS identical
-FROM ${INPUT} AS i (event_id, schema_version, provider, session_ref, event_type, observed_at, repository, branch)
+  (e.schema_version, e.provider, e.session_ref, e.event_type, e.observed_at, e.repository, e.branch, e.activity)
+    IS NOT DISTINCT FROM (i.schema_version, i.provider, i.session_ref, i.event_type, i.observed_at, i.repository, i.branch, i.activity) AS identical
+FROM ${INPUT} AS i (event_id, schema_version, provider, session_ref, event_type, observed_at, repository, branch, activity)
 JOIN events e ON e.team_id = $7::uuid AND e.event_id = i.event_id`;
 
 /**
@@ -48,7 +48,7 @@ export function isStorable(event: NormalizedEvent): boolean {
   return !event.observed_at.startsWith('0000-');
 }
 
-/** The values of $1 to $9. */
+/** The values of $1 to $10. */
 function parameters(events: readonly NormalizedEvent[], teamId: string): unknown[] {
   return [
     events.map((e) => e.event_id),
@@ -60,6 +60,7 @@ function parameters(events: readonly NormalizedEvent[], teamId: string): unknown
     teamId,
     events.map((e) => e.repository ?? null),
     events.map((e) => e.branch ?? null),
+    events.map((e) => e.activity ?? null),
   ];
 }
 

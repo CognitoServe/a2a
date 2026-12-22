@@ -6,5 +6,5 @@
  * there, once.
  */
 
-export { EVENT_FIELDS, EVENT_TYPES, PROVIDERS, SCHEMA_VERSION, type NormalizedEvent } from '../../reporter/src/event.js';
+export { ACTIVITIES, EVENT_FIELDS, EVENT_TYPES, PROVIDERS, SCHEMA_VERSION, type Activity, type NormalizedEvent } from '../../reporter/src/event.js';
 export { validateEvent, type ValidationError, type ValidationErrorCode } from '../../reporter/src/validate.js';

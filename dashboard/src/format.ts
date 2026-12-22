@@ -1,8 +1,9 @@
 /** Display names, descriptions, colours and time formatting. */
 
-import type { ApiErrorCode, EventType, HistoryNote, Provider, SessionStatus } from './api/types.ts';
+import type { Activity, ApiErrorCode, EventType, HistoryNote, Provider, SessionStatus, SessionView, TimelineEvent } from './api/types.ts';
 
 export const STATUS_LABEL: Readonly<Record<SessionStatus, string>> = {
+  idle: 'Idle',
   needs_approval: 'Needs approval',
   failed: 'Failed',
   lost_contact: 'Lost contact',
@@ -12,10 +13,11 @@ export const STATUS_LABEL: Readonly<Record<SessionStatus, string>> = {
 };
 
 /** Counter order: the API's attention order (D-030). */
-export const STATUS_ORDER: readonly SessionStatus[] = ['needs_approval', 'failed', 'lost_contact', 'your_turn', 'working', 'ended'];
+export const STATUS_ORDER: readonly SessionStatus[] = ['needs_approval', 'failed', 'lost_contact', 'your_turn', 'idle', 'working', 'ended'];
 
 /** Meanings from docs/PRODUCT.md. */
 export const STATUS_DESCRIPTION: Readonly<Record<SessionStatus, string>> = {
+  idle: 'Open and waiting for its first instruction. No turn has been observed yet.',
   working: 'Currently performing work.',
   needs_approval: 'Waiting for a permission decision.',
   your_turn: 'Finished responding. This does not mean the task succeeded.',
@@ -30,6 +32,7 @@ export const STATUS_TONE: Readonly<Record<SessionStatus, { readonly dot: string;
   failed: { dot: 'bg-red-400', text: 'text-red-300', accent: 'border-l-red-400' },
   lost_contact: { dot: 'bg-violet-400', text: 'text-violet-300', accent: 'border-l-violet-400' },
   your_turn: { dot: 'bg-emerald-400', text: 'text-emerald-300', accent: 'border-l-transparent' },
+  idle: { dot: 'bg-teal-300', text: 'text-teal-200', accent: 'border-l-transparent' },
   working: { dot: 'bg-sky-400', text: 'text-sky-300', accent: 'border-l-transparent' },
   ended: { dot: 'bg-zinc-500', text: 'text-zinc-400', accent: 'border-l-transparent' },
 };
@@ -37,13 +40,13 @@ export const STATUS_TONE: Readonly<Record<SessionStatus, { readonly dot: string;
 export const PROVIDER_LABEL: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
 
 export const EVENT_LABEL: Readonly<Record<EventType, string>> = {
-  session_start: 'Session started',
-  prompt_submit: 'Prompt submitted',
+  session_start: 'Session opened',
+  prompt_submit: 'You sent an instruction',
   tool_use_start: 'Tool call started',
   tool_use_end: 'Tool call finished',
   tool_use_failure: 'Tool call failed',
   permission_request: 'Permission requested',
-  agent_stop: 'Agent finished responding',
+  agent_stop: 'Finished responding',
   agent_turn_failure: 'Turn failed',
   session_end: 'Session ended',
 };
@@ -99,6 +102,71 @@ export const formatDateTime = (iso: string) => `${formatDate(iso)} ${formatClock
 export function formatWhen(iso: string, now: number): string {
   const clock = formatClock(iso).slice(0, 5);
   return formatDate(iso) === formatDate(new Date(now).toISOString()) ? clock : `${formatDate(iso)} ${clock}`;
+}
+
+/** What a tool of each category does, as an ongoing action and as a finished one (D-045). */
+export const ACTIVITY_TEXT: Readonly<Record<Activity, { readonly now: string; readonly noun: string }>> = {
+  read: { now: 'Reading files', noun: 'reading files' },
+  search: { now: 'Searching the codebase', noun: 'searching the codebase' },
+  edit: { now: 'Editing files', noun: 'editing files' },
+  create: { now: 'Writing a new file', noun: 'writing a file' },
+  command: { now: 'Running a terminal command', noun: 'running a terminal command' },
+  web: { now: 'Using the web', noun: 'using the web' },
+  delegate: { now: 'Delegating to a sub-agent', noun: 'delegating to a sub-agent' },
+  other: { now: 'Using a tool', noun: 'using a tool' },
+};
+
+const capitalized = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/**
+ * One plain sentence about what the session was last observed doing, from its status, latest event type and latest
+ * activity category only. Never more than the evidence: a finished tool call says "last", not "now".
+ */
+export function describeActivity(session: Pick<SessionView, 'status' | 'last_event_type' | 'last_activity'>): string {
+  const activity = session.last_activity === null ? undefined : ACTIVITY_TEXT[session.last_activity];
+  switch (session.status) {
+    case 'idle':
+      return 'Waiting for your first instruction';
+    case 'needs_approval':
+      return activity === undefined ? 'Waiting for your permission' : `Waiting for permission: ${activity.noun}`;
+    case 'your_turn':
+      return 'Finished responding; waiting for you';
+    case 'failed':
+      return 'The turn ended with an error';
+    case 'lost_contact':
+      return 'Reporter not heard from: current state unknown';
+    case 'ended':
+      return 'Session ended';
+    case 'working':
+      if (session.last_event_type === 'tool_use_start' && activity !== undefined) return activity.now;
+      if (session.last_event_type === 'tool_use_failure') return activity === undefined ? 'A tool action failed; still in the turn' : `${capitalized(activity.noun)} failed; still in the turn`;
+      if (session.last_event_type === 'prompt_submit') return 'Working on your instruction';
+      if (session.last_event_type === 'tool_use_end' && activity !== undefined) return `Working; last: ${activity.noun}`;
+      return 'Working';
+  }
+}
+
+/** A timeline row's text: the event, with its activity category where there is one. */
+export function describeEvent(event: Pick<TimelineEvent, 'event_type' | 'activity'>): string {
+  const activity = event.activity === null ? undefined : ACTIVITY_TEXT[event.activity];
+  if (activity === undefined) return EVENT_LABEL[event.event_type];
+  switch (event.event_type) {
+    case 'tool_use_start':
+      return `Started ${activity.noun}`;
+    case 'tool_use_end':
+      return `Finished ${activity.noun}`;
+    case 'tool_use_failure':
+      return `Failed while ${activity.noun}`;
+    case 'permission_request':
+      return `Asked permission: ${activity.noun}`;
+    default:
+      return EVENT_LABEL[event.event_type];
+  }
+}
+
+/** A recognizable title: the owner's name for it, else the folder label, else provider and short reference. */
+export function sessionTitle(session: Pick<SessionView, 'name' | 'repository' | 'provider' | 'session_ref'>): string {
+  return session.name ?? session.repository ?? `${PROVIDER_LABEL[session.provider]} session ${session.session_ref.slice(0, 6)}`;
 }
 
 /** History notes: what is known to be missing or was ignored. Never a claim about unobserved activity. */

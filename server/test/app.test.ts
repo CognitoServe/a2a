@@ -30,7 +30,7 @@ before(async () => {
   cluster = await createCluster();
   databaseUrl = await cluster.createDatabase();
   const pool = createPool(databaseUrl);
-  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9] });
+  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
   shared = buildApp({ devToken: TOKEN, pool });
 });
 

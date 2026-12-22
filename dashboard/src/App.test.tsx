@@ -12,7 +12,7 @@ import type { ApiResult, SessionList, SessionStatus, SessionView, StatusApi } fr
 import { REFERENCE_TIME } from './fixtures/events.ts';
 import { createFixtureApi, type FixtureData, type Scenario } from './fixtures/fixture-api.ts';
 import responses from './fixtures/responses.json';
-import { formatDuration, shortRef, STATUS_LABEL } from './format.ts';
+import { formatDuration, PROVIDER_LABEL, shortRef, STATUS_LABEL } from './format.ts';
 
 const data = responses as FixtureData;
 const NOW = Date.parse(REFERENCE_TIME);
@@ -21,7 +21,7 @@ const factory = (scenario: Scenario) => createFixtureApi({ scenario, now });
 const count = (status: SessionStatus) => data.sessions.filter((s) => s.status === status).length;
 
 function renderApp(options: { scenario?: Scenario; api?: StatusApi; refreshMs?: number } = {}) {
-  return render(<App api={options.api ?? factory(options.scenario ?? 'fixtures')} now={now} tickMs={0} refreshMs={options.refreshMs ?? 0} />);
+  return render(<App api={options.api ?? factory(options.scenario ?? 'fixtures')} now={now} tickMs={0} refreshMs={options.refreshMs ?? 0} initialView="history" />);
 }
 
 const cards = () => within(screen.getByRole('region', { name: 'Sessions list' })).queryAllByRole('button', { name: /^Session / });
@@ -60,7 +60,8 @@ describe('repository and branch labels', () => {
     renderApp({ api: labelled });
     const select = await screen.findByLabelText('Repository');
     expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All repositories', 'API', 'Web shop']);
-    expect(cards()[0]?.textContent).toContain('Web shop · fix/one');
+    expect(cards()[0]?.textContent).toContain('Web shop');
+    expect(cards()[0]?.textContent).toContain('This computer · fix/one');
     expect(cards()[1]?.textContent).toContain('API');
     expect(cards()[2]?.textContent).not.toMatch(/API|Web shop| · /);
     fireEvent.change(select, { target: { value: 'Web shop' } });
@@ -118,7 +119,7 @@ describe('no event for a long time', () => {
 describe('rendering', () => {
   it('shows the sidebar, the overview counters and every session card in API order', async () => {
     renderApp();
-    expect(screen.getByRole('navigation', { name: 'Main' })).toHaveProperty('textContent', 'Sessions');
+    expect(screen.getByRole('navigation', { name: 'Main' })).toHaveProperty('textContent', 'OverviewLive agentsActivity historyDevices and connectionsSettings');
     await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
     for (const status of ['needs_approval', 'failed', 'lost_contact', 'your_turn', 'working', 'ended'] as const) {
       expect(screen.getByTestId(`count-${status}`).textContent).toBe(String(count(status)));
@@ -135,7 +136,7 @@ describe('rendering', () => {
       const card = cards()[i] as HTMLElement;
       expect(card.textContent).toContain(STATUS_LABEL[session.status]);
       expect(card.textContent).toContain(`for ${formatDuration(NOW - Date.parse(session.status_since))}`);
-      expect(card.textContent).toContain('Claude Code');
+      expect(card.textContent).toContain(PROVIDER_LABEL[session.provider]);
       expect(card.textContent).toContain(`${session.event_count} events`);
       expect(card.textContent?.includes('Start not observed')).toBe(session.start_missing);
     }
@@ -231,7 +232,7 @@ describe('filtering', () => {
     await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
     fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'claude-code' } });
     await waitFor(() => expect(requested.at(-1)).toBe('claude-code'));
-    await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
+    await waitFor(() => expect(cards()).toHaveLength(data.sessions.filter((s) => s.provider === 'claude-code').length));
     expect(requested[0]).toBeUndefined();
   });
 });
@@ -401,6 +402,8 @@ function switchable() {
   const base = factory('fixtures');
   const calls = { list: 0 };
   const api: StatusApi = {
+    listDevices: base.listDevices,
+    setSessionName: base.setSessionName,
     async listSessions(query) {
       calls.list += 1;
       if (mode === 'down' || mode === 'list-down') return { ok: false, kind: 'disconnected', reason: 'server' };

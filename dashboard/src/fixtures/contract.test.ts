@@ -15,7 +15,7 @@ import { validateEvent } from '../../../server/src/schema.ts';
 import { eventPage, sessionPage } from '../../../server/src/sessions.ts';
 import { lastContacts, sessionGaps, withContact } from '../../../server/src/contact.ts';
 import { deriveSessionStates, sessionTimeline, SESSION_STATUSES } from '../../../server/src/state.ts';
-import { FIXTURE_CONTACT_GAPS, FIXTURE_EVENTS, FIXTURE_REPORTER_SEEN, REFERENCE_TIME } from './events.ts';
+import { FIXTURE_CONTACT_GAPS, FIXTURE_DEVICES, FIXTURE_EVENTS, FIXTURE_NAMES, FIXTURE_REPORTER_SEEN, REFERENCE_TIME } from './events.ts';
 import { createFixtureApi, type FixtureData } from './fixture-api.ts';
 
 const FILE = fileURLToPath(new URL('./responses.json', import.meta.url));
@@ -25,6 +25,7 @@ const contactStates = () =>
   withContact(deriveSessionStates(FIXTURE_EVENTS), lastContacts(FIXTURE_EVENTS, FIXTURE_REPORTER_SEEN), Date.parse(REFERENCE_TIME)).map((state) => ({
     ...state,
     first_event_at: FIXTURE_EVENTS.filter((e) => e.session_ref === state.session_ref).map((e) => e.observed_at).sort()[0] ?? '',
+    name: FIXTURE_NAMES.get(state.session_ref) ?? null,
   }));
 
 function derive(): FixtureData {
@@ -38,7 +39,7 @@ function derive(): FixtureData {
     const firstReceived = events.map((e) => e.received_at).sort()[0] ?? '';
     gaps[s.session_ref] = sessionGaps(FIXTURE_CONTACT_GAPS[s.session_ref] ?? [], firstReceived, s);
   }
-  return JSON.parse(JSON.stringify({ reference_time: REFERENCE_TIME, sessions, timelines, contact_gaps: gaps })) as FixtureData;
+  return JSON.parse(JSON.stringify({ reference_time: REFERENCE_TIME, sessions, timelines, contact_gaps: gaps, devices: FIXTURE_DEVICES })) as FixtureData;
 }
 
 if (process.env['A2A_UPDATE_FIXTURES'] === '1') {

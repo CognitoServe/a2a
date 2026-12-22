@@ -53,13 +53,13 @@ function shuffle<T>(items: readonly T[]): T[] {
 }
 
 describe('approved statuses', () => {
-  it('has exactly the six approved statuses with their names', () => {
-    assert.deepEqual(SESSION_STATUSES, ['working', 'needs_approval', 'your_turn', 'failed', 'lost_contact', 'ended']);
-    assert.deepEqual(Object.values(STATUS_LABELS), ['Working', 'Needs approval', 'Your turn', 'Failed', 'Lost contact', 'Ended']);
+  it('has exactly the seven approved statuses with their names (Idle: Level 1, D-046)', () => {
+    assert.deepEqual(SESSION_STATUSES, ['idle', 'working', 'needs_approval', 'your_turn', 'failed', 'lost_contact', 'ended']);
+    assert.deepEqual(Object.values(STATUS_LABELS), ['Idle', 'Working', 'Needs approval', 'Your turn', 'Failed', 'Lost contact', 'Ended']);
   });
 
   const cases: [SessionStatus, Type[]][] = [
-    ['your_turn', ['session_start']],
+    ['idle', ['session_start']],
     ['working', ['session_start', 'prompt_submit']],
     ['working', ['session_start', 'prompt_submit', 'tool_use_start']],
     ['needs_approval', ['session_start', 'prompt_submit', 'tool_use_start', 'permission_request']],
@@ -97,12 +97,13 @@ describe('approved statuses', () => {
 describe('transition table', () => {
   // Expected status after each event, for each status reachable from events. `=` means unchanged.
   const table: Record<'none' | Exclude<SessionStatus, 'lost_contact'>, Record<Type, SessionStatus | '='>> = {
-    none: { session_start: 'your_turn', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended' },
+    none: { session_start: 'idle', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended' },
+    idle: { session_start: '=', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended' },
     working: { session_start: '=', prompt_submit: '=', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended' },
     needs_approval: { session_start: '=', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: '=', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended' },
     your_turn: { session_start: '=', prompt_submit: 'working', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: '=', agent_turn_failure: 'failed', session_end: 'ended' },
     failed: { session_start: '=', prompt_submit: 'working', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: 'your_turn', agent_turn_failure: '=', session_end: 'ended' },
-    ended: { session_start: 'your_turn', prompt_submit: '=', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: '=', agent_turn_failure: '=', session_end: '=' },
+    ended: { session_start: 'idle', prompt_submit: '=', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: '=', agent_turn_failure: '=', session_end: '=' },
   };
   for (const [from, row] of Object.entries(table)) {
     for (const [event, expected] of Object.entries(row)) {

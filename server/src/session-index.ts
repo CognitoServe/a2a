@@ -23,7 +23,7 @@ import { allTeamIds, LOCAL_TEAM_ID, withTeams } from './scope.js';
 import { compareEvents, continueSummary, deriveSessionStates, loadEvents, type Queryable, type SessionSummary } from './state.js';
 
 /** Bump when the state engine's rules change: every indexed session is then recomputed at start-up. */
-export const ENGINE_VERSION = 2;
+export const ENGINE_VERSION = 3;
 /** Sessions recomputed per transaction by `reconcileSessionIndex`. */
 const RECONCILE_CHUNK = 200;
 /** Advisory lock namespace (first key) for session index writers. */
@@ -38,18 +38,22 @@ export interface IndexedSession extends SessionSummary {
   /** Display name of the session's owner, and the label they gave the reporting device (team mode), or null. */
   readonly owner: string | null;
   readonly device: string | null;
+  /** The reader owns the session (or development mode): owner-only Level 1 fields may be shown (D-047). */
+  readonly mine: boolean;
+  /** The name the owner typed for the session, or null. */
+  readonly name: string | null;
 }
 
 const ISO = (column: string) => `to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
 
 const UPSERT = `INSERT INTO session_index (team_id, session_ref, provider, status, status_since, first_event_at, last_event_at,
-    last_received_at, event_count, start_missing, engine_version, repository, branch, last_event_type)
-  VALUES ($11, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14)
+    last_received_at, event_count, start_missing, engine_version, repository, branch, last_event_type, last_activity)
+  VALUES ($11, $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $12, $13, $14, $15)
   ON CONFLICT (team_id, session_ref) DO UPDATE SET provider = EXCLUDED.provider, status = EXCLUDED.status,
     status_since = EXCLUDED.status_since, first_event_at = EXCLUDED.first_event_at, last_event_at = EXCLUDED.last_event_at,
     last_received_at = EXCLUDED.last_received_at, event_count = EXCLUDED.event_count,
     start_missing = EXCLUDED.start_missing, engine_version = EXCLUDED.engine_version,
-    repository = EXCLUDED.repository, branch = EXCLUDED.branch, last_event_type = EXCLUDED.last_event_type`;
+    repository = EXCLUDED.repository, branch = EXCLUDED.branch, last_event_type = EXCLUDED.last_event_type, last_activity = EXCLUDED.last_activity`;
 
 /** Serializes writers of these sessions until the transaction ends. */
 export async function lockSessions(db: Queryable, teamId: string, refs: readonly string[]): Promise<void> {
@@ -79,7 +83,7 @@ export async function recomputeSessions(db: Queryable, teamId: string, refs: rea
       await db.query('DELETE FROM session_index WHERE team_id = $1 AND session_ref = $2', [teamId, ref]);
       continue;
     }
-    await db.query(UPSERT, [ref, state.provider, state.status, state.status_since, bound.first, state.last_event_at, bound.received, state.events, state.start_missing, ENGINE_VERSION, teamId, state.repository, state.branch, state.last_event_type]);
+    await db.query(UPSERT, [ref, state.provider, state.status, state.status_since, bound.first, state.last_event_at, bound.received, state.events, state.start_missing, ENGINE_VERSION, teamId, state.repository, state.branch, state.last_event_type, state.last_activity]);
   }
 }
 
@@ -101,7 +105,7 @@ export async function indexNewEvents(db: Queryable, teamId: string, inserted: re
   if (bySession.size === 0) return;
   const rows = await db.query<StoredRow>(
     `SELECT session_ref, provider, status, ${ISO('status_since')} AS status_since, ${ISO('first_event_at')} AS first_event_at,
-       ${ISO('last_event_at')} AS last_event_at, event_count AS events, start_missing, engine_version, repository, branch, last_event_type
+       ${ISO('last_event_at')} AS last_event_at, event_count AS events, start_missing, engine_version, repository, branch, last_event_type, last_activity
      FROM session_index WHERE team_id = $2 AND session_ref = ANY($1::text[])`,
     [[...bySession.keys()], teamId],
   );
@@ -120,9 +124,9 @@ export async function indexNewEvents(db: Queryable, teamId: string, inserted: re
     // `now()` is this transaction's start: the `received_at` of the events it inserted.
     await db.query(
       `UPDATE session_index SET status = $2, status_since = $3, last_event_at = $4, event_count = $5, start_missing = $6,
-         repository = $8, branch = $9, last_event_type = $10, last_received_at = greatest(last_received_at, now())
+         repository = $8, branch = $9, last_event_type = $10, last_activity = $11, last_received_at = greatest(last_received_at, now())
        WHERE team_id = $7 AND session_ref = $1`,
-      [ref, next.status, next.status_since, next.last_event_at, next.events, next.start_missing, teamId, next.repository, next.branch, next.last_event_type],
+      [ref, next.status, next.status_since, next.last_event_at, next.events, next.start_missing, teamId, next.repository, next.branch, next.last_event_type, next.last_activity],
     );
   }
   await recomputeSessions(db, teamId, full);
@@ -194,16 +198,18 @@ export async function loadIndexedSessions(db: Queryable, teamIds: readonly strin
   if (filter.activeFrom !== undefined) add((n) => `i.last_event_at >= ${n}::timestamptz`, filter.activeFrom);
   if (filter.activeTo !== undefined) add((n) => `i.first_event_at <= ${n}::timestamptz`, filter.activeTo);
   if (filter.viewer !== undefined) add((n) => `(o.user_id = ${n}::uuid OR m.sharing <> 'nothing' OR (o.user_id IS NULL AND i.team_id = '${LOCAL_TEAM_ID}'))`, filter.viewer);
+  const mine = filter.viewer === undefined ? 'true' : `(o.user_id = $${values.length}::uuid OR (o.user_id IS NULL AND i.team_id = '${LOCAL_TEAM_ID}'))`;
   const result = await db.query<IndexedSession>(
     `SELECT i.team_id::text AS team_id, i.session_ref, i.provider, i.status, ${ISO('i.status_since')} AS status_since, ${ISO('i.first_event_at')} AS first_event_at,
        ${ISO('i.last_event_at')} AS last_event_at, ${ISO('i.last_received_at')} AS last_received_at, i.event_count AS events,
-       i.start_missing, i.repository, i.branch, i.last_event_type, ${ISO('r.last_seen_at')} AS reporter_seen_at, ${SHOWN_NAME('i.team_id')} AS owner, c.label AS device
+       i.start_missing, i.repository, i.branch, i.last_event_type, i.last_activity, ${mine} AS mine, n.name, ${ISO('r.last_seen_at')} AS reporter_seen_at, ${SHOWN_NAME('i.team_id')} AS owner, c.label AS device
      FROM session_index i
      LEFT JOIN session_reporters s ON s.team_id = i.team_id AND s.session_ref = i.session_ref
      LEFT JOIN reporters r ON r.team_id = s.team_id AND r.reporter_id = s.reporter_id
      LEFT JOIN session_owners o ON o.team_id = i.team_id AND o.session_ref = i.session_ref
      LEFT JOIN memberships m ON m.team_id = o.team_id AND m.user_id = o.user_id
      LEFT JOIN users u ON u.user_id = o.user_id
+     LEFT JOIN session_names n ON n.team_id = i.team_id AND n.session_ref = i.session_ref
      LEFT JOIN reporter_credentials c ON c.reporter_id = s.reporter_id AND c.team_id = o.team_id AND c.user_id = o.user_id
      WHERE ${where.join(' AND ')}
      ORDER BY i.team_id, i.session_ref`,

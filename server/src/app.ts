@@ -371,7 +371,10 @@ export function buildApp(options: AppOptions): FastifyInstance {
 
   app.post('/v1/heartbeat', { onRequest: [authenticateWriter, limited(heartbeatLimiter)] }, async (request, reply) => {
     const body: unknown = request.body;
-    if (!isPlainObject(body) || Object.keys(body).length !== 1 || !isReporterId(body['reporter_id'])) {
+    // Optional `processes` (Level 1, D-048): agent processes the reporter counted on its device, counts only.
+    const processes = isPlainObject(body) ? body['processes'] : undefined;
+    const counts = processes === undefined ? undefined : processCounts(processes);
+    if (!isPlainObject(body) || Object.keys(body).length !== (processes === undefined ? 1 : 2) || !isReporterId(body['reporter_id']) || (processes !== undefined && counts === undefined)) {
       return fail(reply, 400, 'malformed_heartbeat');
     }
     const reporterId = body['reporter_id'];
@@ -381,6 +384,11 @@ export function buildApp(options: AppOptions): FastifyInstance {
     }
     return read(reply, async () => {
       await recordContact(options.pool, writeTeam(request), reporterId, []);
+      if (counts !== undefined) {
+        await withTeams(options.pool, [writeTeam(request)], (client) =>
+          client.query('UPDATE reporters SET claude_code_processes = $3, codex_processes = $4, processes_at = now() WHERE team_id = $1 AND reporter_id = $2', [writeTeam(request), reporterId, counts.claude_code, counts.codex]),
+        );
+      }
       return { recorded: true };
     });
   });
@@ -457,9 +465,63 @@ export function buildApp(options: AppOptions): FastifyInstance {
         if (state === undefined) return undefined;
         const firstReceived = events.reduce((min, e) => (e.received_at < min ? e.received_at : min), events[0]?.received_at ?? '');
         const gaps = sessionGaps(await loadReporterGaps(client, [indexed.team_id], ref), firstReceived, state);
-        return { session_ref: ref, ...eventPage(sessionTimeline(events), query.value), contact_gaps: gaps };
+        // Activity categories are the owner's only (D-047).
+        const shown = indexed.mine ? events : events.map(({ activity: _hidden, ...event }) => event);
+        return { session_ref: ref, ...eventPage(sessionTimeline(shown), query.value), contact_gaps: gaps };
       });
       return page === undefined ? fail(reply, 404, 'not_found') : page;
+    });
+  });
+
+  // The reader's own devices (Level 1, D-048): last contact, the agent processes counted there and the sessions of
+  // each provider that are monitored and not Ended. Team mode lists only the signed-in user's own reporters;
+  // development mode the local reporters. Counts only: no process identity, path or command exists anywhere.
+  app.get('/v1/devices', { onRequest: authenticateReader }, async (request, reply) => {
+    if (Object.keys(request.query as object).length > 0) return fail(reply, 400, 'invalid_query');
+    const teams = readTeams(request);
+    const viewer = scopes.get(request)?.userId;
+    return read(reply, () =>
+      withTeams(options.pool, teams, async (client) => {
+        const live = (provider: string) =>
+          `(SELECT count(*)::int FROM session_reporters s JOIN session_index i ON i.team_id = s.team_id AND i.session_ref = s.session_ref
+             WHERE s.team_id = r.team_id AND s.reporter_id = r.reporter_id AND i.provider = '${provider}' AND i.status <> 'ended')`;
+        const rows = await client.query(
+          `SELECT r.reporter_id::text AS reporter_id, c.label AS device, ${ISO_UTC('r.last_seen_at')} AS last_seen_at,
+             r.claude_code_processes, r.codex_processes, ${ISO_UTC('r.processes_at')} AS processes_at,
+             ${live('claude-code')} AS claude_code_monitored, ${live('codex')} AS codex_monitored
+           FROM reporters r LEFT JOIN reporter_credentials c ON c.team_id = r.team_id AND c.reporter_id = r.reporter_id
+           WHERE r.team_id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR c.user_id = $2::uuid) AND (c.revoked_at IS NULL)
+           ORDER BY r.last_seen_at DESC LIMIT 50`,
+          [teams, viewer ?? null],
+        );
+        return { devices: rows.rows };
+      }),
+    );
+  });
+
+  // A name the owner gives a session (Level 1, D-047): stored per session, shown to the owner only. An empty name
+  // removes it. Only the session's owner (or development mode) may set it; anyone else gets not_found.
+  app.post('/v1/sessions/:session_ref/name', { onRequest: authenticateReader }, async (request, reply) => {
+    const ref = (request.params as Record<string, unknown>)['session_ref'];
+    if (!isSessionRef(ref)) return fail(reply, 400, 'invalid_session_ref');
+    const cookieAuth = web !== undefined && request.headers.authorization === undefined;
+    const site = request.headers['sec-fetch-site'];
+    if (cookieAuth && !(request.headers['x-a2a'] === '1' && request.headers.origin === `https://${request.headers.host ?? ''}` && (site === undefined || site === 'same-origin'))) {
+      return fail(reply, 403, 'forbidden');
+    }
+    const body: unknown = request.body;
+    const name = isPlainObject(body) && Object.keys(body).length === 1 && typeof body['name'] === 'string' ? body['name'].trim() : undefined;
+    if (name === undefined || [...name].length > 60 || /[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(name)) return fail(reply, 400, 'malformed_request');
+    const teams = readTeams(request);
+    return read(reply, async () => {
+      const done = await withTeams(options.pool, teams, async (client) => {
+        const indexed = (await loadIndexedSessions(client, teams, visible(request, { refs: [ref] })))[0];
+        if (indexed === undefined || !indexed.mine) return false;
+        if (name === '') await client.query('DELETE FROM session_names WHERE team_id = $1 AND session_ref = $2', [indexed.team_id, ref]);
+        else await client.query('INSERT INTO session_names (team_id, session_ref, name) VALUES ($1, $2, $3) ON CONFLICT (team_id, session_ref) DO UPDATE SET name = EXCLUDED.name', [indexed.team_id, ref, name]);
+        return true;
+      });
+      return done ? { name: name === '' ? null : name } : fail(reply, 404, 'not_found');
     });
   });
 
@@ -475,11 +537,21 @@ function sameEvent(a: NormalizedEvent, b: NormalizedEvent): boolean {
     a.event_type === b.event_type &&
     a.observed_at === b.observed_at &&
     a.repository === b.repository &&
-    a.branch === b.branch
+    a.branch === b.branch &&
+    a.activity === b.activity
   );
 }
 
 const isReporterId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
+
+/** `{ claude_code, codex }`, each an integer from 0 to 64; anything else is undefined. */
+function processCounts(value: unknown): { claude_code: number; codex: number } | undefined {
+  if (!isPlainObject(value) || Object.keys(value).length !== 2) return undefined;
+  const count = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 64;
+  return count(value['claude_code']) && count(value['codex']) ? { claude_code: value['claude_code'] as number, codex: value['codex'] as number } : undefined;
+}
+
+const ISO_UTC = (column: string) => `CASE WHEN ${column} IS NULL THEN NULL ELSE to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END`;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value) && Object.getPrototypeOf(value) === Object.prototype;

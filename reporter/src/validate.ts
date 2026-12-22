@@ -10,6 +10,10 @@
  */
 
 import {
+  ACTIVITIES,
+  ACTIVITY_EVENT_TYPES,
+  OPTIONAL_FIELDS,
+  type Activity,
   EVENT_FIELDS,
   EVENT_TYPES,
   LABEL_FIELDS,
@@ -43,8 +47,8 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 const SESSION_REF = /^[0-9a-f]{64}$/;
 const UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
-const ALLOWED_FIELDS: ReadonlySet<string> = new Set(EVENT_FIELDS);
-const LABELLED_FIELDS: ReadonlySet<string> = new Set([...EVENT_FIELDS, ...LABEL_FIELDS]);
+const ALLOWED_FIELDS: ReadonlySet<string> = new Set([...EVENT_FIELDS, ...OPTIONAL_FIELDS]);
+const LABELLED_FIELDS: ReadonlySet<string> = new Set([...EVENT_FIELDS, ...LABEL_FIELDS, ...OPTIONAL_FIELDS]);
 const BRANCH = /^[A-Za-z0-9._/-]{1,80}$/;
 
 /** A name a person typed: 1 to 40 characters, no control or invisible ones, and no slashes, so it is not a path or address. */
@@ -134,6 +138,12 @@ function validate(input: unknown): ValidationResult {
     errors.push({ code: 'invalid_value', field: 'branch' });
   }
 
+  const activityDescriptor = Object.getOwnPropertyDescriptor(input, 'activity');
+  const activity: unknown = activityDescriptor !== undefined && 'value' in activityDescriptor ? activityDescriptor.value : undefined;
+  if (activityDescriptor !== undefined && (!isActivity(activity) || !(typeof eventType === 'string' && (ACTIVITY_EVENT_TYPES as readonly string[]).includes(eventType)))) {
+    errors.push({ code: 'invalid_value', field: 'activity' });
+  }
+
   if (
     errors.length > 0 ||
     typeof eventId !== 'string' ||
@@ -154,6 +164,7 @@ function validate(input: unknown): ValidationResult {
     observed_at: observedAt,
     ...(isRepositoryLabel(repository) ? { repository } : {}),
     ...(isBranchName(branch) ? { branch } : {}),
+    ...(isActivity(activity) ? { activity } : {}),
   });
   return { ok: true, event };
 }
@@ -168,6 +179,10 @@ function isPlainObject(value: unknown): value is object {
 
 function matches(value: unknown, pattern: RegExp): value is string {
   return typeof value === 'string' && pattern.test(value);
+}
+
+export function isActivity(value: unknown): value is Activity {
+  return typeof value === 'string' && (ACTIVITIES as readonly string[]).includes(value);
 }
 
 function isProvider(value: unknown): value is Provider {

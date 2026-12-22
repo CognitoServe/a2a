@@ -111,6 +111,8 @@ export interface SenderOptions {
   /** Random installation UUID; enables heartbeats and is sent with every batch. */
   readonly reporterId?: string;
   readonly heartbeatIntervalMs?: number;
+  /** Agent process counts to add to each heartbeat (D-048), when known. */
+  readonly processes?: () => { readonly claude_code: number; readonly codex: number } | undefined;
   /** Source of jitter in [0, 1); defaults to `Math.random`. */
   readonly random?: () => number;
   /** Called after every change of the statistics. */
@@ -504,7 +506,8 @@ export function createSender(options: SenderOptions): Sender {
     if (connection === undefined) {
       return;
     }
-    const payload = Buffer.from(JSON.stringify({ reporter_id: reporterId }), 'utf8');
+    const agents = options.processes?.();
+    const payload = Buffer.from(JSON.stringify({ reporter_id: reporterId, ...(agents === undefined ? {} : { processes: { claude_code: agents.claude_code, codex: agents.codex } }) }), 'utf8');
     const response = await post(connection.target, connection.token, HEARTBEAT_PATH, payload, requestTimeoutMs, stopper.signal);
     if (!response.ok && response.reason === 'stopped') {
       return;

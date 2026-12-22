@@ -3,7 +3,8 @@
  *
  * Codex CLI runs command hooks with one JSON object on stdin, like Claude Code, and the payload carries
  * `hook_event_name` and a UUID `session_id` on every event (verified on Codex CLI 0.179.0). Only those two
- * fields are read (`claude-code-hook.ts`, shared allow-list); prompts, tool input, tool output, the last
+ * fields, and `tool_name` to derive an activity category in memory (Level 1, D-045; the name itself is not kept), are
+ * read (`claude-code-hook.ts`, shared allow-list); prompts, tool input, tool output, the last
  * assistant message, model, cwd and transcript path are never read.
  *
  * Codex has no turn-failure or tool-failure hook event: a failed command still ends with `PostToolUse`, so

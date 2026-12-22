@@ -28,8 +28,9 @@ export const ATTENTION_RANK: Readonly<Record<SessionStatus, number>> = {
   failed: 1,
   lost_contact: 2,
   your_turn: 3,
-  working: 4,
-  ended: 5,
+  idle: 4,
+  working: 5,
+  ended: 6,
 };
 
 /** Statuses that need attention (D-030). Your turn is a normal status: the agent finished responding. */
@@ -135,7 +136,7 @@ export function parseSessionListQuery(query: unknown): Parsed<SessionListQuery> 
   if (cursor !== undefined) {
     const parts = decode(cursor);
     const [rank, since, ref] = parts ?? [];
-    if (parts?.length !== 3 || !/^[0-5]$/.test(rank ?? '') || !TIMESTAMP.test(since ?? '') || !isSessionRef(ref)) {
+    if (parts?.length !== 3 || !/^[0-6]$/.test(rank ?? '') || !TIMESTAMP.test(since ?? '') || !isSessionRef(ref)) {
       return { ok: false, error: 'invalid_cursor' };
     }
     after = { rank: Number(rank), since: since as string, ref };
@@ -157,7 +158,9 @@ function compareSessions(a: { rank: number; since: string; ref: string }, b: { r
 const keyOf = (state: SessionSummary) => ({ rank: ATTENTION_RANK[state.status], since: state.status_since, ref: state.session_ref });
 
 /** The session fields the API returns. */
-export function sessionView(state: ContactState & { readonly first_event_at: string; readonly owner?: string | null; readonly device?: string | null }) {
+export function sessionView(state: ContactState & { readonly first_event_at: string; readonly owner?: string | null; readonly device?: string | null; readonly mine?: boolean; readonly name?: string | null }) {
+  /** Level 1 fields are shown to the session's owner only (D-047); others get null, as for an unnamed session. */
+  const mine = state.mine ?? true;
   return {
     session_ref: state.session_ref,
     provider: state.provider,
@@ -176,6 +179,9 @@ export function sessionView(state: ContactState & { readonly first_event_at: str
     device: state.device ?? null,
     repository: state.repository,
     branch: state.branch,
+    mine,
+    last_activity: mine ? state.last_activity : null,
+    name: mine ? (state.name ?? null) : null,
   };
 }
 
@@ -250,6 +256,8 @@ export function eventPage(all: readonly TimelineEntry<StoredEvent>[], query: Eve
     events: page.map((entry) => ({
       event_id: entry.event.event_id,
       event_type: entry.event.event_type,
+      /** Owner only (D-047): null for others and for events without a category. */
+      activity: entry.event.activity ?? null,
       observed_at: entry.event.observed_at,
       received_at: entry.event.received_at,
       status_after: entry.status_after,

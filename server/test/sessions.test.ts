@@ -22,14 +22,15 @@ import { createCluster, type TestCluster } from './support/pg-cluster.js';
 type Type = NormalizedEvent['event_type'];
 const TOKEN = newToken();
 const AUTH = { authorization: `Bearer ${TOKEN}` };
-const SESSION_KEYS = ['branch', 'device', 'event_count', 'first_event_at', 'last_event_at', 'last_event_type', 'last_seen_at', 'needs_attention', 'owner', 'provider', 'repository', 'session_ref', 'start_missing', 'status', 'status_since'];
-const EVENT_KEYS = ['event_id', 'event_type', 'note', 'observed_at', 'received_at', 'status_after'];
+const SESSION_KEYS = ['branch', 'device', 'event_count', 'first_event_at', 'last_activity', 'last_event_at', 'last_event_type', 'last_seen_at', 'mine', 'name', 'needs_attention', 'owner', 'provider', 'repository', 'session_ref', 'start_missing', 'status', 'status_since'];
+const EVENT_KEYS = ['activity', 'event_id', 'event_type', 'note', 'observed_at', 'received_at', 'status_after'];
 const SHAPES: Record<Exclude<SessionStatus, 'lost_contact'>, Type[]> = {
   needs_approval: ['session_start', 'prompt_submit', 'tool_use_start', 'permission_request'],
   failed: ['session_start', 'prompt_submit', 'agent_turn_failure'],
   your_turn: ['session_start', 'prompt_submit', 'tool_use_start', 'tool_use_failure', 'tool_use_end', 'agent_stop'],
   working: ['session_start', 'prompt_submit', 'tool_use_start'],
   ended: ['session_start', 'prompt_submit', 'agent_stop', 'session_end'],
+  idle: ['session_start'],
 };
 
 let cluster: TestCluster;
@@ -216,7 +217,7 @@ describe('sessions and timelines', () => {
     }
     assert.deepEqual(
       [...new Set(sessions.map((s) => s.status))],
-      ['needs_approval', 'failed', 'your_turn', 'working', 'ended'],
+      ['needs_approval', 'failed', 'your_turn', 'idle', 'working', 'ended'],
     );
   });
 
@@ -295,7 +296,7 @@ describe('sessions and timelines', () => {
     }
     const failed = [...created.values()].find((c) => c.status === 'your_turn')?.events ?? [];
     const body = (await get(`/v1/sessions/${failed[0]?.session_ref}/events`)).json<EventList>();
-    assert.deepEqual(body.events.map((e) => e.status_after), ['your_turn', 'working', 'working', 'working', 'working', 'your_turn'], 'a tool failure stays Working');
+    assert.deepEqual(body.events.map((e) => e.status_after), ['idle', 'working', 'working', 'working', 'working', 'your_turn'], 'a tool failure stays Working');
   });
 
   it('pages through a timeline exactly once', async () => {
@@ -345,7 +346,7 @@ describe('input validation', () => {
   });
 
   it('accepts a well-formed cursor past the end as an empty page', async () => {
-    const cursor = Buffer.from(`5|1970-01-01T00:00:00.000Z|${'f'.repeat(64)}`).toString('base64url');
+    const cursor = Buffer.from(`6|1970-01-01T00:00:00.000Z|${'f'.repeat(64)}`).toString('base64url');
     assert.deepEqual((await get(`/v1/sessions?cursor=${cursor}`)).json(), { sessions: [], next_cursor: null });
   });
 

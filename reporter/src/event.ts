@@ -42,6 +42,16 @@ export const EVENT_TYPES = [
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 
+/**
+ * Level 1 activity categories (D-045): what kind of tool an event concerns, mapped on the reporter from the tool's
+ * name by a fixed table (`providers/activity.ts`). The tool name itself is never sent. `other` covers every tool not
+ * in the table, including MCP and custom tools.
+ */
+export const ACTIVITIES = ['read', 'search', 'edit', 'create', 'command', 'web', 'delegate', 'other'] as const;
+export type Activity = (typeof ACTIVITIES)[number];
+/** The only events that may carry an activity. */
+export const ACTIVITY_EVENT_TYPES: readonly EventType[] = ['tool_use_start', 'tool_use_end', 'tool_use_failure', 'permission_request'];
+
 export interface NormalizedEvent {
   /** Always `SCHEMA_VERSION`. */
   readonly schema_version: typeof SCHEMA_VERSION | typeof LABELLED_SCHEMA_VERSION;
@@ -60,6 +70,8 @@ export interface NormalizedEvent {
   readonly repository?: string;
   /** Version 2 only, and only if chosen: the current branch. */
   readonly branch?: string;
+  /** Any version, tool and permission events only (D-045): the category of the tool. */
+  readonly activity?: Activity;
 }
 
 /** The fields every normalized event has: all of version 1. With `LABEL_FIELDS` the complete, closed set. */
@@ -72,7 +84,9 @@ export const EVENT_FIELDS = [
   'observed_at',
 ] as const;
 export const LABEL_FIELDS = ['repository', 'branch'] as const;
-export type EventField = (typeof EVENT_FIELDS)[number] | (typeof LABEL_FIELDS)[number];
+/** Optional in every version. */
+export const OPTIONAL_FIELDS = ['activity'] as const;
+export type EventField = (typeof EVENT_FIELDS)[number] | (typeof LABEL_FIELDS)[number] | (typeof OPTIONAL_FIELDS)[number];
 
 // Compile-time check that the field lists and NormalizedEvent list exactly the same fields.
 type Exact<A, B> = [A] extends [B] ? ([B] extends [A] ? true : false) : false;

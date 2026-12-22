@@ -1,0 +1,153 @@
+/**
+ * Level 1 dashboard behaviour (D-045 to D-049): views, grouping, activity wording, session names, devices and
+ * the unmonitored count. Uses the fixture API, whose data the server's own code derives.
+ */
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it } from 'vitest';
+
+import type { DeviceHealth, SessionView, StatusApi } from './api/types.ts';
+import { App } from './App.tsx';
+import { createFixtureApi, type FixtureData } from './fixtures/fixture-api.ts';
+import responses from './fixtures/responses.json';
+import { describeActivity, describeEvent, sessionTitle } from './format.ts';
+import { liveGroups, overviewCounts, unmonitored } from './views.ts';
+
+const data = responses as FixtureData;
+const NOW = Date.parse(data.reference_time);
+const now = () => NOW;
+const api = () => createFixtureApi({ now });
+const show = (options: { api?: StatusApi; view?: 'overview' | 'live' | 'history' | 'devices' | 'settings' } = {}) =>
+  render(<App api={options.api ?? api()} now={now} tickMs={0} refreshMs={0} initialView={options.view ?? 'overview'} />);
+
+afterEach(cleanup);
+
+const base = data.sessions[0] as SessionView;
+const at = (secondsAgo: number) => new Date(NOW - secondsAgo * 1000).toISOString();
+const make = (over: Partial<SessionView>): SessionView => ({ ...base, last_event_at: at(5), last_seen_at: at(5), ...over });
+
+describe('activity wording', () => {
+  it('says only what the status, event type and category show', () => {
+    expect(describeActivity({ status: 'idle', last_event_type: 'session_start', last_activity: null })).toBe('Waiting for your first instruction');
+    expect(describeActivity({ status: 'working', last_event_type: 'tool_use_start', last_activity: 'edit' })).toBe('Editing files');
+    expect(describeActivity({ status: 'working', last_event_type: 'tool_use_start', last_activity: 'command' })).toBe('Running a terminal command');
+    expect(describeActivity({ status: 'working', last_event_type: 'tool_use_end', last_activity: 'read' })).toBe('Working; last: reading files');
+    expect(describeActivity({ status: 'working', last_event_type: 'prompt_submit', last_activity: 'read' })).toBe('Working on your instruction');
+    expect(describeActivity({ status: 'working', last_event_type: 'tool_use_start', last_activity: null })).toBe('Working');
+    expect(describeActivity({ status: 'needs_approval', last_event_type: 'permission_request', last_activity: 'create' })).toBe('Waiting for permission: writing a file');
+    expect(describeActivity({ status: 'your_turn', last_event_type: 'agent_stop', last_activity: 'edit' })).toBe('Finished responding; waiting for you');
+    expect(describeActivity({ status: 'lost_contact', last_event_type: 'tool_use_start', last_activity: 'edit' })).toMatch(/unknown/);
+    expect(describeEvent({ event_type: 'tool_use_failure', activity: 'command' })).toBe('Failed while running a terminal command');
+    expect(describeEvent({ event_type: 'agent_stop', activity: null })).toBe('Finished responding');
+  });
+
+  it('titles a session by its name, else its folder label, else provider and short reference', () => {
+    expect(sessionTitle({ ...base, name: 'Mine', repository: 'Repo' })).toBe('Mine');
+    expect(sessionTitle({ ...base, name: null, repository: 'Repo' })).toBe('Repo');
+    expect(sessionTitle({ ...base, name: null, repository: null, provider: 'codex' })).toBe(`Codex session ${base.session_ref.slice(0, 6)}`);
+  });
+});
+
+describe('grouping and counters', () => {
+  it('puts every open session in exactly one live group, and only recent ended ones', () => {
+    const sessions = [
+      make({ session_ref: 'a', status: 'needs_approval' }),
+      make({ session_ref: 'b', status: 'failed' }),
+      make({ session_ref: 'c', status: 'working' }),
+      make({ session_ref: 'd', status: 'working', last_event_at: at(700) }),
+      make({ session_ref: 'e', status: 'idle' }),
+      make({ session_ref: 'f', status: 'your_turn' }),
+      make({ session_ref: 'g', status: 'lost_contact' }),
+      make({ session_ref: 'h', status: 'ended', last_event_at: at(3600) }),
+      make({ session_ref: 'i', status: 'ended', last_event_at: at(90_000) }),
+    ];
+    const g = liveGroups(sessions, NOW);
+    const refs = (list: readonly SessionView[]) => list.map((s) => s.session_ref);
+    expect([refs(g.attention), refs(g.working), refs(g.waiting), refs(g.uncertain), refs(g.ended)]).toEqual([['a', 'b'], ['c'], ['e', 'f'], ['d', 'g'], ['h']]);
+    const counts = overviewCounts(sessions, [], NOW);
+    expect(counts).toEqual({ detected: undefined, monitored: 6, working: 2, waiting: 2, approval: 1, troubled: 2, recentlyEnded: 1 });
+  });
+
+  it('counts unmonitored agents per device and provider from fresh counts only', () => {
+    const device = (over: Partial<DeviceHealth>): DeviceHealth => ({
+      reporter_id: 'r',
+      device: 'laptop',
+      last_seen_at: at(5),
+      claude_code_processes: 3,
+      codex_processes: 1,
+      processes_at: at(30),
+      claude_code_monitored: 1,
+      codex_monitored: 1,
+      ...over,
+    });
+    expect(unmonitored([device({})], NOW)).toEqual([{ reporterId: 'r', device: 'laptop', provider: 'claude-code', count: 2 }]);
+    expect(unmonitored([device({ processes_at: at(400) })], NOW)).toEqual([]);
+    expect(unmonitored([device({ claude_code_processes: 0, claude_code_monitored: 2 })], NOW)).toEqual([]);
+    expect(overviewCounts([], [device({})], NOW).detected).toBe(4);
+    expect(overviewCounts([], [device({ processes_at: null, claude_code_processes: null, codex_processes: null })], NOW).detected).toBeUndefined();
+  });
+});
+
+describe('views', () => {
+  it('opens on the Overview with defined counters, and switches views from the sidebar', async () => {
+    show();
+    await screen.findByRole('heading', { name: 'Overview' });
+    // Fixture device: 9 + 1 processes counted.
+    await waitFor(() => expect(screen.getByTestId('overview-detected').textContent).toBe('10'));
+    expect(screen.getByTestId('overview-approval').textContent).toBe(String(data.sessions.filter((s) => s.status === 'needs_approval').length));
+    expect(screen.getByText(/monitored or not/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Devices and connections' }));
+    await screen.findByRole('heading', { name: 'Devices and connections' });
+    expect(screen.getByRole('button', { name: 'Devices and connections' }).getAttribute('aria-current')).toBe('page');
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    expect(screen.getByText(/Never prompts, responses, commands/)).toBeTruthy();
+  });
+
+  it('groups live agents, shows the idle and codex sessions, and the unmonitored count', async () => {
+    show({ view: 'live' });
+    const waiting = await screen.findByRole('region', { name: 'Idle or awaiting input' });
+    expect(within(waiting).getAllByText('Waiting for your first instruction').length).toBe(1);
+    const working = screen.getByRole('region', { name: 'Working now' });
+    expect(within(working).getAllByText('Codex').length).toBeGreaterThan(0);
+    const unmonitoredRegion = screen.getByRole('region', { name: 'Detected but unmonitored' });
+    await waitFor(() => expect(within(unmonitoredRegion).getByText('1 Claude Code process not monitored')).toBeTruthy());
+    fireEvent.change(screen.getByLabelText('Provider'), { target: { value: 'codex' } });
+    expect(within(screen.getByRole('region', { name: 'Working now' })).queryAllByText('Claude Code')).toHaveLength(0);
+    expect(within(screen.getByRole('region', { name: 'Detected but unmonitored' })).queryByText(/not monitored/)).toBeNull();
+  });
+
+  it('shows the named session by its name, and lets the owner rename it', async () => {
+    show({ view: 'history' });
+    const card = await screen.findByText('Billing service refactor');
+    fireEvent.click(card.closest('button') as HTMLElement);
+    const details = await screen.findByRole('complementary', { name: 'Session details' });
+    fireEvent.click(await within(details).findByRole('button', { name: 'Rename' }));
+    fireEvent.change(within(details).getByLabelText(/Your name for this session/), { target: { value: '  Payments  ' } });
+    fireEvent.click(within(details).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(within(details).getByText('Payments')).toBeTruthy());
+  });
+
+  it('shows activity categories in the timeline', async () => {
+    show({ view: 'history' });
+    const card = await screen.findByText('Billing service refactor');
+    fireEvent.click(card.closest('button') as HTMLElement);
+    const details = await screen.findByRole('complementary', { name: 'Session details' });
+    await waitFor(() => expect(within(details).getAllByText(/^(Started|Finished) (reading files|searching the codebase|editing files|running a terminal command|writing a file|using the web|using a tool|delegating to a sub-agent)$/).length).toBeGreaterThan(0));
+  });
+
+  it('offers no name editor on a teammate’s session', async () => {
+    const fixture = api();
+    const theirs: StatusApi = {
+      ...fixture,
+      getSession: async (ref) => {
+        const r = await fixture.getSession(ref);
+        return r.ok ? { ok: true, data: { session: { ...r.data.session, mine: false, name: null, last_activity: null } } } : r;
+      },
+    };
+    show({ api: theirs, view: 'history' });
+    const cards = await screen.findAllByRole('button', { name: /^Session / });
+    fireEvent.click(cards[0] as HTMLElement);
+    const details = await screen.findByRole('complementary', { name: 'Session details' });
+    await within(details).findByText('Provider');
+    expect(within(details).queryByRole('button', { name: /Rename|Name it/ })).toBeNull();
+  });
+});

@@ -311,3 +311,29 @@ describe('schema field set', () => {
     assert.equal(new Set(EVENT_TYPES).size, 9);
   });
 });
+
+describe('activity category (Level 1, D-045)', () => {
+  it('accepts a known category on tool and permission events only, and keeps it', () => {
+    for (const event_type of ['tool_use_start', 'tool_use_end', 'tool_use_failure', 'permission_request']) {
+      const result = validateEvent({ ...VALID, event_type, activity: 'edit' });
+      assert.equal(result.ok, true, event_type);
+      assert.equal(result.ok ? result.event.activity : undefined, 'edit');
+    }
+    const plain = validateEvent({ ...VALID, event_type: 'tool_use_start' });
+    assert.equal(plain.ok && !('activity' in plain.event), true);
+  });
+
+  it('rejects an unknown category, a tool name, or a category on another event type', () => {
+    for (const [event_type, activity] of [
+      ['tool_use_start', 'Bash'],
+      ['tool_use_start', 'testing'],
+      ['tool_use_start', ''],
+      ['tool_use_start', 1],
+      ['tool_use_start', null],
+      ['session_start', 'read'],
+      ['prompt_submit', 'command'],
+    ] as const) {
+      assert.deepEqual(errorsOf(validateEvent({ ...VALID, event_type, activity })), [{ code: 'invalid_value', field: 'activity' }], `${event_type} ${String(activity)}`);
+    }
+  });
+});

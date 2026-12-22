@@ -7,7 +7,7 @@
 
 import { useEffect, useState } from 'react';
 
-import type { ContactGap, ApiErrorCode, ApiResult, EventType, Provider, SessionView, StatusApi, TimelineEvent } from './api/types.ts';
+import type { ContactGap, ApiErrorCode, DeviceHealth, ApiResult, EventType, Provider, SessionView, StatusApi, TimelineEvent } from './api/types.ts';
 
 /** At most this many sessions are loaded (5 pages of the API's maximum page size). */
 export const MAX_SESSIONS = 1000;
@@ -141,4 +141,19 @@ export function useNow(now: () => number, intervalMs: number): number {
     return () => clearInterval(timer);
   }, [now, intervalMs]);
   return time;
+}
+
+/** The reader's own devices (D-048), refreshed every 10 s (heartbeats come every 30 s, counts every 60 s). */
+export function useDevices(api: StatusApi, refreshMs: number = REFRESH_MS): Loadable<readonly DeviceHealth[]> {
+  const [value, setValue] = useState<Loadable<readonly DeviceHealth[]>>({ state: 'loading' });
+  usePolling(
+    async (isCurrent) => {
+      const result = await api.listDevices();
+      if (!isCurrent()) return;
+      setValue(result.ok ? { state: 'ready', value: result.data.devices, updatedAt: Date.now() } : { state: 'failed', failure: failureOf(result) });
+    },
+    refreshMs === 0 ? 0 : Math.max(refreshMs, 10_000),
+    [api, refreshMs],
+  );
+  return value;
 }

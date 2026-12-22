@@ -2,7 +2,7 @@ import { useState } from 'react';
 
 import { EVENT_TYPES, type EventType, type SessionStatus, type StatusApi } from '../api/types.ts';
 import { useSessionDetail, type Failure } from '../data.ts';
-import { elapsedSince, EVENT_LABEL, formatClock, formatDate, formatDateTime, contactMarkers, type ContactMarker, formatDuration, NOTE_LABEL, PROVIDER_LABEL, receiptDelay, SILENCE_MS, zoneLabel, STATUS_DESCRIPTION, STATUS_LABEL, STATUS_TONE, UNCONFIRMED_TEXT, unconfirmedFor } from '../format.ts';
+import { describeActivity, describeEvent, elapsedSince, EVENT_LABEL, formatClock, formatDate, formatDateTime, contactMarkers, type ContactMarker, formatDuration, NOTE_LABEL, PROVIDER_LABEL, receiptDelay, SILENCE_MS, zoneLabel, STATUS_DESCRIPTION, STATUS_LABEL, STATUS_TONE, UNCONFIRMED_TEXT, unconfirmedFor } from '../format.ts';
 import { FailureNotice, Notice } from './Notice.tsx';
 import { StatusDot, StatusLabel } from './StatusDot.tsx';
 
@@ -49,7 +49,9 @@ export function SessionDetails({
         {value.state === 'failed' && <FailureNotice failure={value.failure} />}
         {value.state === 'ready' && (
           <>
+            {value.value.session.mine && <NameEditor key={value.value.session.name ?? ''} api={api} sessionRef={sessionRef} name={value.value.session.name} />}
             <StatusLabel status={value.value.session.status} />
+            <p className="mt-1 text-sm text-zinc-200">{describeActivity(value.value.session)}</p>
             <p className="mt-1 text-sm text-zinc-500">{STATUS_DESCRIPTION[value.value.session.status]}</p>
             {(() => {
               const silent = unconfirmedFor(value.value.session, now);
@@ -143,7 +145,7 @@ export function SessionDetails({
                       {formatClock(event.observed_at)}
                     </time>
                     <span className="text-zinc-300">
-                      {EVENT_LABEL[event.event_type]}
+                      {describeEvent(event)}
                       {late !== undefined && <span className="ml-2 text-xs text-zinc-500">received {formatDuration(late)} later</span>}
                       {event.note !== null && (
                         <span className="block text-xs text-amber-300/80" data-testid="timeline-note">
@@ -198,5 +200,70 @@ function ContactLine({ marker }: { readonly marker: ContactMarker }) {
       </time>
       <span>{marker.text}</span>
     </div>
+  );
+}
+
+/** The owner's own name for the session (D-047): at most 60 characters, saved on the server; empty removes it. */
+function NameEditor({ api, sessionRef, name }: { api: StatusApi; sessionRef: string; name: string | null }) {
+  const [editing, setEditing] = useState(false);
+  const [text, setText] = useState(name ?? '');
+  const [saved, setSaved] = useState(name);
+  const [error, setError] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  if (!editing) {
+    return (
+      <div className="mb-3 flex items-center gap-2">
+        <span className={`truncate text-base font-semibold ${saved === null ? 'text-zinc-500' : 'text-zinc-50'}`}>{saved ?? 'Unnamed session'}</span>
+        <button type="button" onClick={() => setEditing(true)} className="rounded px-1.5 py-0.5 text-xs text-cyan-200 hover:bg-zinc-800">
+          {saved === null ? 'Name it' : 'Rename'}
+        </button>
+      </div>
+    );
+  }
+  const save = async () => {
+    setBusy(true);
+    const result = await api.setSessionName(sessionRef, text);
+    setBusy(false);
+    if (result.ok) {
+      setSaved(result.data.name);
+      setEditing(false);
+      setError(undefined);
+    } else {
+      setError(result.kind === 'disconnected' ? 'Not saved: the server is not reachable.' : result.code === 'malformed_request' ? 'Not saved: use up to 60 characters, without control characters.' : 'Not saved.');
+    }
+  };
+  return (
+    <form
+      className="mb-3 space-y-1"
+      onSubmit={(e) => {
+        e.preventDefault();
+        void save();
+      }}
+    >
+      <label className="block text-xs text-zinc-500" htmlFor="session-name">
+        Your name for this session (only you see it)
+      </label>
+      <div className="flex gap-2">
+        <input
+          id="session-name"
+          value={text}
+          maxLength={60}
+          autoFocus
+          onChange={(e) => setText(e.target.value)}
+          className="min-w-0 flex-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-100"
+        />
+        <button type="submit" disabled={busy} className="rounded-md bg-cyan-400/15 px-2.5 py-1 text-sm text-cyan-100 ring-1 ring-cyan-300/30 ring-inset hover:bg-cyan-400/25">
+          Save
+        </button>
+        <button type="button" onClick={() => setEditing(false)} className="rounded-md px-2 py-1 text-sm text-zinc-400 hover:bg-zinc-800">
+          Cancel
+        </button>
+      </div>
+      {error !== undefined && (
+        <p role="alert" className="text-xs text-red-300">
+          {error}
+        </p>
+      )}
+    </form>
   );
 }

@@ -42,7 +42,7 @@ afterEach(cleanup);
 describe('modes', () => {
   it('shows the dashboard without sign-in in development mode', async () => {
     show(fakeAuth({ mode: 'development' }));
-    await screen.findByRole('heading', { name: 'Sessions' });
+    await screen.findByRole('heading', { name: 'Overview' });
     expect(screen.queryByRole('button', { name: 'Sign out' })).toBeNull();
   });
 
@@ -74,6 +74,8 @@ describe('modes', () => {
       listSessions: async () => ({ ok: false, kind: 'error', status: 401, code: 'unauthorized' }),
       getSession: async () => ({ ok: false, kind: 'error', status: 401, code: 'unauthorized' }),
       listEvents: async () => ({ ok: false, kind: 'error', status: 401, code: 'unauthorized' }),
+      listDevices: async () => ({ ok: false, kind: 'error', status: 401, code: 'unauthorized' }),
+      setSessionName: async () => ({ ok: false, kind: 'error', status: 401, code: 'unauthorized' }),
     };
     show(fakeAuth({ mode: 'signed_in', account: ACCOUNT }), { api });
     await screen.findByRole('form', { name: 'Sign in' });
@@ -147,7 +149,7 @@ describe('sharing', () => {
       },
     };
     show(fakeAuth({ mode: 'signed_in', account: ACCOUNT }), { api });
-    expect((await screen.findByText('Grace', { selector: 'div' })).textContent).toBe('Grace · desktop');
+    await waitFor(() => expect([...document.querySelectorAll('button[aria-label^="Session"]')].some((b) => b.textContent?.includes('Grace · desktop'))).toBe(true));
   });
 });
 

@@ -6,8 +6,10 @@ import { FailureNotice, Notice } from './components/Notice.tsx';
 import { Overview } from './components/Overview.tsx';
 import { SessionCard } from './components/SessionCard.tsx';
 import { SessionDetails } from './components/SessionDetails.tsx';
-import { Sidebar } from './components/Sidebar.tsx';
-import { MAX_SESSIONS, REFRESH_MS, useNow, useSessions } from './data.ts';
+import { Sidebar, VIEW_LABEL, type View } from './components/Sidebar.tsx';
+import { DevicesView, LiveView, OverviewView, SettingsView } from './components/Views.tsx';
+import { MAX_SESSIONS, REFRESH_MS, useDevices, useNow, useSessions } from './data.ts';
+import { PROVIDER_LABEL } from './format.ts';
 import { STATUS_ORDER } from './format.ts';
 
 /** Ended sessions shown before "Show all". */
@@ -22,9 +24,24 @@ export interface AppProps {
   readonly refreshMs?: number;
   /** Team mode: the signed-in account's bar (name, teams, sign out, invitations). */
   readonly account?: React.ReactNode;
+  /** The view shown first (default Overview). */
+  readonly initialView?: View;
 }
 
-export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS, account }: AppProps) {
+const VIEW_INTRO: Readonly<Record<View, string>> = {
+  overview: 'What your agents are doing, from observed events only.',
+  live: 'Every open agent, grouped by what it needs. Read-only.',
+  history: 'All sessions, running and ended, with search and filters.',
+  devices: 'Your reporters, their contact with the server, and the agents counted on each device.',
+  settings: 'Your account and what A2A records.',
+};
+
+export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS, account, initialView = 'overview' }: AppProps) {
+  const [view, setView] = useState<View>(initialView);
+  const [liveProvider, setLiveProvider] = useState<Provider | undefined>();
+  const [liveDevice, setLiveDevice] = useState<string | undefined>();
+  const [livePerson, setLivePerson] = useState<string | undefined>();
+  const [liveProject, setLiveProject] = useState<string | undefined>();
   const [provider, setProvider] = useState<Provider | undefined>();
   const [status, setStatus] = useState<SessionStatus | undefined>();
   const [search, setSearch] = useState('');
@@ -33,7 +50,10 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
   const [repository, setRepository] = useState<string | undefined>();
   const [selected, setSelected] = useState<string | undefined>();
   const ref = refSearch(search).ref;
-  const sessions = useSessions(api, { provider, ref, activeWithinMs }, refreshMs, now);
+  // Server-side filters belong to the history view; the other views read every session.
+  const history = view === 'history';
+  const sessions = useSessions(api, history ? { provider, ref, activeWithinMs } : {}, refreshMs, now);
+  const devices = useDevices(api, refreshMs);
   /** Filters applied before counting: an empty answer then means "no match", not "no sessions". */
   const filtered = provider !== undefined || ref !== undefined || activeWithinMs !== undefined || owner !== undefined || repository !== undefined;
   const clearFilters = () => {
@@ -73,17 +93,33 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
 
   return (
     <div className="flex h-screen min-w-[1100px] overflow-hidden">
-      <Sidebar sessions={sessions} />
+      <Sidebar sessions={sessions} devices={devices} view={view} onView={(v) => { setView(v); }} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} />
       <main id="sessions" className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-start justify-between gap-4 border-b border-zinc-800 px-6 py-4">
           <div>
-            <h1 className="text-lg font-semibold text-zinc-100">Sessions</h1>
-            <p className="text-sm text-zinc-500">Agent status derived from hook lifecycle events. Read-only.</p>
+            <h1 className="text-lg font-semibold tracking-tight text-zinc-50">{history ? 'Sessions' : VIEW_LABEL[view]}</h1>
+            <p className="text-sm text-zinc-500">{VIEW_INTRO[view]}</p>
           </div>
-          {account}
+          {view !== 'settings' && account}
         </header>
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+            {view === 'overview' && <OverviewView sessions={sessions} devices={devices} now={time} selected={selected} onSelect={setSelected} />}
+            {view === 'live' && (
+              <>
+                <div role="group" aria-label="Live filters" className="flex flex-wrap items-center gap-3 text-sm">
+                  <LiveSelect label="Provider" value={liveProvider} options={(['claude-code', 'codex'] as const).map((p) => [p, PROVIDER_LABEL[p]])} onChange={(v) => setLiveProvider(v as Provider | undefined)} all="All providers" />
+                  <LiveSelect label="Device" value={liveDevice} options={choices(loaded, (s) => s.device)} onChange={setLiveDevice} all="All devices" />
+                  <LiveSelect label="Person" value={livePerson} options={choices(loaded, (s) => s.owner)} onChange={setLivePerson} all="Everyone" />
+                  <LiveSelect label="Project" value={liveProject} options={choices(loaded, (s) => s.repository)} onChange={setLiveProject} all="All projects" />
+                </div>
+                <LiveView sessions={sessions} devices={devices} filters={{ provider: liveProvider, device: liveDevice, person: livePerson, project: liveProject }} now={time} selected={selected} onSelect={setSelected} />
+              </>
+            )}
+            {view === 'devices' && <DevicesView devices={devices} now={time} />}
+            {view === 'settings' && <SettingsView account={account} />}
+            {history && (
+            <>
             <Overview counts={counts} selected={status} onSelect={setStatus} />
             <Filters
               provider={provider}
@@ -146,10 +182,34 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
                 </>
               )}
             </section>
+            </>
+            )}
           </div>
           {selected !== undefined && <SessionDetails key={selected} api={api} sessionRef={selected} now={time} refreshMs={refreshMs} listFailure={sessions.state === 'failed' ? sessions.failure : undefined} onClose={() => setSelected(undefined)} />}
         </div>
       </main>
     </div>
+  );
+}
+
+/** Distinct non-null values of a field among loaded sessions, sorted, as select options. */
+function choices(sessions: readonly SessionView[] | undefined, field: (s: SessionView) => string | null): [string, string][] {
+  return [...new Set((sessions ?? []).flatMap((s) => { const v = field(s); return v === null ? [] : [v]; }))].sort((a, b) => a.localeCompare(b)).map((v) => [v, v]);
+}
+
+function LiveSelect({ label, value, options, onChange, all }: { label: string; value: string | undefined; options: readonly [string, string][]; onChange: (value: string | undefined) => void; all: string }) {
+  if (options.length === 0 && value === undefined) return null;
+  return (
+    <label className="flex items-center gap-2 text-zinc-400">
+      {label}
+      <select value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)} className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-200">
+        <option value="">{all}</option>
+        {options.map(([v, text]) => (
+          <option key={v} value={v}>
+            {text}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }

@@ -6,7 +6,7 @@
  * `src/fixtures/contract.test.ts` checks the fixtures against the server's own code.
  */
 
-export const SESSION_STATUSES = ['working', 'needs_approval', 'your_turn', 'failed', 'lost_contact', 'ended'] as const;
+export const SESSION_STATUSES = ['idle', 'working', 'needs_approval', 'your_turn', 'failed', 'lost_contact', 'ended'] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
 export const PROVIDERS = ['claude-code', 'codex'] as const;
@@ -24,6 +24,10 @@ export const EVENT_TYPES = [
   'agent_turn_failure',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
+
+/** Level 1 activity categories (D-045), mapped from tool names on the reporter. */
+export const ACTIVITIES = ['read', 'search', 'edit', 'create', 'command', 'web', 'delegate', 'other'] as const;
+export type Activity = (typeof ACTIVITIES)[number];
 
 export interface SessionView {
   readonly session_ref: string;
@@ -46,6 +50,12 @@ export interface SessionView {
   /** The names the owner chose to share for the folder and its current branch (D-040), or null. */
   readonly repository: string | null;
   readonly branch: string | null;
+  /** The signed-in user owns the session (always true in development mode); the Level 1 fields below are theirs only (D-047). */
+  readonly mine: boolean;
+  /** Category of the newest tool or permission event with one; null when none or not the owner. */
+  readonly last_activity: Activity | null;
+  /** The name the owner gave the session; null when unnamed or not the owner. */
+  readonly name: string | null;
 }
 
 export interface SessionList {
@@ -60,6 +70,8 @@ export interface SessionDetail {
 export interface TimelineEvent {
   readonly event_id: string;
   readonly event_type: EventType;
+  /** Activity category (owner only), or null. */
+  readonly activity: Activity | null;
   /** When the agent's hook observed the event (reporter clock, UTC). */
   readonly observed_at: string;
   /** When the server stored it (server clock, UTC). */
@@ -83,6 +95,22 @@ export interface EventList {
   readonly events: readonly TimelineEvent[];
   readonly next_cursor: string | null;
   readonly contact_gaps: readonly ContactGap[];
+}
+
+/** One of the reader's own devices (D-048): last contact, agent processes counted there, monitored live sessions. */
+export interface DeviceHealth {
+  readonly reporter_id: string;
+  readonly device: string | null;
+  readonly last_seen_at: string | null;
+  readonly claude_code_processes: number | null;
+  readonly codex_processes: number | null;
+  readonly processes_at: string | null;
+  readonly claude_code_monitored: number;
+  readonly codex_monitored: number;
+}
+
+export interface DeviceList {
+  readonly devices: readonly DeviceHealth[];
 }
 
 /** Fixed error codes the status API answers with (`{ "error": code }`). */
@@ -120,4 +148,7 @@ export interface StatusApi {
   listSessions(query: SessionQuery): Promise<ApiResult<SessionList>>;
   getSession(sessionRef: string): Promise<ApiResult<SessionDetail>>;
   listEvents(sessionRef: string, cursor?: string, eventType?: EventType): Promise<ApiResult<EventList>>;
+  listDevices(): Promise<ApiResult<DeviceList>>;
+  /** Sets (or with an empty string removes) the owner's name for a session. */
+  setSessionName(sessionRef: string, name: string): Promise<ApiResult<{ readonly name: string | null }>>;
 }

@@ -5,7 +5,7 @@
  * API code (`npm run fixtures`; checked by `contract.test.ts`).
  */
 
-import type { EventType, Provider } from '../api/types.ts';
+import type { Activity, DeviceHealth, EventType, Provider } from '../api/types.ts';
 
 export interface FixtureEvent {
   readonly schema_version: 1;
@@ -14,6 +14,8 @@ export interface FixtureEvent {
   readonly session_ref: string;
   readonly event_type: EventType;
   readonly observed_at: string;
+  /** Level 1 activity category of tool and permission events (D-045). */
+  readonly activity?: Activity;
   /** Server receipt time: 0.3 s after `observed_at` unless a step gives a delay. */
   readonly received_at: string;
 }
@@ -50,19 +52,29 @@ function uuid(random: () => number): string {
 const reference = Date.parse(REFERENCE_TIME);
 
 /** One session: `steps` are [seconds before REFERENCE_TIME, event type, optional receipt delay in seconds]. */
-function session(seed: number, steps: readonly (readonly [number, EventType, number?])[]): FixtureEvent[] {
+function session(seed: number, steps: readonly (readonly [number, EventType, number?])[], provider: Provider = 'claude-code'): FixtureEvent[] {
   const random = generator(seed);
   const ref = hex(random, 64);
-  return steps.map(([secondsBefore, type, delay = 0.3]) => ({
-    schema_version: 1,
-    event_id: uuid(random),
-    provider: 'claude-code',
-    session_ref: ref,
-    event_type: type,
-    observed_at: new Date(reference - secondsBefore * 1000).toISOString(),
-    received_at: new Date(reference - (secondsBefore - delay) * 1000).toISOString(),
-  }));
+  let tool = 0;
+  let activity: Activity = 'read';
+  return steps.map(([secondsBefore, type, delay = 0.3]) => {
+    // Tool calls cycle through categories; a call's end, failure or permission request shares its start's category.
+    if (type === 'tool_use_start') activity = CYCLE[(seed + tool++) % CYCLE.length] ?? 'other';
+    const tooled = type === 'tool_use_start' || type === 'tool_use_end' || type === 'tool_use_failure' || type === 'permission_request';
+    return {
+      schema_version: 1,
+      event_id: uuid(random),
+      provider,
+      session_ref: ref,
+      event_type: type,
+      observed_at: new Date(reference - secondsBefore * 1000).toISOString(),
+      ...(tooled ? { activity } : {}),
+      received_at: new Date(reference - (secondsBefore - delay) * 1000).toISOString(),
+    };
+  });
 }
+
+const CYCLE: readonly Activity[] = ['read', 'search', 'edit', 'command', 'create', 'read', 'web', 'edit', 'other', 'delegate'];
 
 /** `count` tool calls, each a start and an end `gap` seconds apart, from `from` seconds before now. */
 function tools(from: number, count: number, gap = 6): (readonly [number, EventType])[] {
@@ -115,6 +127,18 @@ export const FIXTURE_EVENTS: readonly FixtureEvent[] = [
   ...session(111, [[55000, 'session_start'], [54990, 'prompt_submit'], ...tools(54980, 2), [54300, 'agent_stop', 75], [54000, 'session_end'], [53950, 'tool_use_end']]),
   // Your turn with history notes: a late tool event after the turn ended, then a turn whose prompt was not observed.
   ...session(112, [[700, 'session_start'], [690, 'prompt_submit'], [600, 'agent_stop'], [595, 'tool_use_end'], [500, 'agent_stop']]),
+  // Idle (Level 1): open, no instruction yet.
+  ...session(114, [[120, 'session_start']]),
+  // Codex, working: running a command.
+  ...session(115, [[400, 'session_start'], [390, 'prompt_submit'], ...tools(380, 2), [40, 'tool_use_start']], 'codex'),
+];
+
+/** Names the fixture user gave sessions (D-047): the long-running working one. */
+export const FIXTURE_NAMES: ReadonlyMap<string, string> = new Map([[FIXTURE_EVENTS.find((e) => e.observed_at === new Date(reference - 2_100_000).toISOString())?.session_ref ?? '', 'Billing service refactor']]);
+
+/** One device of the fixture user: 5 Claude Code processes counted, 1 Codex (D-048). */
+export const FIXTURE_DEVICES: readonly DeviceHealth[] = [
+  { reporter_id: '0b9d5f4e-2c7a-4e1b-9a3f-6d8c1e2f3a4b', device: null, last_seen_at: new Date(reference - 10_000).toISOString(), claude_code_processes: 9, codex_processes: 1, processes_at: new Date(reference - 25_000).toISOString(), claude_code_monitored: 8, codex_monitored: 1 },
 ];
 
 const at = (secondsBefore: number) => new Date(reference - secondsBefore * 1000).toISOString();

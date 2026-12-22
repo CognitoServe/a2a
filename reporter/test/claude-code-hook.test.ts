@@ -133,14 +133,9 @@ describe('valid hook payloads', () => {
     it(`normalizes ${hookEventName} to ${eventType}`, () => {
       const result = normalize(JSON.stringify(payload(hookEventName)));
       assert.ok(result.ok);
-      assert.deepEqual(Object.keys(result.event), [
-        'schema_version',
-        'event_id',
-        'provider',
-        'session_ref',
-        'event_type',
-        'observed_at',
-      ]);
+      const tool = ['tool_use_start', 'tool_use_end', 'tool_use_failure', 'permission_request'].includes(eventType);
+      assert.deepEqual(Object.keys(result.event), ['schema_version', 'event_id', 'provider', 'session_ref', 'event_type', 'observed_at', ...(tool ? ['activity'] : [])]);
+      if (tool) assert.equal(result.event.activity, { PreToolUse: 'command', PostToolUse: 'read', PostToolUseFailure: 'command', PermissionRequest: 'create' }[hookEventName]);
       assert.equal(result.event.schema_version, 1);
       assert.equal(result.event.provider, 'claude-code');
       assert.equal(result.event.event_type, eventType);
@@ -380,7 +375,20 @@ describe('extractClaudeCodeMetadata', () => {
   it('returns only the allow-listed metadata', () => {
     const result = extractClaudeCodeMetadata(payload('PostToolUse'));
     assert.ok(result.ok);
-    assert.deepEqual(Object.keys(result.metadata).sort(), ['hookEventName', 'sessionId']);
+    assert.deepEqual(Object.keys(result.metadata).sort(), ['activity', 'hookEventName', 'sessionId']);
+  });
+
+  it('keeps only a category from the tool name, never the name (D-045)', () => {
+    const cases: [unknown, string | undefined][] = [['Read', 'read'], ['Grep', 'search'], ['Edit', 'edit'], ['apply_patch', 'edit'], ['Write', 'create'], ['Bash', 'command'], ['WebFetch', 'web'], ['Task', 'delegate'], ['mcp__secret_server__leak', 'other'], ['toString', 'other'], ['__proto__', 'other'], ['', undefined], [42, undefined], ['x'.repeat(201), undefined]];
+    for (const [tool_name, activity] of cases) {
+      const result = normalize(JSON.stringify(payload('PreToolUse', { tool_name })));
+      assert.ok(result.ok, String(tool_name));
+      assert.equal(result.event.activity, activity, String(tool_name));
+      assert.ok(!JSON.stringify(result.event).includes('secret_server'));
+    }
+    const start = normalize(JSON.stringify(payload('SessionStart', { tool_name: 'Edit' })));
+    assert.ok(start.ok);
+    assert.equal(start.event.activity, undefined, 'only tool and permission events carry an activity');
   });
 
   it('rejects accessor properties without invoking them', () => {

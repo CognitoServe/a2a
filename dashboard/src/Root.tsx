@@ -56,6 +56,8 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
       listSessions: async (q) => watch(await api.listSessions(q)),
       getSession: async (r) => watch(await api.getSession(r)),
       listEvents: async (r, c, e) => watch(await api.listEvents(r, c, e)),
+      listDevices: async () => watch(await api.listDevices()),
+      setSessionName: async (r, n) => watch(await api.setSessionName(r, n)),
     };
   }, [api, state?.mode]);
 

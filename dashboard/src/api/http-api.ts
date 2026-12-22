@@ -5,7 +5,7 @@
  * this code never reads or sends a credential itself.
  */
 
-import type { ApiErrorCode, ApiResult, EventList, EventType, SessionDetail, SessionList, SessionQuery, StatusApi } from './types.ts';
+import type { ApiErrorCode, ApiResult, DeviceList, EventList, EventType, SessionDetail, SessionList, SessionQuery, StatusApi } from './types.ts';
 
 const KNOWN_ERRORS: ReadonlySet<string> = new Set<ApiErrorCode>([
   'unauthorized',
@@ -26,16 +26,23 @@ const SHAPES = {
   list: (v: unknown): v is SessionList => isObject(v) && Array.isArray(v['sessions']) && (v['next_cursor'] === null || typeof v['next_cursor'] === 'string'),
   detail: (v: unknown): v is SessionDetail => isObject(v) && isObject(v['session']) && typeof v['session']['session_ref'] === 'string',
   events: (v: unknown): v is EventList => isObject(v) && Array.isArray(v['events']) && (v['next_cursor'] === null || typeof v['next_cursor'] === 'string'),
+  devices: (v: unknown): v is DeviceList => isObject(v) && Array.isArray(v['devices']),
+  name: (v: unknown): v is { name: string | null } => isObject(v) && (v['name'] === null || typeof v['name'] === 'string'),
 };
 
 export function createHttpApi(options: { readonly baseUrl?: string; readonly fetch?: typeof fetch } = {}): StatusApi {
   const base = options.baseUrl ?? '';
   const doFetch = options.fetch ?? ((input: RequestInfo | URL, init?: RequestInit) => fetch(input, init));
 
-  async function get<T>(path: string, valid: (value: unknown) => value is T): Promise<ApiResult<T>> {
+  async function get<T>(path: string, valid: (value: unknown) => value is T, payload?: unknown): Promise<ApiResult<T>> {
     let response: Response;
     try {
-      response = await doFetch(`${base}${path}`, { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } });
+      response = await doFetch(
+        `${base}${path}`,
+        payload === undefined
+          ? { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } }
+          : { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json', 'content-type': 'application/json', 'x-a2a': '1' }, body: JSON.stringify(payload) },
+      );
     } catch {
       return { ok: false, kind: 'disconnected', reason: 'proxy' };
     }
@@ -75,5 +82,7 @@ export function createHttpApi(options: { readonly baseUrl?: string; readonly fet
       const text = params.toString();
       return get(`/api/v1/sessions/${encodeURIComponent(sessionRef)}/events${text === '' ? '' : `?${text}`}`, SHAPES.events);
     },
+    listDevices: () => get('/api/v1/devices', SHAPES.devices),
+    setSessionName: (sessionRef: string, name: string) => get(`/api/v1/sessions/${encodeURIComponent(sessionRef)}/name`, SHAPES.name, { name }),
   };
 }

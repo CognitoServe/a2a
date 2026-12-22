@@ -1,8 +1,23 @@
 @import 'tailwindcss';
 
+/*
+ * Command-center theme (Level 1): the neutral scale is tinted toward deep navy, so every surface, border and
+ * secondary text shares one palette; cyan is the single accent. Status colours keep their own hues.
+ */
 @theme {
-  --font-sans: ui-sans-serif, system-ui, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-  --font-mono: ui-monospace, 'Cascadia Mono', 'Segoe UI Mono', Consolas, 'Liberation Mono', monospace;
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', ui-sans-serif, system-ui, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: 'Cascadia Mono', ui-monospace, 'Segoe UI Mono', Consolas, 'Liberation Mono', monospace;
+  --color-zinc-50: #f3f6fb;
+  --color-zinc-100: #e4eaf4;
+  --color-zinc-200: #cbd4e3;
+  --color-zinc-300: #aab6ca;
+  --color-zinc-400: #8392ab;
+  --color-zinc-500: #63718a;
+  --color-zinc-600: #48546b;
+  --color-zinc-700: #2a3650;
+  --color-zinc-800: #1a2540;
+  --color-zinc-900: #0e1628;
+  --color-zinc-950: #070c18;
 }
 
 :root {
@@ -11,4 +26,20 @@
 
 body {
   @apply bg-zinc-950 text-zinc-200 antialiased;
+  background-image: radial-gradient(1200px 600px at 70% -10%, rgb(34 211 238 / 0.06), transparent 60%);
+  background-attachment: fixed;
+}
+
+:focus-visible {
+  outline: 2px solid rgb(103 232 249 / 0.8);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
 }

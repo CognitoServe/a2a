@@ -330,11 +330,54 @@ describe('migration 0007 on step 7d data', () => {
       await old.query("INSERT INTO users (user_id, login, display_name, password_hash) VALUES ($1, 'old', 'Old', 'scrypt$x')", [user]);
       await old.query("INSERT INTO reporter_credentials (reporter_id, team_id, user_id, secret_hash) VALUES ($1, $2, $3, decode(repeat('00', 32), 'hex'))", [reporter, team, user]);
       await withTeams(old, [team], (c) => c.query("INSERT INTO session_reporters (team_id, session_ref, reporter_id) VALUES ($1, repeat('a', 64), $2)", [team, reporter]));
-      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8, 9] });
+      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8, 9, 10] });
       assert.deepEqual((await withTeams(old, [team], (c) => c.query('SELECT user_id::text AS u FROM session_owners'))).rows, [{ u: user }]);
     } finally {
       await old.end();
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('Level 1 fields are the owner’s only (D-047, D-048)', () => {
+  it('shows the activity category, session name and device counts to the owner, and nothing new to teammates', async () => {
+    const d = await device(grace, teamA, 'desk');
+    const ref = randomBytes(32).toString('hex');
+    const start = event({ session_ref: ref, event_type: 'session_start', observed_at: '2026-12-19T10:00:00.000Z' });
+    const edit = event({ session_ref: ref, event_type: 'tool_use_start', activity: 'edit', observed_at: '2026-12-19T10:00:01.000Z' });
+    assert.equal((await report(d.credential, { events: [start, edit] })).json().accepted, 2);
+    assert.equal((await report(d.credential, { reporter_id: d.reporterId, processes: { claude_code: 2, codex: 0 } }, '/v1/heartbeat')).statusCode, 200);
+    // Heartbeats are limited to 4 a minute per device: the malformed ones come from two other devices.
+    const spare = [await device(grace, teamA), await device(grace, teamA)];
+    const bads = [{ claude_code: 65, codex: 0 }, { claude_code: 1 }, { claude_code: 1, codex: 0, path: 'x' }, { claude_code: '1', codex: 0 }, []];
+    for (const [i, bad] of bads.entries()) {
+      const s = spare[i % 2] as { reporterId: string; credential: string };
+      assert.equal((await report(s.credential, { reporter_id: s.reporterId, processes: bad }, '/v1/heartbeat')).statusCode, 400, JSON.stringify(bad));
+    }
+    // The owner names the session; a teammate may not, and sees neither the name nor the category.
+    assert.equal((await post(grace, `/v1/sessions/${ref}/name`, { name: '  Fix the login page ' })).json().name, 'Fix the login page');
+    for (const bad of [{ name: 'x'.repeat(61) }, { name: 'a\u0000b' }, { name: 1 }, { other: 'x' }]) assert.equal((await post(grace, `/v1/sessions/${ref}/name`, bad)).statusCode, 400);
+    assert.equal((await post(bob, `/v1/sessions/${ref}/name`, { name: 'mine now' })).statusCode, 404);
+    assert.equal((await app.inject({ method: 'POST', url: `/v1/sessions/${ref}/name`, headers: { host: HOST, cookie: `${COOKIE}=${grace.cookie}`, 'content-type': 'application/json' }, payload: '{"name":"x"}' })).statusCode, 403, 'same-origin header required');
+    const own = (await get(grace, `/v1/sessions/${ref}`)).json().session;
+    assert.deepEqual([own.status, own.mine, own.last_activity, own.name], ['working', true, 'edit', 'Fix the login page']);
+    const other = (await get(bob, `/v1/sessions/${ref}`)).json().session;
+    assert.deepEqual([other.status, other.mine, other.last_activity, other.name], ['working', false, null, null]);
+    assert.deepEqual((await get(grace, `/v1/sessions/${ref}/events`)).json().events.map((e: { activity: string | null }) => e.activity), [null, 'edit']);
+    assert.deepEqual((await get(bob, `/v1/sessions/${ref}/events`)).json().events.map((e: { activity: string | null }) => e.activity), [null, null]);
+    // Devices: the owner sees their own device with the counts and monitored sessions; others do not see it.
+    const mine = (await get(grace, '/v1/devices')).json().devices.find((x: { reporter_id: string }) => x.reporter_id === d.reporterId);
+    assert.deepEqual([mine?.device, mine?.claude_code_processes, mine?.codex_processes, mine?.claude_code_monitored], ['desk', 2, 0, 1]);
+    for (const user of [ada, bob]) assert.ok(!(await get(user, '/v1/devices')).json().devices.some((x: { reporter_id: string }) => x.reporter_id === d.reporterId));
+    // An empty name removes it.
+    assert.equal((await post(grace, `/v1/sessions/${ref}/name`, { name: '' })).json().name, null);
+    assert.equal((await get(grace, `/v1/sessions/${ref}`)).json().session.name, null);
+  });
+
+  it('rejects an activity on an event type that cannot have one, and an unknown category', async () => {
+    const d = await device(grace, teamA);
+    const body = { events: [event({ event_type: 'session_start', activity: 'edit' }), event({ activity: 'Bash' }), event({ activity: 'read' })] };
+    const result = (await report(d.credential, body)).json();
+    assert.equal(result.accepted, 1);
   });
 });

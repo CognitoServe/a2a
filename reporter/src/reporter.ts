@@ -69,6 +69,7 @@ import {
   writeNextCredential,
   type Credential,
 } from './credential.js';
+import { startDiscovery } from './discovery.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 import { isBranchName, isRepositoryLabel } from './validate.js';
 
@@ -93,6 +94,8 @@ export type StartFailure = {
 
 export interface ReporterOptions {
   readonly root?: string;
+  /** Count agent processes and send the counts with heartbeats (Level 1, D-048). */
+  readonly discoverAgents?: boolean;
   readonly platform?: NodeJS.Platform;
   /** Passed to the queue (`maxEvents`). */
   readonly maxEvents?: number;
@@ -270,6 +273,8 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     service.markReady(loaded);
 
     let saveTimer: NodeJS.Timeout | undefined;
+    // Agent process counts for heartbeats (D-048), only when asked for (the long-running reporter, never tests by default).
+    const discovery = options.discoverAgents === true && (delivery !== undefined || team !== undefined) ? startDiscovery() : undefined;
     const credentials = team === undefined ? undefined : teamCredentials(directory, team);
     const saveDelivery = () => {
       clearTimeout(saveTimer);
@@ -286,6 +291,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
           target,
           token: delivery.token,
           reporterId,
+          ...(discovery === undefined ? {} : { processes: () => discovery?.latest() }),
           ...pick(delivery, ['batchSize', 'requestTimeoutMs', 'pollIntervalMs', 'baseDelayMs', 'maxDelayMs', 'heartbeatIntervalMs']),
           onStats: () => {
             saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
@@ -308,6 +314,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
             saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
           },
           reporterId,
+          ...(discovery === undefined ? {} : { processes: () => discovery?.latest() }),
           ...pick(team, ['batchSize', 'requestTimeoutMs', 'pollIntervalMs', 'baseDelayMs', 'maxDelayMs', 'heartbeatIntervalMs']),
           onStats: () => {
             saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
@@ -325,6 +332,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     let closing: Promise<void> | undefined;
     const close = () => {
       closing ??= (async () => {
+        discovery?.stop();
         await credentials?.stop();
         await sender?.stop();
         await running.close();

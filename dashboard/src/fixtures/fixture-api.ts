@@ -6,7 +6,7 @@
  * the same instants). Scenarios reproduce the other UI states.
  */
 
-import type { ApiResult, ContactGap, EventList, EventType, SessionDetail, SessionList, SessionQuery, SessionView, StatusApi, TimelineEvent } from '../api/types.ts';
+import type { ApiResult, ContactGap, DeviceHealth, DeviceList, EventList, EventType, SessionDetail, SessionList, SessionQuery, SessionView, StatusApi, TimelineEvent } from '../api/types.ts';
 import responses from './responses.json';
 
 export const SCENARIOS = ['fixtures', 'loading', 'empty', 'disconnected', 'error'] as const;
@@ -17,6 +17,8 @@ export interface FixtureData {
   readonly sessions: readonly SessionView[];
   readonly timelines: Readonly<Record<string, readonly TimelineEvent[]>>;
   readonly contact_gaps: Readonly<Record<string, readonly ContactGap[]>>;
+  /** Devices for the Level 1 health view; optional in older data. */
+  readonly devices?: readonly DeviceHealth[];
 }
 
 export interface FixtureApiOptions {
@@ -61,7 +63,10 @@ export function createFixtureApi(options: FixtureApiOptions = {}): StatusApi {
     return produce();
   }
 
-  const sessions = () => (scenario === 'empty' ? [] : data.sessions);
+  /** Names set during this fixture API's life. */
+  const names = new Map<string, string | null>();
+  const withName = (s: SessionView): SessionView => (names.has(s.session_ref) ? { ...s, name: names.get(s.session_ref) ?? null } : s);
+  const sessions = () => (scenario === 'empty' ? [] : data.sessions.map(withName));
 
   return {
     listSessions: (query: SessionQuery) =>
@@ -107,6 +112,19 @@ export function createFixtureApi(options: FixtureApiOptions = {}): StatusApi {
             contact_gaps: (data.contact_gaps[sessionRef] ?? []).map((g) => ({ lost_at: shift(g.lost_at), restored_at: g.restored_at === null ? null : shift(g.restored_at) })),
           },
         };
+      }),
+    listDevices: () =>
+      answer<DeviceList>(() => ({
+        ok: true,
+        data: { devices: scenario === 'empty' ? [] : (data.devices ?? []).map((d) => ({ ...d, last_seen_at: d.last_seen_at === null ? null : shift(d.last_seen_at), processes_at: d.processes_at === null ? null : shift(d.processes_at) })) },
+      })),
+    setSessionName: (sessionRef: string, name: string) =>
+      answer<{ name: string | null }>(() => {
+        const index = sessions().findIndex((s) => s.session_ref === sessionRef && s.mine);
+        if (index < 0) return { ok: false, kind: 'error', status: 404, code: 'not_found' };
+        const value = name.trim() === '' ? null : name.trim();
+        names.set(sessionRef, value);
+        return { ok: true, data: { name: value } };
       }),
   };
 }

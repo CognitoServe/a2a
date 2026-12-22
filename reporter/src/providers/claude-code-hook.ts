@@ -4,8 +4,9 @@
  *
  * Privacy and failure rules:
  * - Raw input is size-bounded and parsed by `parseHookInput`.
- * - Only two allow-listed fields are read: `hook_event_name` and `session_id`. Every other field
- *   (prompt, transcript_path, cwd, tool_input, tool_response, ...) is never read or copied.
+ * - Only three allow-listed fields are read: `hook_event_name`, `session_id` and `tool_name` (D-045: only its activity
+ *   category is kept, from a fixed table). Every other field (prompt, transcript_path, cwd, tool_input,
+ *   tool_response, ...) is never read or copied.
  * - Input in which either allow-listed field occurs more than once at the top level is rejected.
  * - The provider session ID is lowercased (it is a validated UUID) and used only as HMAC input; it never
  *   leaves this function.
@@ -15,7 +16,7 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { LABELLED_SCHEMA_VERSION, SCHEMA_VERSION, type EventType, type NormalizedEvent, type Provider } from '../event.js';
+import { ACTIVITY_EVENT_TYPES, LABELLED_SCHEMA_VERSION, SCHEMA_VERSION, type Activity, type EventType, type NormalizedEvent, type Provider } from '../event.js';
 import { parseHookInput, type ParseErrorCode } from '../input.js';
 import type { EventLabels } from '../labels.js';
 import { isSessionKey } from '../session-key.js';
@@ -23,6 +24,7 @@ import { deriveSessionRef } from '../session-ref.js';
 import { validateEvent } from '../validate.js';
 import { CLAUDE_CODE_HOOK_EVENTS, claudeCodeEventType, type ClaudeCodeHookEvent } from './claude-code.js';
 import { CODEX_EVENT_TYPES, CODEX_HOOK_EVENTS, type CodexHookEvent } from './codex.js';
+import { activityOf } from './activity.js';
 
 const HOOK_EVENTS: Readonly<Record<Provider, readonly string[]>> = { 'claude-code': CLAUDE_CODE_HOOK_EVENTS, codex: CODEX_HOOK_EVENTS };
 
@@ -35,7 +37,8 @@ export function providerEventType(provider: Provider, hookEventName: string): Ev
 }
 
 /** The only Claude Code payload fields this module reads. */
-export const CLAUDE_CODE_ALLOWED_FIELDS = ['hook_event_name', 'session_id'] as const;
+/** `tool_name` (D-045) is read only to look up its activity category, then dropped. */
+export const CLAUDE_CODE_ALLOWED_FIELDS = ['hook_event_name', 'session_id', 'tool_name'] as const;
 export type ClaudeCodeAllowedField = (typeof CLAUDE_CODE_ALLOWED_FIELDS)[number];
 
 /**
@@ -65,6 +68,8 @@ export type HookResult =
 export interface ClaudeCodeMetadata {
   readonly hookEventName: ClaudeCodeHookEvent | CodexHookEvent;
   readonly sessionId: string;
+  /** The activity category of the tool, for tool and permission events with a tool name. */
+  readonly activity?: Activity;
 }
 
 export type ExtractResult =
@@ -100,7 +105,7 @@ export function extractClaudeCodeMetadata(payload: unknown, provider: Provider =
     // UUIDs are case-insensitive (RFC 9562): one canonical form keeps session_ref stable across spellings.
     return {
       ok: true,
-      metadata: { hookEventName: hookEventName as ClaudeCodeHookEvent | CodexHookEvent, sessionId: sessionId.toLowerCase() },
+      metadata: { hookEventName: hookEventName as ClaudeCodeHookEvent | CodexHookEvent, sessionId: sessionId.toLowerCase(), ...activityField(readOwnData(payload, 'tool_name')) },
     };
   } catch {
     return fail('internal_error');
@@ -151,6 +156,7 @@ export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: 
       event_type: eventType,
       observed_at: now.toISOString(),
       ...labels,
+      ...(extracted.metadata.activity !== undefined && ACTIVITY_EVENT_TYPES.includes(eventType) ? { activity: extracted.metadata.activity } : {}),
     });
     return validated.ok ? { ok: true, event: validated.event } : fail('internal_error');
   } catch {
@@ -159,6 +165,11 @@ export function normalizeClaudeCodeHookInput(input: unknown, key: unknown, now: 
 }
 
 const MISSING: unique symbol = Symbol('missing');
+
+function activityField(toolName: unknown): { readonly activity?: Activity } {
+  const activity = toolName === MISSING ? undefined : activityOf(toolName);
+  return activity === undefined ? {} : { activity };
+}
 
 /** Returns an own data property's value without invoking accessors; `MISSING` if absent or an accessor. */
 function readOwnData(object: object, field: ClaudeCodeAllowedField): unknown {

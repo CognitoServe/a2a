@@ -17,6 +17,8 @@
  *   (late asynchronous hooks) and do not change the status; only a new `prompt_submit` starts work again.
  * - `session_end` → Ended. Nothing but a later `session_start` (a resumed session) leaves Ended. Ended is never
  *   inferred from silence, a missing event or a timeout.
+ * - The first `session_start` (or one after Ended) → Idle (Level 1, D-046): the session is open and has not had a
+ *   turn yet. A prompt, tool event or turn end leaves Idle like any other live status.
  * - `session_start` within a live session (clear, compaction, resume) changes nothing.
  * - Lost contact is part of the status set but is never derived from events: it needs reporter heartbeats,
  *   which do not exist yet.
@@ -24,13 +26,14 @@
 
 import type pg from 'pg';
 
-import type { NormalizedEvent } from './schema.js';
+import type { Activity, NormalizedEvent } from './schema.js';
 
-export const SESSION_STATUSES = ['working', 'needs_approval', 'your_turn', 'failed', 'lost_contact', 'ended'] as const;
+export const SESSION_STATUSES = ['idle', 'working', 'needs_approval', 'your_turn', 'failed', 'lost_contact', 'ended'] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
 /** Display names of the approved statuses (docs/PRODUCT.md). */
 export const STATUS_LABELS: Readonly<Record<SessionStatus, string>> = {
+  idle: 'Idle',
   working: 'Working',
   needs_approval: 'Needs approval',
   your_turn: 'Your turn',
@@ -56,13 +59,13 @@ const RANK: Readonly<Record<EventType, number>> = {
   session_end: 6,
 };
 
-const ACTIVE: ReadonlySet<Current> = new Set(['none', 'working', 'needs_approval']);
+const ACTIVE: ReadonlySet<Current> = new Set(['none', 'idle', 'working', 'needs_approval']);
 
 /** The status after `event` in status `current`; `undefined` when the event does not change it. */
 export function next(current: Current, event: EventType): SessionStatus | undefined {
   switch (event) {
     case 'session_start':
-      return current === 'none' || current === 'ended' ? 'your_turn' : undefined;
+      return current === 'none' || current === 'ended' ? 'idle' : undefined;
     case 'session_end':
       return current === 'ended' ? undefined : 'ended';
     case 'prompt_submit':
@@ -101,6 +104,9 @@ export function historyNote(current: Current, event: EventType, startObserved: b
   if (current === 'ended') {
     return event === 'session_start' ? null : 'after_end';
   }
+  // Idle has had no turn: a turn end there means its start was not observed. Tool events in Idle start a turn
+  // (Working) and are not notes: hooks of the turn's own start may simply have been missed.
+  if (current === 'idle' && (event === 'agent_stop' || event === 'agent_turn_failure')) return 'prompt_missing';
   if (current === 'your_turn' || current === 'failed') {
     if (event === 'agent_stop' || event === 'agent_turn_failure') return 'prompt_missing';
     if (event !== 'session_start' && event !== 'prompt_submit' && event !== 'session_end') return 'after_turn';
@@ -120,6 +126,8 @@ export interface SessionState {
   readonly last_event_type: EventType;
   /** Distinct events of the session. */
   readonly events: number;
+  /** The activity category of the newest event that has one (D-045), or null. */
+  readonly last_activity: Activity | null;
   /** Events that did not change the status: continued activity, repeats, or late events of a finished turn or ended session. */
   readonly unchanged: number;
   /** Repeated `event_id` values that were ignored. */
@@ -132,7 +140,12 @@ export interface SessionState {
 }
 
 /** What the status API needs of a session's state (also what the session index stores). */
-export type SessionSummary = Pick<SessionState, 'session_ref' | 'provider' | 'status' | 'status_since' | 'last_event_at' | 'last_event_type' | 'events' | 'start_missing' | 'repository' | 'branch'>;
+export type SessionSummary = Pick<SessionState, 'session_ref' | 'provider' | 'status' | 'status_since' | 'last_event_at' | 'last_event_type' | 'last_activity' | 'events' | 'start_missing' | 'repository' | 'branch'>;
+
+/** The activity of the newest event that has one. */
+function newestActivity(ordered: readonly NormalizedEvent[]): Activity | undefined {
+  return ordered.findLast((e) => typeof e.activity === 'string')?.activity ?? undefined;
+}
 
 /** The labels of the newest labelled event, both from that one event: never a branch with another event's repository. */
 function newestLabels(ordered: readonly NormalizedEvent[]): Pick<SessionState, 'repository' | 'branch'> | undefined {
@@ -161,6 +174,7 @@ export function continueSummary(summary: SessionSummary, ordered: readonly Norma
     status_since: since,
     last_event_at: last?.observed_at ?? summary.last_event_at,
     last_event_type: last?.event_type ?? summary.last_event_type,
+    last_activity: newestActivity(ordered) ?? summary.last_activity,
     events: summary.events + ordered.length,
     start_missing: summary.start_missing && !ordered.some((event) => event.event_type === 'session_start'),
     ...newestLabels(ordered),
@@ -227,6 +241,7 @@ export function deriveSessionStates(events: readonly NormalizedEvent[]): Session
       status_since: since,
       last_event_at: last.observed_at,
       last_event_type: last.event_type,
+      last_activity: newestActivity(ordered) ?? null,
       events: ordered.length,
       unchanged,
       duplicates: duplicates.get(ref) ?? 0,
@@ -242,7 +257,7 @@ export interface StoredEvent extends NormalizedEvent {
   readonly received_at: string;
 }
 
-const SELECT_EVENTS = `SELECT event_id::text AS event_id, schema_version, provider, session_ref, event_type, repository, branch,
+const SELECT_EVENTS = `SELECT event_id::text AS event_id, schema_version, provider, session_ref, event_type, repository, branch, activity,
   to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS observed_at,
   to_char(received_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS received_at
   FROM events`;
