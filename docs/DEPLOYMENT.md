@@ -13,10 +13,13 @@ ignores both. Use one your devices already trust (public or company CA) if you c
 
 For a trial you can create one yourself; replace the two `a2a.example.com` with your server's name:
 ```powershell
-docker run --rm -v ./deploy/tls:/tls postgres:18-bookworm openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -subj "/CN=a2a.example.com" -addext "subjectAltName=DNS:a2a.example.com" -keyout /tls/server.key -out /tls/server.crt
+docker run --rm -v ./deploy/tls:/tls postgres:18-bookworm openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 365 -subj "/CN=a2a.example.com" -addext "subjectAltName=DNS:a2a.example.com" -addext "basicConstraints=critical,CA:FALSE" -addext "extendedKeyUsage=serverAuth" -keyout /tls/server.key -out /tls/server.crt
 ```
 Browsers will not trust it until you install it on each machine, and devices need `--ca <copy of server.crt>` when
-they enroll. Never copy `server.key` anywhere. A machine whose clock is behind may report it as "not yet valid".
+they enroll. Install only a certificate made with `CA:FALSE` as above: OpenSSL marks a self-made certificate `CA:TRUE`
+by default, and trusting that one would let anyone holding `server.key` create certificates your machine trusts for any
+website (EXP-4.32). Certificates made before 2026-12-22 with the older command are `CA:TRUE`: replace them before
+trusting them. Never copy `server.key` anywhere. A machine whose clock is behind may report it as "not yet valid".
 
 ## 2. Start
 ```powershell

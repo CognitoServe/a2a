@@ -1692,3 +1692,43 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
 - **Observed limits:** two reporters on one computer both count the same processes, so the Overview's "Detected agents"
   double-counts in that (test-only) arrangement; one reporter per computer is the supported setup.
 - **Automated:** server 385, reporter 612, dashboard 79, all passing (final run after the fixes).
+
+## EXP-4.32 — Level 1 stabilization, Level 2 research, image and certificate findings (2026-12-22)
+- **Stale sessions [Verified, fixed]:** a Claude Code window closed by killing it sends no `SessionEnd`; its reporter
+  keeps sending heartbeats, so the session stayed Idle (live deployment: one since 14:03 UTC). Claude Code keeps
+  `~/.claude/sessions/<pid>.json` (pid, sessionId; undocumented) for CLI 2.1.168 and desktop 2.1.354; the file of a
+  killed CLI remained after its process was gone, so a file alone proves nothing. `CLAUDE_PID` in hook environments was
+  inherited from the parent Claude Code (named the outer session), so it is not used. Fix (D-051): the reporter binds a
+  session it has seen to its live `claude.exe` process at a discovery scan and reports `agent_exit` when that process is
+  gone; the server ends the session ("Agent process exited (no end reported)"). Live: interactive session, window
+  closed after one scan → Ended within 45 s, timeline `session_start, agent_exit`. Limits: Claude Code on Windows only;
+  a session killed before the first scan after its start (≤ 60 s), or while the reporter was restarted, is not
+  detected; Codex has no such registry.
+- **Lost `SessionStart` [Verified, fixed]:** `hook-failures.log` showed `lifetime_exceeded` for an interactive start on
+  a busy computer: A2A's own 2 s hook limit. Claude Code does not wait for its asynchronous hooks, so they now have 8 s
+  (3 s for the reporter's answer); the hooks it waits for (`Stop`, `StopFailure`, `SessionEnd`) and all Codex hooks keep
+  2 s. Regression test: a background hook waits ~3 s for a silent peer, `Stop` still gives up within 2 s.
+- **Process and session counts [Established]:** "running" counts every agent program on the device (also unmonitored
+  ones and Claude desktop sessions; helpers of the same kind excluded); "monitored" counts open sessions reporting
+  through A2A. Both directions are legitimate: more running (no hooks, started before setup) or more monitored (closed
+  without an end). The Devices view now says which and why.
+- **Codex [Verified live]:** `codex exec` 0.179.0 delivered start, instruction, stop and end. An initial failure was my
+  test's trust path (forward slashes), not A2A. Tool events from Codex were not produced in these runs (the model did
+  not run its tools); the Codex category mapping is verified by replaying its hook payload format only.
+- **Activity categories [Reviewed]:** no misleading mapping found; unknown and MCP tools stay `other`.
+- **Image findings [Verified, not fixed]:** Docker Scout on `a2a-server`: 2 critical, 5 high, all Debian bookworm packages,
+  none with a fixed version. perl-base 5.36.0-7+deb12u4: CVE-2026-151128, CVE-2026-151129 (critical; `Module::Load`
+  code injection), CVE-2026-148636 (high); the server never runs perl. glibc 2.36-9+deb12u15: CVE-2026-146838
+  (CP1255 charset), CVE-2026-84243 (gettext), CVE-2026-146837 (high); Node.js links this glibc, but A2A uses neither
+  feature with attacker input. zlib 1.2.13: CVE-2026-76844, whose description concerns webpack-dev-middleware (likely
+  misattributed); Node.js bundles its own zlib (verified with `ldd`). The process runs as UID 1000. Mitigation option:
+  a distroless Node.js base (no perl, no shell); glibc stays. Not changed in this block.
+- **Certificate warning [Verified cause]:** the deployment's certificate is self-signed and in no trust store, so the
+  browser warns correctly. It is also `CA:TRUE` (OpenSSL's default), so trusting it would let anyone with `server.key`
+  mint trusted certificates for any site. A `CA:FALSE` certificate works with the reporter's pinned `--ca` (verified),
+  and validation still fails without the pin. The guide's command now makes `CA:FALSE`. Replacing the live certificate
+  needs re-enrollment of the reporter (the CA is stored at enrollment): not done without approval.
+- **Automated [Verified]:** server 392, reporter 620, dashboard 80 on a quiet machine. A first run under load had 3 timing
+  failures (delivery, device command) that passed alone and in the rerun, plus 3 exhaustiveness tests, fixed.
+- **Mistake recorded:** `npx prettier` downloaded prettier 3.10.3 from npm and ran it on one file without approval; the
+  file was restored from git and the npx cache folder it created was removed.

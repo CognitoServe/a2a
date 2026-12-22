@@ -79,3 +79,11 @@ Level 1 needs the new server image (database migration 0010, engine version 3) a
 rolling back means restoring that backup). Then restart each device's reporter with `node a2a.js stop` and
 `node a2a.js start`, so it sends categories and process counts. Until then the dashboard shows no categories and
 "process count not available". The upgrade of a deployment with Level 1 data was not run in this validation.
+
+## Stabilization (EXP-4.32)
+
+- A Claude Code session whose window is killed now ends with "Agent process exited (no end reported)" once the
+  reporter sees its process gone (D-051). Codex sessions closed that way still stay open until their reporter restarts
+  and nothing more arrives; the Devices view then shows more monitored sessions than running processes and says why.
+- Background Claude Code hooks have 8 s instead of 2 s, so a busy start no longer loses `SessionStart`.
+- Team controls moved to Settings; the header shows only the signed-in person (D-052).

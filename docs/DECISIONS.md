@@ -668,6 +668,20 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-052 — Team controls in Settings (Dashboard V2, 2026-12-22)
+- **Decision:** the header shows only the signed-in person and Sign out; invitations, members, sharing and devices move
+  to Settings. Authorization is unchanged (server-side). Devices view explains running versus monitored counts once.
+- **Status:** Accepted.
+
+## D-051 — Agent process exit (Level 1 stabilization, 2026-12-22)
+- **Decision:** new reporter-observed event `agent_exit`: a Claude Code session that reported through this reporter was
+  bound to a live `claude.exe` (Claude Code's local session registry, pid and sessionId only) and that process is gone.
+  The server ends the session; the timeline says the end was not reported. Process IDs and session IDs stay on the
+  device. No end is ever inferred from silence or a file alone.
+- **Rejected:** timeouts (a long tool run is silent too); `CLAUDE_PID` (inherited from a parent Claude Code); matching
+  processes by creation time (guesswork).
+- **Status:** Accepted (EXP-4.32).
+
 ## D-050 — Observation only, permanently (product direction, 2026-12-22)
 - **Decision (user):** A2A remains an observation-only agent observability and transparency platform. The former
   long-term control plane (remote prompts, agent control, permission management, session termination) is removed
