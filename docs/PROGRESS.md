@@ -619,5 +619,11 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 
 - All-projects installation verified once in the real user settings and removed without a trace (EXP-4.24).
 
+- Integration assessment of gstack, mem0, graphiti, LangGraph and Qdrant: `docs/INTEGRATION_ASSESSMENT.md` (P-023,
+  proposal; nothing installed).
+
+- `/a2a-live-check` built (D-041, EXP-4.25): manual skill over the extended `team-live.ts`; two full real runs and a failure
+  run passed with verified clean-up. Not committed.
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

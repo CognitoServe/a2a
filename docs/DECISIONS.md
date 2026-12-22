@@ -668,6 +668,13 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-041 — `/a2a-live-check` skill (P-023 item 1, approved 2026-12-22)
+- **Decision:** one project skill, invoked by hand only, that runs `server/test/live/team-live.ts`. The script gained a
+  check of what it needs before starting, named steps with hints, a repository and branch label, a 4-minute deadline,
+  `--fail-after <step>` to test clean-up, and a verified clean-up (no folder, process or setting left).
+- **Rejected:** a new script beside it (two live checks to keep in step); installing gstack's QA skill (P-023).
+- **Status:** Accepted.
+
 ## D-040 — Repository and branch labels (V1 completion; approved 2026-12-21 as P-022)
 - **Context:** V1 keeps optional repository and branch labels; paths and other raw data must never be sent.
 - **Decision:** a person names a folder with `a2a.js label <folder> --name "..." [--branch]`. The hook compares the session's

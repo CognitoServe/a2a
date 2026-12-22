@@ -1565,3 +1565,16 @@ and `~/.codex`, with a throwaway TLS team server and data folder.
   `config.toml` was never changed, and no reporter was left running.
 - **Not verified:** Codex's `/hooks` review. The hooks were allowed for that one run (`--dangerously-bypass-hook-trust`), because the
   review stores a lasting trust entry in `config.toml` that `a2a.js remove` does not take away.
+
+## EXP-4.25 — `/a2a-live-check` (2026-12-22)
+The skill runs the extended `server/test/live/team-live.ts` (P-023 item 1, D-041).
+- **Before starting [Verified]:** a missing Claude Code and an unknown `--fail-after` step were both named with their fix;
+  exit 1; no temporary folder created.
+- **Failure and clean-up [Verified]:** `--fail-after devices` (three reporters running, three enrolled devices): one failure
+  naming the step; afterwards 0 folders and 0 processes left, user configuration unchanged. Run twice.
+- **Full runs [Verified]:** two in a row, 16 of 16 checks each (labels included), 84 s and 54 s; leak search 0 hits in
+  database, reporter files, process output and PostgreSQL log; nothing left; `~/.claude/settings.json`, `~/.codex/config.toml`
+  and `~/.codex/hooks.json` unchanged.
+- **Not verified:** the 4-minute deadline (it would need a stuck agent); a failure while the agents run (it costs quota;
+  the clean-up path is the same one tested).
+- `~/.claude.json` holds no entry for the temporary folders of earlier runs (counted, contents not read).
