@@ -668,6 +668,11 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-044 — No package managers in the server image (personal V1 block 5, 2026-12-22)
+- **Decision:** the runtime stage deletes npm, npx, corepack and yarn; the server runs `node` only. Removes 23 known high
+  vulnerabilities that came with npm's bundled packages (EXP-4.30). The build stage still uses npm.
+- **Status:** Accepted.
+
 ## D-043 — Delivery health in `a2a.js status` (personal V1 block 4, 2026-12-22)
 - **Decision:** while the reporter runs, `status` reads its delivery counts and says "Delivery: working" or "failing"
   with the failure reasons of this run and that events wait in the queue. No new file, field or network call.

@@ -1633,3 +1633,29 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   outage; reporter restart and server restart (EXP-4.5, 4.8, 4.21); agents unaffected while the reporter is stopped.
 - **Not verified, needs the user:** start at sign-in through a real Windows sign-in (only the Startup-folder script was
   run by hand, EXP-4.21); Codex's `/hooks` trust review (accepted limitation). Both are in the manual acceptance test.
+
+## EXP-4.30 — Personal V1 block 5: security and release verification (2026-12-22)
+- **Dependencies [Verified]:** `npm audit` (npm 11.7.0) on reporter, server and dashboard, with and without dev
+  dependencies: 0 known vulnerabilities. Runtime dependencies: server `fastify`, `pg`; dashboard `react`, `react-dom`;
+  reporter none.
+- **Images [Verified]:** Docker Scout 1.20.3. `a2a-server` before: 2 critical, 28 high, all from `node:24-bookworm-slim`
+  (23 high in npm's bundled `tar` and `promzard`). npm, npx, corepack and yarn removed from the runtime image (D-044):
+  2 critical, 5 high, all Debian packages (`perl` 2C 1H, `glibc` 3H, `zlib` 1H), none with a fixed version yet.
+  `postgres:18-bookworm` (unchanged upstream image): 6 critical, 56 high. A2A's own packages: none.
+- **Upgrade in place [Verified]:** commit `d07ce87` deployed on Docker Desktop, a real enrolled reporter and hooks stored a
+  session (3 events, outage included); the current code started on the same volume: database version 8 → 9, 3 events
+  kept, status Your turn kept, `last_event_type` filled (`agent_stop`), index recomputed (engine 1 → 2).
+- **Fresh deployment [Verified]:** all 19 end-to-end checks, twice (before and after the image change): verified TLS,
+  bootstrap, sign-in, dashboard, real enrollment, reporter and hooks, outage with queued delivery, backup, damage,
+  restore, retention by itself, refusal of a newer database, no secret in any container log.
+- **Security review of the personal V1 changes [Verified, read-only]:** `last_event_type` is visible at the same sharing
+  level as the timeline that already holds it (no new exposure); `a2a.js status` reads only the reporter's own counts
+  and hook failure reasons, prints counts, causes and times; the dashboard note is computed in the browser. No finding.
+  The whole implementation was reviewed in EXP-4.20; no area has changed since except as listed in D-040 to D-044.
+- **Real agents:** Claude Code verified today (EXP-4.26 to 4.28, `/a2a-live-check`); Codex verified today in EXP-4.25,
+  the re-run was blocked by the account's usage limit (EXP-4.27).
+- **Environment, outside A2A:** Docker Desktop 4.69 failed to start because Windows refused to delete its socket files
+  ("The file cannot be accessed by the system", also for a socket made minutes earlier). Moving the folders aside let it
+  start; it will likely recur at the next Docker restart on this Windows build.
+- **Not verified:** a Linux host; a second Windows PC; a real Windows sign-in with `--autostart`; Codex `/hooks` review;
+  30 real days of retention; an independent (external) security review.

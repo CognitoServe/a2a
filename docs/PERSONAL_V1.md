@@ -37,3 +37,29 @@ Classes: **VC** verified complete · **NL** implemented, not live-verified · **
 ## Personal setup path
 Docker on the laptop (`docs/DEPLOYMENT.md`, certificate for `localhost`), one account, then `a2a.js setup ... --user`.
 The local development stack (`docs/DEVELOPMENT.md`) also works but is a development tool.
+
+## Manual acceptance test on your laptop (about 25 minutes)
+Do it in a test folder first; every step can be undone with step 9.
+1. **Server:** follow `docs/DEPLOYMENT.md` on Docker Desktop with a certificate for `localhost`; create your account
+   with `admin.js bootstrap`; sign in at `https://localhost:8443`. Expect the empty state to say how to check coverage.
+2. **Device:** in the dashboard, Devices, create a code; run `node reporter/dist/src/a2a.js setup https://localhost:8443
+   <code> --claude --codex --project <test folder> --ca deploy\tls\server.crt --autostart` (add `--yes` after reading
+   the preview). Then `a2a.js status`: Reporter running, Delivery working, coverage per provider, no lost events.
+3. **Codex trust:** start `codex` in the folder, enter `/hooks`, trust the A2A entries. *(Never tested by me.)*
+4. **Two agents at once:** start Claude Code and Codex in the folder. Both appear under "Running and waiting" with your
+   name and device, their start time and last activity. Ask Claude Code to write a file: **Needs approval**; approve:
+   **Working**, then **Your turn**. Exit one: it moves to "Ended". Open details: timeline with local date and zone.
+5. **Closed window:** start Claude Code, ask for a file, and close the terminal at the approval prompt. The session stays
+   **Needs approval**; after 10 minutes the card adds "No event for …".
+6. **Server outage:** `docker compose stop server`; keep working; `a2a.js status` says Delivery failing and events wait;
+   `docker compose start server`: the missed events arrive once, in order.
+7. **Reporter stopped:** `a2a.js stop`; after 90 s open sessions show **Lost contact**, agents keep working; use an
+   agent; `a2a.js status` counts the lost events and why; `a2a.js start` recovers.
+8. **Sign-in start:** sign out of Windows and in again; `a2a.js status` shows the reporter running. *(Never tested by me.)*
+9. **Remove:** `a2a.js remove --project <test folder> --yes`; check your own `.claude`/`.codex` settings are unchanged.
+For every new session of your user instead of one folder, use `--user` in step 2 (it changes your user settings).
+
+## Release candidate verdict (2026-12-22)
+Personal V1 is a release candidate for one developer on Windows with Docker Desktop: blocks 1–5 verified (EXP-4.26 to
+4.30). Open, all needing you or another machine: the sign-in start, Codex `/hooks` review and Codex re-run (usage limit)
+from the manual test above; a Linux host and a second PC (untested, not claimed).

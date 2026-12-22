@@ -105,8 +105,9 @@ Done = verified with recorded evidence. Real = with real agents; Auto = automate
 No known blocker for the reduced scope. To be done, or stated as limitations:
 
 1. A Linux host for the server; a second clean Windows PC for a device; a real sign-in with `--autostart`.
-2. An independent security review; a vulnerability scan of the two Docker images (`npm audit`: 0 known).
-3. An upgrade between two released versions (between two commits it is verified, EXP-4.23).
+2. An independent security review. Image scan done (EXP-4.30): the remaining findings are Debian base packages without
+   fixes yet; rebuild when Debian publishes them.
+3. An upgrade between two released versions (between two commits it is verified with data, EXP-4.23, EXP-4.30).
 
 ## Manual test (about 15 minutes)
 1. Deploy with `docs/DEPLOYMENT.md`; create the first admin; sign in.

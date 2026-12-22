@@ -11,6 +11,9 @@ RUN npm --prefix dashboard run build
 
 FROM node:24-bookworm-slim
 ENV NODE_ENV=production
+# npm, npx, corepack and yarn are not used at run time; removing them drops their bundled packages' known CVEs (D-044).
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \
+    /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg
 WORKDIR /app/server
 COPY --from=build /app/server/package.json ./
 COPY --from=build /app/server/node_modules ./node_modules

@@ -637,5 +637,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Personal V1 block 4: `a2a.js status` reports delivery health (D-043, EXP-4.29); real sign-in start and Codex `/hooks`
   review left to the manual acceptance test.
 
+- Personal V1 block 5: scans, upgrade with data, 19 deployment checks, review of the changes; npm removed from the
+  server image (D-044, EXP-4.30). Personal V1 is a release candidate (`docs/PERSONAL_V1.md`).
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.
