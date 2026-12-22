@@ -372,6 +372,20 @@ describe('hook entry point (real subprocesses)', { skip: !WINDOWS }, () => {
       }
       assert.deepEqual(reasons(root), ['timeout']);
     });
+
+    it('waits longer in a hook Claude Code runs in the background, and within its own limit (EXP-4.32)', async () => {
+      const root = await stoppedReporterRoot();
+      writeFileSync(join(root, 'reporter', 'ipc-secret'), `${randomBytes(32).toString('hex')}\n`);
+      const silent = await impostor(root, () => undefined);
+      try {
+        const run = await runHook(root, { input: payload('SessionStart', randomUUID()) });
+        assertQuiet(run);
+        assert.ok(run.ms >= 2_900 && run.ms < 5_000, `${run.ms} ms`);
+      } finally {
+        await silent.close();
+      }
+      assert.deepEqual(reasons(root), ['timeout']);
+    });
   });
 
   describe('unauthorized reporter', () => {

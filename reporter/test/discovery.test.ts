@@ -57,7 +57,10 @@ describe('agent discovery', () => {
       return;
     }
     assert.ok(counts !== undefined, 'scan failed');
-    assert.deepEqual(Object.keys(counts).sort(), ['claude_code', 'codex']);
-    for (const n of Object.values(counts)) assert.ok(Number.isInteger(n) && n >= 0 && n <= 64);
+    assert.deepEqual(Object.keys(counts).sort(), ['claudePids', 'claude_code', 'codex']);
+    for (const n of [counts.claude_code, counts.codex]) assert.ok(Number.isInteger(n) && n >= 0 && n <= 64);
+    // This test runs inside Claude Code or beside it; every ID is a positive integer and none is sent (sender.ts copies two counts).
+    for (const pid of counts.claudePids) assert.ok(Number.isSafeInteger(pid) && pid > 0);
+    assert.ok(counts.claudePids.size >= counts.claude_code);
   });
 });

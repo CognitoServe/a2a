@@ -17,6 +17,7 @@
  *   (late asynchronous hooks) and do not change the status; only a new `prompt_submit` starts work again.
  * - `session_end` → Ended. Nothing but a later `session_start` (a resumed session) leaves Ended. Ended is never
  *   inferred from silence, a missing event or a timeout.
+ * - `agent_exit` (observed by the reporter: the agent's process exited without reporting an end, D-051) → Ended too.
  * - The first `session_start` (or one after Ended) → Idle (Level 1, D-046): the session is open and has not had a
  *   turn yet. A prompt, tool event or turn end leaves Idle like any other live status.
  * - `session_start` within a live session (clear, compaction, resume) changes nothing.
@@ -57,6 +58,7 @@ const RANK: Readonly<Record<EventType, number>> = {
   agent_stop: 5,
   agent_turn_failure: 5,
   session_end: 6,
+  agent_exit: 7,
 };
 
 const ACTIVE: ReadonlySet<Current> = new Set(['none', 'idle', 'working', 'needs_approval']);
@@ -67,6 +69,7 @@ export function next(current: Current, event: EventType): SessionStatus | undefi
     case 'session_start':
       return current === 'none' || current === 'ended' ? 'idle' : undefined;
     case 'session_end':
+    case 'agent_exit':
       return current === 'ended' ? undefined : 'ended';
     case 'prompt_submit':
       return current === 'ended' || current === 'working' ? undefined : 'working';

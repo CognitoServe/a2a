@@ -56,8 +56,8 @@ function UnmonitoredCards({ items }: { items: readonly Unmonitored[] }) {
             </div>
             <div className="text-xs text-zinc-400">{u.device ?? 'This computer'}</div>
             <div className="mt-1.5 text-xs text-zinc-500">
-              Detected but unmonitored: no hooks loaded, opened before the hooks were installed, or not yet sent its first event. A2A cannot tell which
-              process this is or what it does.
+              More agent processes run here than A2A has open sessions for: sessions started before the hooks were installed, in a folder
+              without them, or that have not sent an event yet. A2A cannot tell which process this is or what it does.
             </div>
           </div>
         </li>
@@ -170,7 +170,14 @@ export function DevicesView({ devices, now }: { devices: Loadable<readonly Devic
     return <Notice title="No devices yet" detail="A device appears once its reporter has contacted the server. Set one up with a2a.js setup (see the release notes)." />;
   }
   return (
-    <ul className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+    <div className="space-y-3">
+      <p className="max-w-4xl text-xs text-zinc-500">
+        <strong className="font-medium text-zinc-400">Running</strong> counts every agent program on the device, monitored or not, once a minute.{' '}
+        <strong className="font-medium text-zinc-400">Monitored</strong> counts its sessions that report through A2A and are not Ended. They differ when agents run
+        without hooks, or when a session was closed without reporting its end. Events made while a reporter is stopped are lost; run{' '}
+        <span className="font-mono text-zinc-400">node a2a.js status</span> on the device for hook coverage, delivery and lost events.
+      </p>
+      <ul className="grid grid-cols-1 gap-3 xl:grid-cols-2">
       {devices.value.map((d) => {
         const contact = d.last_seen_at !== null && now - Date.parse(d.last_seen_at) < CONTACT_MS;
         const counted = d.processes_at !== null && now - Date.parse(d.processes_at) <= 180_000;
@@ -195,18 +202,21 @@ export function DevicesView({ devices, now }: { devices: Loadable<readonly Devic
                   </dt>,
                   <dd key={`${p}d`} className="text-zinc-300">
                     {counted && processes !== null ? `${processes} running, ${monitored} monitored` : `${monitored} monitored; process count not available`}
+                    {counted && processes !== null && monitored > processes && (
+                      <span className="block text-amber-200/80">
+                        {monitored - processes} monitored {monitored - processes === 1 ? 'session has' : 'sessions have'} no running process: closed without reporting an end
+                        {p === 'claude-code' ? ' before A2A could see its process' : ''}.
+                      </span>
+                    )}
                   </dd>,
                 ];
               })}
             </dl>
-            <p className="mt-3 text-xs text-zinc-500">
-              Events made while the reporter is stopped are lost; run <span className="font-mono text-zinc-400">node a2a.js status</span> on this device for hook coverage, delivery and lost
-              events.
-            </p>
           </li>
         );
       })}
-    </ul>
+      </ul>
+    </div>
   );
 }
 
@@ -225,6 +235,7 @@ export function SettingsView({ account }: { account: ReactNode }) {
           <li>Lifecycle events with their times: session opened, instruction sent, tool started or finished, permission asked, turn ended, session ended.</li>
           <li>For tool events, only a category (reading, searching, editing, writing, terminal command, web, sub-agent, other), decided on your computer.</li>
           <li>How many Claude Code and Codex processes run on each device, every minute. Counts only.</li>
+          <li>That a monitored Claude Code session's process exited without reporting an end (process IDs stay on your computer).</li>
           <li>Folder and branch labels you chose, and names you give sessions.</li>
         </ul>
         <p className="mt-2 text-zinc-500">Never prompts, responses, commands, tool arguments, file contents, paths or secrets. A2A observes only: it cannot send prompts, approve requests or stop agents.</p>

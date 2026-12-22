@@ -293,7 +293,7 @@ describe('schema field set', () => {
     );
   });
 
-  it('has exactly the nine normalized event types', () => {
+  it('has exactly the ten normalized event types', () => {
     assert.deepEqual(
       [...EVENT_TYPES],
       [
@@ -306,9 +306,10 @@ describe('schema field set', () => {
         'tool_use_failure',
         'permission_request',
         'agent_turn_failure',
+        'agent_exit',
       ],
     );
-    assert.equal(new Set(EVENT_TYPES).size, 9);
+    assert.equal(new Set(EVENT_TYPES).size, 10);
   });
 });
 

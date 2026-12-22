@@ -20,7 +20,7 @@ import { newToken, post } from './support/fixtures.js';
 import { createCluster, type TestCluster } from './support/pg-cluster.js';
 
 type Type = NormalizedEvent['event_type'];
-const TYPES: readonly Type[] = ['session_start', 'prompt_submit', 'tool_use_start', 'tool_use_end', 'agent_stop', 'session_end', 'tool_use_failure', 'permission_request', 'agent_turn_failure'];
+const TYPES: readonly Type[] = ['session_start', 'prompt_submit', 'tool_use_start', 'tool_use_end', 'agent_stop', 'session_end', 'tool_use_failure', 'permission_request', 'agent_turn_failure', 'agent_exit'];
 const BASE = Date.UTC(2026, 11, 20, 9, 0, 0);
 
 /** Builds a session's events, one per second unless `offsets` (ms) are given. */
@@ -97,13 +97,13 @@ describe('approved statuses', () => {
 describe('transition table', () => {
   // Expected status after each event, for each status reachable from events. `=` means unchanged.
   const table: Record<'none' | Exclude<SessionStatus, 'lost_contact'>, Record<Type, SessionStatus | '='>> = {
-    none: { session_start: 'idle', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended' },
-    idle: { session_start: '=', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended' },
-    working: { session_start: '=', prompt_submit: '=', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended' },
-    needs_approval: { session_start: '=', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: '=', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended' },
-    your_turn: { session_start: '=', prompt_submit: 'working', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: '=', agent_turn_failure: 'failed', session_end: 'ended' },
-    failed: { session_start: '=', prompt_submit: 'working', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: 'your_turn', agent_turn_failure: '=', session_end: 'ended' },
-    ended: { session_start: 'idle', prompt_submit: '=', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: '=', agent_turn_failure: '=', session_end: '=' },
+    none: { session_start: 'idle', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended', agent_exit: 'ended' },
+    idle: { session_start: '=', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended', agent_exit: 'ended' },
+    working: { session_start: '=', prompt_submit: '=', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: 'needs_approval', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended', agent_exit: 'ended' },
+    needs_approval: { session_start: '=', prompt_submit: 'working', tool_use_start: 'working', tool_use_end: 'working', tool_use_failure: 'working', permission_request: '=', agent_stop: 'your_turn', agent_turn_failure: 'failed', session_end: 'ended', agent_exit: 'ended' },
+    your_turn: { session_start: '=', prompt_submit: 'working', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: '=', agent_turn_failure: 'failed', session_end: 'ended', agent_exit: 'ended' },
+    failed: { session_start: '=', prompt_submit: 'working', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: 'your_turn', agent_turn_failure: '=', session_end: 'ended', agent_exit: 'ended' },
+    ended: { session_start: 'idle', prompt_submit: '=', tool_use_start: '=', tool_use_end: '=', tool_use_failure: '=', permission_request: '=', agent_stop: '=', agent_turn_failure: '=', session_end: '=', agent_exit: '=' },
   };
   for (const [from, row] of Object.entries(table)) {
     for (const [event, expected] of Object.entries(row)) {

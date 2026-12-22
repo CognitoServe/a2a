@@ -28,6 +28,8 @@ export type Provider = (typeof PROVIDERS)[number];
  * - `permission_request`: a tool call needed a permission decision (it may be answered by a person or,
  *   where nobody can be asked, denied automatically). It says nothing about the decision itself.
  * - `agent_turn_failure`: the agent's turn ended because of an API error, in place of `agent_stop`.
+ * - `agent_exit`: observed by the reporter, not a hook: the session's agent process is no longer running and the
+ *   session reported no end (D-051). Claude Code on Windows only.
  */
 export const EVENT_TYPES = [
   'session_start',
@@ -39,8 +41,12 @@ export const EVENT_TYPES = [
   'tool_use_failure',
   'permission_request',
   'agent_turn_failure',
+  'agent_exit',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
+
+/** Event types the reporter observes itself; no hook event maps to them (D-051). */
+export const REPORTER_EVENT_TYPES: readonly EventType[] = ['agent_exit'];
 
 /**
  * Level 1 activity categories (D-045): what kind of tool an event concerns, mapped on the reporter from the tool's

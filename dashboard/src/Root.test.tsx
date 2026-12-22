@@ -39,6 +39,11 @@ const show = (auth: AuthApi, options: { hash?: string; clearHash?: () => void; a
 
 afterEach(cleanup);
 
+/** Team controls live in Settings (Dashboard V2). */
+async function openSettings() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Settings' }));
+}
+
 describe('modes', () => {
   it('shows the dashboard without sign-in in development mode', async () => {
     show(fakeAuth({ mode: 'development' }));
@@ -113,6 +118,7 @@ describe('invitations', () => {
   it('lets an admin create a single-use link, shown once', async () => {
     const invite = vi.fn(async () => ({ ok: true as const, data: { token: 'B'.repeat(43), expires_at: '2026-12-21T00:00:00.000Z' } }));
     show(fakeAuth({ mode: 'signed_in', account: ACCOUNT }, { invite }));
+    await openSettings();
     fireEvent.click(await screen.findByRole('button', { name: 'Invite a member' }));
     expect(((await screen.findByLabelText('Invitation link')) as HTMLInputElement).value).toBe(`https://a2a.test/#invite=${'B'.repeat(43)}`);
     expect(invite).toHaveBeenCalledWith('t1', 'member');
@@ -120,7 +126,9 @@ describe('invitations', () => {
 
   it('offers no invitations to members', async () => {
     show(fakeAuth({ mode: 'signed_in', account: { ...ACCOUNT, teams: [{ team_id: 't1', name: 'Team A', role: 'member', sharing: 'status_only' }] } }));
-    await screen.findByRole('button', { name: 'Sign out' });
+    await openSettings();
+    await screen.findByLabelText('Share with Team A');
+    expect(screen.queryByRole('button', { name: 'Invite a member' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Invite a member' })).toBeNull();
   });
 });
@@ -129,6 +137,7 @@ describe('sharing', () => {
   it('changes the level only once the server accepted it', async () => {
     const setSharing = vi.fn<AuthApi['setSharing']>().mockResolvedValueOnce({ ok: false, code: 'rate_limited' }).mockResolvedValueOnce({ ok: true, data: {} });
     show(fakeAuth({ mode: 'signed_in', account: ACCOUNT }, { setSharing }));
+    await openSettings();
     const select = (await screen.findByLabelText('Share with Team A')) as HTMLSelectElement;
     expect(select.value).toBe('status_only');
     fireEvent.change(select, { target: { value: 'nothing' } });
@@ -161,6 +170,7 @@ describe('members', () => {
       return { ok: true, data: {} };
     });
     show(fakeAuth({ mode: 'signed_in', account: ACCOUNT }, { members: async () => ({ ok: true, data: members }), removeMember }));
+    await openSettings();
     fireEvent.click(await screen.findByRole('button', { name: 'Members' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Remove grace' }));
     expect(removeMember).not.toHaveBeenCalled();
@@ -188,6 +198,7 @@ describe('devices', () => {
       return { ok: true as const, data: {} };
     });
     show(fakeAuth({ mode: 'signed_in', account: ACCOUNT }, { devices: async () => ({ ok: true, data: [{ ...device, revoked_at: revoked ? '2026-12-20T09:30:00.000Z' : null }] }), revokeDevice }));
+    await openSettings();
     fireEvent.click(await screen.findByRole('button', { name: 'Devices' }));
     await screen.findByText('laptop');
     fireEvent.click(screen.getByRole('button', { name: 'Enroll a device' }));

@@ -18,6 +18,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 
 import { readCredentials } from './credential.js';
 import type { Provider } from './event.js';
+import { SYNC } from './hook-sync.js';
 import { REPORTER_DIRECTORY_NAME } from './ipc.js';
 import { CLAUDE_CODE_HOOK_EVENTS } from './providers/claude-code.js';
 import { CODEX_HOOK_EVENTS } from './providers/codex.js';
@@ -45,11 +46,6 @@ export interface HookSet {
   readonly marker: string;
 }
 
-/** Synchronous where the event could otherwise be lost or overtaken (D-023, EXP-4.11). */
-const SYNC: Readonly<Record<Provider, readonly string[]>> = {
-  'claude-code': ['Stop', 'StopFailure', 'SessionEnd'],
-  codex: ['SessionStart', 'Stop', 'Interrupt', 'SessionEnd'],
-};
 
 /** Codex allows these hooks 3 seconds at most; A2A's hook ends itself after 2. */
 const SHORT: readonly string[] = ['Interrupt', 'SessionEnd'];

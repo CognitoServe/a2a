@@ -22,6 +22,11 @@ export interface AgentCounts {
   readonly codex: number;
 }
 
+/** One scan: the counts (sent) and the Claude Code process IDs (never sent, D-051). */
+export interface AgentScan extends AgentCounts {
+  readonly claudePids: ReadonlySet<number>;
+}
+
 const SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   "$all = @(Get-CimInstance Win32_Process -Filter \"Name='claude.exe' or Name='codex.exe'\" -Property ProcessId,ParentProcessId,Name,ExecutablePath)",
@@ -29,7 +34,9 @@ const SCRIPT = [
   "foreach ($p in $all) { if ([string]$p.ExecutablePath -notlike '*\\WindowsApps\\*') { $agent[$p.ProcessId] = $p.Name.ToLowerInvariant() } }",
   '$c = 0; $o = 0',
   "foreach ($id in $agent.Keys) { $p = $all | Where-Object { $_.ProcessId -eq $id } | Select-Object -First 1; if ($agent[$p.ParentProcessId] -eq $agent[$id]) { continue }; if ($agent[$id] -eq 'claude.exe') { $c++ } else { $o++ } }",
-  "[Console]::Out.Write(\"$c $o\")",
+  // Second line: the IDs of the Claude Code processes, for exit detection inside this reporter only (D-051).
+  "$ids = @($agent.Keys | Where-Object { $agent[$_] -eq 'claude.exe' } | Select-Object -First 256) -join ' '",
+  "[Console]::Out.Write(\"$c $o`n$ids\")",
 ].join('; ');
 
 const SCAN_TIMEOUT_MS = 15_000;
@@ -37,7 +44,7 @@ const SCAN_TIMEOUT_MS = 15_000;
 const FRESH_MS = 3 * 60_000;
 
 /** One scan. Resolves to undefined on any failure or unexpected output. Never rejects. */
-export function scanAgents(env: NodeJS.ProcessEnv = process.env): Promise<AgentCounts | undefined> {
+export function scanAgents(env: NodeJS.ProcessEnv = process.env): Promise<AgentScan | undefined> {
   return new Promise((resolve) => {
     if (process.platform !== 'win32') {
       resolve(undefined);
@@ -54,7 +61,7 @@ export function scanAgents(env: NodeJS.ProcessEnv = process.env): Promise<AgentC
     }
     const timer = setTimeout(() => child.kill(), SCAN_TIMEOUT_MS);
     child.stdout.on('data', (chunk: Buffer) => {
-      if (output.length < 64) output += chunk.toString('utf8');
+      if (output.length < 4_096) output += chunk.toString('utf8');
     });
     child.on('error', () => {
       clearTimeout(timer);
@@ -62,8 +69,9 @@ export function scanAgents(env: NodeJS.ProcessEnv = process.env): Promise<AgentC
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      const match = /^(\d{1,2}) (\d{1,2})$/.exec(output.trim());
-      resolve(code === 0 && match !== null ? { claude_code: Math.min(64, Number(match[1])), codex: Math.min(64, Number(match[2])) } : undefined);
+      const match = /^(\d{1,3}) (\d{1,3})(?:\r?\n([0-9 ]*))?$/.exec(output.trim());
+      const pids = new Set((match?.[3] ?? '').split(' ').filter((p) => /^[0-9]{1,10}$/.test(p)).map(Number));
+      resolve(code === 0 && match !== null ? { claude_code: Math.min(64, Number(match[1])), codex: Math.min(64, Number(match[2])), claudePids: pids } : undefined);
     });
   });
 }
@@ -75,7 +83,12 @@ export interface Discovery {
 }
 
 /** Scans now and then every `intervalMs`, one scan at a time. */
-export function startDiscovery(intervalMs = 60_000, scan: () => Promise<AgentCounts | undefined> = scanAgents, now: () => number = Date.now): Discovery {
+export function startDiscovery(
+  intervalMs = 60_000,
+  scan: () => Promise<AgentScan | AgentCounts | undefined> = scanAgents,
+  now: () => number = Date.now,
+  onScan?: (claudePids: ReadonlySet<number> | undefined) => void,
+): Discovery {
   let last: { counts: AgentCounts; at: number } | undefined;
   let running = false;
   let stopped = false;
@@ -83,8 +96,9 @@ export function startDiscovery(intervalMs = 60_000, scan: () => Promise<AgentCou
     if (running || stopped) return;
     running = true;
     try {
-      const counts = await scan();
-      if (counts !== undefined) last = { counts, at: now() };
+      const result = await scan();
+      if (result !== undefined) last = { counts: { claude_code: result.claude_code, codex: result.codex }, at: now() };
+      onScan?.(result !== undefined && 'claudePids' in result ? result.claudePids : undefined);
     } catch {
       // A failed scan only means no counts: discovery must never take the reporter down.
     } finally {

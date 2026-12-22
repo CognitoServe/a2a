@@ -5,7 +5,7 @@ import type { StatusApi } from './api/types.ts';
 import { App, type AppProps } from './App.tsx';
 import { Notice } from './components/Notice.tsx';
 
-export interface RootProps extends Omit<AppProps, 'api' | 'account'> {
+export interface RootProps extends Omit<AppProps, 'api' | 'account' | 'user'> {
   readonly api: StatusApi;
   readonly auth: AuthApi;
   /** The page's fragment (`location.hash`); an invitation arrives as `#invite=<token>`. */
@@ -76,7 +76,7 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
       </Centered>
     );
   }
-  return <App api={guarded} refreshMs={TEAM_REFRESH_MS} {...rest} account={<AccountBar auth={auth} account={state.account} origin={origin} onSignedOut={() => setState({ mode: 'signed_out' })} />} />;
+  return <App api={guarded} refreshMs={TEAM_REFRESH_MS} {...rest} account={<AccountBar auth={auth} account={state.account} origin={origin} />} user={<UserChip auth={auth} account={state.account} onSignedOut={() => setState({ mode: 'signed_out' })} />} />;
 }
 
 function Centered({ children }: { children: React.ReactNode }) {
@@ -151,27 +151,34 @@ function AcceptForm({ auth, token, signedIn, onDone }: { auth: AuthApi; token: s
   );
 }
 
-function AccountBar({ auth, account, origin, onSignedOut }: { auth: AuthApi; account: Account; origin: string; onSignedOut: () => void }) {
+/** The signed-in person and Sign out, in every view's header. */
+function UserChip({ auth, account, onSignedOut }: { auth: AuthApi; account: Account; onSignedOut: () => void }) {
+  return (
+    <div className="flex items-center gap-3 text-sm">
+      <span className="text-zinc-300">{account.user.display_name}</span>
+      <span className="text-zinc-500">{account.teams.map((t) => t.name).join(', ')}</span>
+      <button
+        type="button"
+        className="text-zinc-400 underline underline-offset-2 hover:text-zinc-200"
+        onClick={async () => {
+          await auth.logout();
+          onSignedOut();
+        }}
+      >
+        Sign out
+      </button>
+    </div>
+  );
+}
+
+/** Team controls (invitations, members, sharing, devices), shown in Settings (Dashboard V2). */
+function AccountBar({ auth, account, origin }: { auth: AuthApi; account: Account; origin: string }) {
   const adminOf = account.teams.filter((t) => t.role === 'admin');
   const [team, setTeam] = useState(adminOf[0]?.team_id);
   const [link, setLink] = useState<string | undefined>();
   const [problem, setProblem] = useState<string | undefined>();
   return (
-    <div className="flex flex-col items-end gap-1 text-sm">
-      <div className="flex items-center gap-3">
-        <span className="text-zinc-300">{account.user.display_name}</span>
-        <span className="text-zinc-500">{account.teams.map((t) => t.name).join(', ')}</span>
-        <button
-          type="button"
-          className="text-zinc-400 underline underline-offset-2 hover:text-zinc-200"
-          onClick={async () => {
-            await auth.logout();
-            onSignedOut();
-          }}
-        >
-          Sign out
-        </button>
-      </div>
+    <div className="flex flex-col items-start gap-2 text-sm">
       {team !== undefined && (
         <div className="flex items-center gap-2">
           {adminOf.length > 1 && (

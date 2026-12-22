@@ -24,9 +24,19 @@ import { defaultKeyStoreRoot } from './key-store.js';
 import { labelsFor } from './labels.js';
 import { CLAUDE_CODE_ALLOWED_FIELDS, extractClaudeCodeMetadata } from './providers/claude-code-hook.js';
 import { sendEvent } from './reporter-client.js';
+import { SYNC } from './hook-sync.js';
 
 /** Internal lifetime limit (R2). Proposed value; the hook normally finishes in well under 200 ms. */
 const LIFETIME_MS = 2_000;
+/**
+ * Lifetime of a Claude Code hook the agent does not wait for (`async`, D-023). While Claude Code starts, the computer can
+ * be busy enough for 2 s to pass before the event is handed over (EXP-4.32: a lost `SessionStart`); such a hook can
+ * take longer without delaying the agent. Below Claude Code's 10 s hook timeout. Hooks the agent waits for, and every
+ * Codex hook, keep `LIFETIME_MS`.
+ */
+const BACKGROUND_LIFETIME_MS = 8_000;
+/** Longest wait for the reporter's answer in a background hook (1 s otherwise). */
+const BACKGROUND_EXCHANGE_MS = 3_000;
 /** Time kept in reserve after the IPC exchange for recording a diagnostic and exiting. */
 const EXIT_RESERVE_MS = 200;
 const DIAGNOSTICS_FILE_NAME = 'hook-failures.log';
@@ -50,6 +60,8 @@ let finished = false;
 let oversized = false;
 let root: string | undefined;
 let provider: 'claude-code' | 'codex' = 'claude-code';
+/** Set once the input names an event Claude Code runs in the background. */
+let background = false;
 
 function finish(diagnostic?: HookDiagnostic): void {
   if (finished) {
@@ -97,9 +109,10 @@ async function deliver(input: Buffer): Promise<void> {
     finish(extracted.error.code === 'unsupported_event' ? 'unsupported_event' : 'invalid_input');
     return;
   }
+  background = provider === 'claude-code' && !SYNC['claude-code'].includes(extracted.metadata.hookEventName);
   const labels = await labelsFor(root as string, parsed.value);
-  const remaining = LIFETIME_MS - EXIT_RESERVE_MS - (Date.now() - started);
-  const result = await sendEvent({ ...extracted.metadata, ...(provider === 'codex' ? { provider } : {}), ...labels }, { root: root as string, timeoutMs: Math.max(1, Math.min(1_000, remaining)) });
+  const remaining = (background ? BACKGROUND_LIFETIME_MS : LIFETIME_MS) - EXIT_RESERVE_MS - (Date.now() - started);
+  const result = await sendEvent({ ...extracted.metadata, ...(provider === 'codex' ? { provider } : {}), ...labels }, { root: root as string, timeoutMs: Math.max(1, Math.min(background ? BACKGROUND_EXCHANGE_MS : 1_000, remaining)) });
   if (result.ok) {
     finish();
     return;
@@ -116,7 +129,11 @@ function main(): void {
   process.on('uncaughtException', () => finish('internal_error'));
   process.on('unhandledRejection', () => finish('internal_error'));
   // Stalled stdin or a stalled exchange; an oversized input has been recorded already.
-  setTimeout(() => finish(oversized ? undefined : 'lifetime_exceeded'), LIFETIME_MS);
+  // A background Claude Code hook whose input has arrived gets until BACKGROUND_LIFETIME_MS; nothing else does.
+  setTimeout(() => {
+    if (background) setTimeout(() => finish('lifetime_exceeded'), BACKGROUND_LIFETIME_MS - LIFETIME_MS);
+    else finish(oversized ? undefined : 'lifetime_exceeded');
+  }, LIFETIME_MS);
 
   const args = process.argv.slice(2);
   // `--provider codex` (last) marks a Codex hook; without it the payload is Claude Code's.

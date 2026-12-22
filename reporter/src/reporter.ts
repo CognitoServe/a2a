@@ -70,7 +70,9 @@ import {
   writeNextCredential,
   type Credential,
 } from './credential.js';
-import { startDiscovery } from './discovery.js';
+import { scanAgents, startDiscovery } from './discovery.js';
+import { createExitTracker, readClaudeRegistry } from './process-exit.js';
+import { deriveSessionRef } from './session-ref.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 import { ACTIVITY_EVENT_TYPES } from './event.js';
 import { isActivity, isBranchName, isRepositoryLabel, validateEvent } from './validate.js';
@@ -228,6 +230,8 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     const pipeName = pipeNameFor(root);
     const secret = randomBytes(SECRET_BYTES);
     let sender: Sender | undefined;
+    // Sessions whose agent process exits without reporting an end (D-051); with discovery only.
+    const exits = options.discoverAgents === true ? createExitTracker() : undefined;
     service = createService({
       key: keyResult.key,
       queue: queueResult.queue,
@@ -239,6 +243,11 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       removeSecret: () => removeFile(secretPath),
       onEnqueued: () => sender?.notify(),
       onStop: options.onStopRequest,
+      onSessionEvent: (provider, sessionId, eventType) => {
+        if (exits === undefined || provider !== 'claude-code') return;
+        if (eventType === 'session_end') exits.ended(sessionId);
+        else exits.saw(sessionId);
+      },
     });
 
     // Holding the pipe makes this the only reporter for the root, so its files can be written from here on.
@@ -276,7 +285,17 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
 
     let saveTimer: NodeJS.Timeout | undefined;
     // Agent process counts for heartbeats (D-048), only when asked for (the long-running reporter, never tests by default).
-    const discovery = options.discoverAgents === true && (delivery !== undefined || team !== undefined) ? startDiscovery() : undefined;
+    const discovery =
+      options.discoverAgents === true && (delivery !== undefined || team !== undefined)
+        ? startDiscovery(60_000, scanAgents, Date.now, (pids) => {
+            for (const sessionId of exits?.scan(readClaudeRegistry(), pids) ?? []) {
+              const ref = deriveSessionRef(keyResult.key, 'claude-code', sessionId);
+              if (!ref.ok) continue;
+              const event = validateEvent({ schema_version: 1, event_id: randomUUID(), provider: 'claude-code', session_ref: ref.sessionRef, event_type: 'agent_exit', observed_at: new Date().toISOString() });
+              if (event.ok && queueResult.queue.enqueue(event.event).ok) sender?.notify();
+            }
+          })
+        : undefined;
     const credentials = team === undefined ? undefined : teamCredentials(directory, team);
     const saveDelivery = () => {
       clearTimeout(saveTimer);
@@ -443,6 +462,8 @@ interface ServiceOptions {
   readonly removeSecret: () => void;
   /** Called after a new event was stored in the queue. */
   readonly onEnqueued: () => void;
+  /** A hook event of this session was stored (exit tracking, D-051). The session ID never leaves this process. */
+  readonly onSessionEvent?: (provider: 'claude-code' | 'codex', sessionId: string, eventType: string) => void;
   /** A client that holds the run's secret asked this process to stop; without it such requests are refused. */
   readonly onStop?: (() => void) | undefined;
 }
@@ -648,6 +669,7 @@ function createService(options: ServiceOptions) {
         return;
       }
       increment(stored.duplicate ? 'duplicate' : 'accepted');
+      if (typeof request['session_id'] === 'string') options.onSessionEvent?.(request['provider'] === 'codex' ? 'codex' : 'claude-code', request['session_id'], event.event.event_type);
       finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: stored.duplicate });
       if (!stored.duplicate) {
         options.onEnqueued();

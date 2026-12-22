@@ -49,6 +49,7 @@ export const EVENT_LABEL: Readonly<Record<EventType, string>> = {
   agent_stop: 'Finished responding',
   agent_turn_failure: 'Turn failed',
   session_end: 'Session ended',
+  agent_exit: 'Agent process exited (no end reported)',
 };
 
 export const ERROR_MESSAGE: Readonly<Record<ApiErrorCode, string>> = {
@@ -136,7 +137,7 @@ export function describeActivity(session: Pick<SessionView, 'status' | 'last_eve
     case 'lost_contact':
       return 'Reporter not heard from: current state unknown';
     case 'ended':
-      return 'Session ended';
+      return session.last_event_type === 'agent_exit' ? 'Closed: its process exited without reporting an end' : 'Session ended';
     case 'working':
       if (session.last_event_type === 'tool_use_start' && activity !== undefined) return activity.now;
       if (session.last_event_type === 'tool_use_failure') return activity === undefined ? 'A tool action failed; still in the turn' : `${capitalized(activity.noun)} failed; still in the turn`;

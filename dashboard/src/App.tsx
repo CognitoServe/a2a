@@ -24,6 +24,8 @@ export interface AppProps {
   readonly refreshMs?: number;
   /** Team mode: the signed-in account's bar (name, teams, sign out, invitations). */
   readonly account?: React.ReactNode;
+  /** Team mode: the signed-in person and Sign out, shown in every header. */
+  readonly user?: React.ReactNode;
   /** The view shown first (default Overview). */
   readonly initialView?: View;
 }
@@ -36,7 +38,7 @@ const VIEW_INTRO: Readonly<Record<View, string>> = {
   settings: 'Your account and what A2A records.',
 };
 
-export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS, account, initialView = 'overview' }: AppProps) {
+export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS, account, user, initialView = 'overview' }: AppProps) {
   const [view, setView] = useState<View>(initialView);
   const [liveProvider, setLiveProvider] = useState<Provider | undefined>();
   const [liveDevice, setLiveDevice] = useState<string | undefined>();
@@ -95,12 +97,12 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
     <div className="flex h-screen min-w-[960px] overflow-hidden">
       <Sidebar sessions={sessions} devices={devices} view={view} onView={(v) => { setView(v); }} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} />
       <main id="sessions" className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-start justify-between gap-4 border-b border-zinc-800 px-6 py-4">
+        <header className="flex items-center justify-between gap-4 border-b border-zinc-800 px-6 py-3">
           <div>
             <h1 className="text-lg font-semibold tracking-tight text-zinc-50">{history ? 'Sessions' : VIEW_LABEL[view]}</h1>
             <p className="text-sm text-zinc-500">{VIEW_INTRO[view]}</p>
           </div>
-          {view !== 'settings' && account}
+          {user}
         </header>
         <div className="flex min-h-0 flex-1">
           <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">

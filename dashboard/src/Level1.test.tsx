@@ -38,6 +38,8 @@ describe('activity wording', () => {
     expect(describeActivity({ status: 'lost_contact', last_event_type: 'tool_use_start', last_activity: 'edit' })).toMatch(/unknown/);
     expect(describeEvent({ event_type: 'tool_use_failure', activity: 'command' })).toBe('Failed while running a terminal command');
     expect(describeEvent({ event_type: 'agent_stop', activity: null })).toBe('Finished responding');
+    expect(describeActivity({ status: 'ended', last_event_type: 'agent_exit', last_activity: null })).toBe('Closed: its process exited without reporting an end');
+    expect(describeEvent({ event_type: 'agent_exit', activity: null })).toBe('Agent process exited (no end reported)');
   });
 
   it('titles a session by its name, else its folder label, else provider and short reference', () => {
@@ -84,6 +86,19 @@ describe('grouping and counters', () => {
     expect(unmonitored([device({ claude_code_processes: 0, claude_code_monitored: 2 })], NOW)).toEqual([]);
     expect(overviewCounts([], [device({})], NOW).detected).toBe(4);
     expect(overviewCounts([], [device({ processes_at: null, claude_code_processes: null, codex_processes: null })], NOW).detected).toBeUndefined();
+  });
+});
+
+describe('devices view (EXP-4.32)', () => {
+  it('says when monitored sessions outnumber running processes, and explains both numbers once', async () => {
+    const fixture = api();
+    const stale: StatusApi = {
+      ...fixture,
+      listDevices: async () => ({ ok: true, data: { devices: [{ reporter_id: 'r', device: 'laptop', last_seen_at: at(5), claude_code_processes: 1, codex_processes: 0, processes_at: at(20), claude_code_monitored: 3, codex_monitored: 0 }] } }),
+    };
+    show({ api: stale, view: 'devices' });
+    expect(await screen.findByText(/2 monitored sessions have no running process/)).toBeTruthy();
+    expect(screen.getAllByText(/counts every agent program/)).toHaveLength(1);
   });
 });
 

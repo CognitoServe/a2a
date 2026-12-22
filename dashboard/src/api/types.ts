@@ -22,6 +22,7 @@ export const EVENT_TYPES = [
   'tool_use_failure',
   'permission_request',
   'agent_turn_failure',
+  'agent_exit',
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { EVENT_TYPES } from '../src/event.js';
+import { EVENT_TYPES, REPORTER_EVENT_TYPES } from '../src/event.js';
 import { CLAUDE_CODE_HOOK_EVENTS, claudeCodeEventType } from '../src/providers/claude-code.js';
 
 describe('Claude Code hook event mapping', () => {
@@ -29,9 +29,10 @@ describe('Claude Code hook event mapping', () => {
     assert.notEqual(claudeCodeEventType('StopFailure'), claudeCodeEventType('Stop'));
   });
 
-  it('covers every normalized event type exactly once', () => {
+  it('covers every hook-derived event type exactly once, and never a reporter-observed one (D-051)', () => {
     const mapped = CLAUDE_CODE_HOOK_EVENTS.map((name) => claudeCodeEventType(name));
-    assert.deepEqual([...mapped].sort(), [...EVENT_TYPES].sort());
+    assert.deepEqual([...mapped].sort(), EVENT_TYPES.filter((t) => !REPORTER_EVENT_TYPES.includes(t)).sort());
+    assert.equal(claudeCodeEventType('AgentExit'), undefined);
   });
 
   const unsupported: unknown[] = [
