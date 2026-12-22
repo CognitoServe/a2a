@@ -22,7 +22,7 @@ Classes: **VC** verified complete · **NL** implemented, not live-verified · **
 | Cancel in Claude Code (Esc) | NL | — | Unknown whether any hook fires |
 | Hooks never block agents | VC | EXP-0.2.5, 1.5.3, 4.21, 4.25 | 2 s limit; a busy PC can lose an event (EXP-4.23) |
 | Timeline: labels, local time with zone, receipt delay, gaps, missing-data notes | VC | EXP-4.6, 4.7 | |
-| Card: last observed activity | VC (auto) | D-042 | Start time only in details |
+| Card: start time, last observed activity; details: last contact | VC | D-042, EXP-4.27 | |
 | Search, filters, pagination | VC | EXP-4.9, 4.23 | Filters are on loaded sessions (up to 1,000) |
 | History survives restarts, duplicates, reordering | VC | EXP-2.4, 4.5, 4.9 | |
 | 30-day retention | VC (auto) | EXP-4.19 | 30 real days not passed |

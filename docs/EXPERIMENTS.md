@@ -1592,3 +1592,15 @@ Throwaway team server, two disposable project folders set up with `a2a.js setup 
   With the reporter stopped, one real hook run produced "1 (1 because the reporter was not running)".
 - **Not done:** detecting agents that run without hooks. It would need listing the user's processes, a new kind of data
   collection; not built (personal V1 matrix: unsupported).
+
+## EXP-4.27 — Personal V1 block 2: identification and history (2026-12-22)
+- **Cards and details [Verified, automated]:** cards show the start time (or "First event" when the start was not
+  observed) and the last observed event; details add the last contact time (latest event or heartbeat received).
+- **Real sessions [Verified]:** `/a2a-live-check` with the block 1–2 code and migration 0009: Claude Code timelines
+  `session_start > prompt_submit > agent_stop > session_end`, sessions of two devices and two teams kept apart, labels
+  arrive, leak search 0 hits in database, reporter files, process output and PostgreSQL log, nothing left behind.
+- **Codex [Blocked, external]:** `codex exec` exited 1: the account's usage limit was reached (confirmed by hand). A2A
+  recorded `session_start > prompt_submit > session_end` and no invented end of turn, which is correct for a failed
+  Codex turn (Codex has no failure hook). Codex timelines were verified at the same versions in EXP-4.25.
+- Restart, replay, duplicates and reordering were verified before (EXP-2.4, 4.5, 4.9) and not repeated; the engine
+  version bump that fills `last_event_type` is covered by the session-index recomputation test.

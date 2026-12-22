@@ -628,5 +628,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Personal V1 (`docs/PERSONAL_V1.md`) block 1: interactive Claude Code verified, no-event note, last activity on cards,
   `a2a.js status` coverage and lost events (D-042, EXP-4.26).
 
+- Personal V1 block 2: start time on cards, last contact in details; live check passed for Claude Code, Codex blocked by
+  its usage limit (EXP-4.27).
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

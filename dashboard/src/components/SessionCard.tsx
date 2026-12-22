@@ -1,5 +1,5 @@
 import type { SessionView } from '../api/types.ts';
-import { elapsedSince, EVENT_LABEL, PROVIDER_LABEL, shortRef, STATUS_TONE, UNCONFIRMED_TEXT, unconfirmedFor } from '../format.ts';
+import { elapsedSince, EVENT_LABEL, formatDateTime, formatWhen, PROVIDER_LABEL, shortRef, STATUS_TONE, UNCONFIRMED_TEXT, unconfirmedFor } from '../format.ts';
 import { StatusLabel } from './StatusDot.tsx';
 
 export function SessionCard({ session, now, selected, onSelect }: { session: SessionView; now: number; selected: boolean; onSelect: () => void }) {
@@ -39,6 +39,9 @@ export function SessionCard({ session, now, selected, onSelect }: { session: Ses
       <div className="mt-1.5 flex items-center gap-3 text-xs text-zinc-500">
         <span className="truncate tabular-nums" title="Last observed event">
           {EVENT_LABEL[session.last_event_type]} {elapsedSince(session.last_event_at, now)} ago
+        </span>
+        <span className="tabular-nums" title={formatDateTime(session.first_event_at)}>
+          {session.start_missing ? 'First event' : 'Started'} {formatWhen(session.first_event_at, now)}
         </span>
         <span className="tabular-nums">{session.event_count} events</span>
         {session.start_missing && <span className="rounded border border-zinc-700 px-1.5 py-px text-zinc-400">Start not observed</span>}

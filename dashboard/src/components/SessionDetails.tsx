@@ -78,6 +78,12 @@ export function SessionDetails({
                   {formatDateTime(value.value.session.last_event_at)} <span className="text-zinc-500">({elapsedSince(value.value.session.last_event_at, now)} ago)</span>
                 </span>
               </Field>
+              <Field label="Last contact">
+                <span className="tabular-nums">
+                  {formatDateTime(value.value.session.last_seen_at)} <span className="text-zinc-500">({elapsedSince(value.value.session.last_seen_at, now)} ago)</span>
+                </span>
+                <span className="block text-xs text-zinc-500">Latest event or reporter heartbeat received by the server.</span>
+              </Field>
               <Field label="Events">{value.value.session.event_count}</Field>
               <Field label={value.value.session.start_missing ? 'First event' : 'Started'}>
                 <span className="tabular-nums">{formatDateTime(value.value.session.first_event_at)}</span>

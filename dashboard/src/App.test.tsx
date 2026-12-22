@@ -229,6 +229,10 @@ describe('session selection', () => {
     const timeline = await within(panel).findByRole('list', { name: 'Event timeline' });
     expect(panel.textContent).toContain(session.session_ref);
     expect(panel.textContent).toContain('The start is not in the history.');
+    expect(panel.textContent).toContain('Last contact');
+    expect(cards()[index]?.textContent).toMatch(/First event (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}/);
+    const started = data.sessions.findIndex((s) => !s.start_missing);
+    expect(cards()[started]?.textContent).toMatch(/Started (\d{4}-\d{2}-\d{2} )?\d{2}:\d{2}/);
     expect(within(timeline).getAllByRole('listitem')).toHaveLength(data.timelines[session.session_ref]?.length ?? -1);
     fireEvent.click(within(panel).getByRole('button', { name: 'Close details' }));
     expect(screen.queryByRole('complementary', { name: 'Session details' })).toBeNull();

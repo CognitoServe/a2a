@@ -95,6 +95,12 @@ export function zoneLabel(iso: string): string {
 /** `2026-12-20 15:10:00 UTC+05:30`: local date and time with the zone, for single timestamps. */
 export const formatDateTime = (iso: string) => `${formatDate(iso)} ${formatClock(iso)} ${zoneLabel(iso)}`;
 
+/** `17:05` today, `2026-12-20 17:05` on another day: compact local start times for cards. */
+export function formatWhen(iso: string, now: number): string {
+  const clock = formatClock(iso).slice(0, 5);
+  return formatDate(iso) === formatDate(new Date(now).toISOString()) ? clock : `${formatDate(iso)} ${clock}`;
+}
+
 /** History notes: what is known to be missing or was ignored. Never a claim about unobserved activity. */
 export const NOTE_LABEL: Readonly<Record<HistoryNote, string>> = {
   start_missing: 'Earlier events are not in the history (not observed, or deleted after the retention period)',
