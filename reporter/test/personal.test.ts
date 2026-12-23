@@ -171,7 +171,7 @@ describe('personal store', () => {
     s.close();
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE timeline; ALTER TABLE conversations DROP COLUMN project; ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; DROP TABLE usage; UPDATE meta SET v = CAST('1' AS BLOB) WHERE k = 'schema';");
+    db.exec("DROP TABLE timeline; ALTER TABLE conversations DROP COLUMN project; ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; DROP TABLE usage; ALTER TABLE conversations DROP COLUMN bookmarked; UPDATE meta SET v = CAST('1' AS BLOB) WHERE k = 'schema';");
     db.close();
     const reopened = await openPersonalStore(file, key, LIMITS);
     assert.ok(reopened !== undefined);

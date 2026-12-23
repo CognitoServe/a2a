@@ -35,7 +35,7 @@ const turn = (seq: number, prompt: string | null, response: string | null, statu
 });
 const ev = (s: number, type: string, activity: string | null = null): TimelineEvent => ({ at: at(s), type, activity });
 const page = (turns: Turn[], timeline: TimelineEvent[], ended = false): ConversationPage => ({
-  conversation: { session_ref: 'a'.repeat(64), provider: 'claude-code', first_at: at(0), last_at: timeline.at(-1)?.at ?? at(0), title: null, auto_title: null, custom_title: null, project_source: null, turns: turns.length, project: null, last_turn_status: null, last_event: null, ended },
+  conversation: { session_ref: 'a'.repeat(64), provider: 'claude-code', first_at: at(0), last_at: timeline.at(-1)?.at ?? at(0), title: null, auto_title: null, custom_title: null, project_source: null, bookmarked: false, turns: turns.length, project: null, last_turn_status: null, last_event: null, ended },
   turns,
   timeline,
   has_earlier: false,

@@ -20,7 +20,17 @@ const INDEX = `<!doctype html>
 <div class="notice"><span>Only on this computer. Your exact prompts, each turn's final agent message and the activity A2A observed; encrypted at rest, never sent to the A2A server or your team.</span> <span id="arrivals"></span></div>
 <main>
   <aside>
-    <input id="search" type="search" placeholder="Search whole words" aria-label="Search personal history" autocomplete="off">
+    <input id="search" type="search" placeholder="Search names, prompts, replies, projects" aria-label="Search personal history" autocomplete="off">
+    <details id="filters"><summary class="small">Filters and sorting</summary>
+      <div class="fgrid">
+        <select id="f-provider" aria-label="Agent"><option value="">Any agent</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option></select>
+        <select id="f-project" aria-label="Project"><option value="">Any project</option></select>
+        <select id="f-state" aria-label="State"><option value="">Any state</option><option value="working">Working</option><option value="needs_approval">Needs approval</option><option value="your_turn">Your turn</option><option value="failed">Failed</option><option value="quiet">Quiet</option><option value="ended">Ended</option></select>
+        <select id="f-sort" aria-label="Sort"><option value="relevance">Best match first</option><option value="date">Newest first</option></select>
+        <label class="small">From <input id="f-from" type="date"></label><label class="small">To <input id="f-to" type="date"></label>
+        <label class="small"><input id="f-bookmarked" type="checkbox"> Bookmarked only</label>
+      </div>
+    </details>
     <ul id="list" aria-label="Conversations"></ul>
     <button id="more" type="button" hidden>Load more conversations</button>
     <p class="muted small pad">Conversations from before recording was turned on were not recorded. A2A does not read the agents' own transcript files, so it cannot recover them.</p>
@@ -39,7 +49,10 @@ const USAGE_CSS = `.usage .cards{display:grid;grid-template-columns:repeat(auto-
 .chart{width:100%;height:auto;max-height:200px}.chart .axis{fill:var(--muted);font-size:10px}
 .utable{width:100%;border-collapse:collapse;font-size:12px}.utable th{color:var(--muted);text-align:left;font-weight:500;border-bottom:1px solid var(--line);padding:4px 6px}
 .utable td{border-bottom:1px solid var(--line);padding:5px 6px}.utable tr.click{cursor:pointer}.utable tr.click:hover{background:rgba(34,211,238,.06)}
-#usage,#notify{margin-right:10px}.opts{display:grid;gap:4px;margin-bottom:8px}.opt{display:flex;gap:8px;align-items:center;margin:4px 0}
+#usage,#notify{margin-right:10px}#filters{margin:0 12px 8px}#filters summary{cursor:pointer;color:var(--muted)}
+.fgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}.fgrid select,.fgrid input{margin:0;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px}
+.fgrid label{display:flex;gap:4px;align-items:center}.snip{font-weight:400;font-size:12px;color:var(--text);cursor:pointer;margin:2px 0 4px;white-space:normal!important;overflow:hidden;text-overflow:clip!important;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
+mark{background:rgba(34,211,238,.25);color:inherit;border-radius:2px}.turn.flash{outline:2px solid var(--cyan);outline-offset:2px}.opts{display:grid;gap:4px;margin-bottom:8px}.opt{display:flex;gap:8px;align-items:center;margin:4px 0}
 .opt input[type=checkbox]{margin:0}.num{margin:0;width:90px;padding:4px 6px}`;
 
 const CSS = `:root{color-scheme:dark;--bg:#070b16;--panel:#0d1424;--line:#1c2740;--text:#d6deeb;--muted:#7d8aa5;--cyan:#22d3ee;--amber:#fbbf24;--red:#f87171;--green:#34d399}
@@ -99,10 +112,10 @@ const JS = `'use strict';
 (() => {
   const parseMarkdown = ${parseMarkdown.toString()};
   const HEX = /^[0-9a-f]{64}$/;
-  let wanted = null;
+  let wanted = null; let wantedTurn = null;
   const hash = location.hash.slice(1);
   if (HEX.test(hash)) localStorage.setItem('a2a-token', hash);
-  else if (hash.startsWith('session=') && HEX.test(hash.slice(8))) wanted = hash.slice(8);
+  else if (hash.startsWith('session=') && HEX.test(hash.slice(8, 72))) { wanted = hash.slice(8, 72); const m = /^&turn=(\\d{1,9})$/.exec(hash.slice(72)); if (m) wantedTurn = Number(m[1]); }
   if (hash) history.replaceState(null, '', '/');
   // A new link opened in this tab (unlock or a session from the dashboard) changes only the fragment: start again.
   window.addEventListener('hashchange', () => location.reload());
@@ -179,7 +192,7 @@ const JS = `'use strict';
   function item(c) {
     const li = el('li'); li.tabIndex = 0; li.setAttribute('aria-selected', String(c.session_ref === selected)); li.dataset.ref = c.session_ref;
     const st = el('div', 'small'); if (c.state) { st.append(el('span', 'st ' + c.state.state, STATE[c.state.state])); if (c.state.attention) st.append(el('span', 'attn', c.state.attention)); }
-    li.append(el('div', 't', (c.title || (c.turns ? 'Untitled: no prompt recorded' : 'Activity only, no prompt recorded')) + (c.custom_title ? ' ✎' : '')), st, el('div', 'muted small', NAME[c.provider] + (c.project ? ' · ' + c.project : '') + ' · ' + c.turns + (c.turns === 1 ? ' turn · ' : ' turns · ') + when(c.last_at)));
+    li.append(el('div', 't', (c.title || (c.turns ? 'Untitled: no prompt recorded' : 'Activity only, no prompt recorded')) + (c.custom_title ? ' ✎' : '') + (c.bookmarked ? ' ★' : '')), st, el('div', 'muted small', NAME[c.provider] + (c.project ? ' · ' + c.project : '') + ' · ' + c.turns + (c.turns === 1 ? ' turn · ' : ' turns · ') + when(c.last_at)));
     li.onclick = () => open(c.session_ref).catch(fail); li.onkeydown = (e) => { if (e.key === 'Enter') open(c.session_ref).catch(fail); };
     return li;
   }
@@ -240,7 +253,7 @@ const JS = `'use strict';
     return ol;
   }
   function turnView(t, isLast, ended, events, ts) {
-    const box = el('article', 'turn'); box.append(turnStrip(ts));
+    const box = el('article', 'turn'); box.id = 'turn-' + t.seq; box.append(turnStrip(ts));
     const p = el('div', 'part'); const pl = el('div', 'label'); pl.append(el('span', 'you', 'You wrote'), el('span', null, when(t.prompt_at)));
     p.append(pl, t.prompt === null ? el('p', 'muted', 'No prompt recorded for this turn. It may have started without a typed prompt (for example after a background task), or its prompt was not observed.') : el('div', 'prompt', t.prompt));
     if (t.prompt_truncated) p.append(el('div', 'cut', 'Cut at 256 KB.'));
@@ -283,6 +296,9 @@ const JS = `'use strict';
       const proj = el('button', null, c.project ? 'Edit project' : 'Set project'); proj.type = 'button';
       proj.onclick = () => { const v = prompt('Project label for this session (only on this computer; empty to clear):', c.project_source === 'custom' ? c.project : ''); if (v !== null) save('project', v.trim() ? v.trim().slice(0, 60) : null); };
       const extra = [];
+      const star = el('button', null, c.bookmarked ? '★ Bookmarked' : '☆ Bookmark'); star.type = 'button'; star.setAttribute('aria-pressed', String(c.bookmarked));
+      star.onclick = async () => { await api('/api/conversations/' + ref + '/bookmark', { method: 'PUT', body: JSON.stringify({ value: !c.bookmarked }) }).catch(fail); c.bookmarked = !c.bookmarked; star.textContent = c.bookmarked ? '★ Bookmarked' : '☆ Bookmark'; star.setAttribute('aria-pressed', String(c.bookmarked)); };
+      extra.push(star);
       if (c.custom_title) { const reset = el('button', null, 'Use automatic name'); reset.type = 'button'; reset.onclick = () => save('name', null); extra.push(reset); }
       bar.append(el('h1', null, c.title || 'Untitled: no prompt recorded'), ren, ...extra, proj, exp, del);
       const origin = el('div', 'muted small', c.custom_title ? 'Your name for this session' + (c.auto_title ? ' · automatic: ' + c.auto_title : '') : c.auto_title ? 'Named automatically from your first prompt' : 'No prompt recorded, so no automatic name');
@@ -293,7 +309,7 @@ const JS = `'use strict';
       current.summary = summary; current.bySeq = new Map((summary ? summary.turns : []).map((x) => [x.seq, x]));
       d.append(bar, origin, meta, summary ? taskPanel(summary) : el('div'), el('div', null), el('div', null));
     }
-    current.turns = page.turns.concat(current.turns);
+    current.turns = page.turns.concat(current.turns); current.has_earlier = page.has_earlier;
     current.timeline = page.timeline.concat(current.timeline.filter((e) => !page.timeline.some((p) => p.at === e.at && p.type === e.type)));
     const [, , , , earlierBox, turnsBox] = d.children;
     earlierBox.replaceChildren();
@@ -312,17 +328,58 @@ const JS = `'use strict';
   }
   let timer;
   $('search').oninput = (e) => { clearTimeout(timer); timer = setTimeout(() => search(e.target.value).catch(fail), 250); };
-  async function search(q) {
-    if (!q.trim()) { await list(); return; }
-    const { hits } = await api('/api/search?q=' + encodeURIComponent(q));
-    const ul = $('list'); ul.replaceChildren(); $('more').hidden = true;
-    if (hits.length === 0) ul.append(el('li', 'muted', 'No matches.'));
-    for (const h of hits) {
-      const li = el('li'); li.tabIndex = 0; li.dataset.ref = h.session_ref;
-      li.append(el('div', 't', h.snippet), el('div', 'muted small', (h.kind === 'prompt' ? 'You wrote' : 'Agent') + ' · ' + when(h.at)));
-      li.onclick = () => open(h.session_ref).catch(fail); ul.append(li);
+  // ---------- search and filters (D-063)
+  let findOffset = 0;
+  const filterValues = () => ({ q: $('search').value.trim(), provider: $('f-provider').value, project: $('f-project').value, state: $('f-state').value, from: $('f-from').value, to: $('f-to').value, bookmarked: $('f-bookmarked').checked ? '1' : '', sort: $('f-sort').value });
+  const filtering = (f) => f.q || f.provider || f.project || f.state || f.from || f.to || f.bookmarked;
+  function highlighted(text, terms) {
+    const box = el('div', 't snip'); const set = new Set(terms);
+    let last = 0;
+    for (const m of text.matchAll(/[\\p{L}\\p{N}_]+/gu)) {
+      if (!set.has(m[0].normalize('NFKC').toLowerCase())) continue;
+      if (m.index > last) box.append(document.createTextNode(text.slice(last, m.index)));
+      box.append(el('mark', null, m[0])); last = m.index + m[0].length;
     }
+    box.append(document.createTextNode(text.slice(last)));
+    return box;
   }
+  async function search(_, more) {
+    const f = filterValues();
+    if (!filtering(f)) { await list(); return; }
+    findOffset = more ? findOffset : 0;
+    const params = new URLSearchParams(Object.entries(f).filter(([, v]) => v)); params.set('offset', String(findOffset)); params.set('limit', '30');
+    const r = await api('/api/find?' + params.toString());
+    const ul = $('list'); if (!more) ul.replaceChildren();
+    if (!more) ul.append(el('li', 'muted small', r.total + (r.total === 1 ? ' conversation' : ' conversations') + (f.q ? ' match' : '')));
+    if (r.total === 0) ul.append(el('li', 'muted', f.q ? 'No matches. Search finds whole words in names, projects, agents, activity, your prompts and the agents’ final messages.' : 'No conversations match these filters.'));
+    for (const x of r.results) {
+      const li = item(x.conversation);
+      if (x.matched.length) li.append(el('div', 'muted small', 'Matched: ' + x.matched.join(', ')));
+      for (const h of x.hits) {
+        const s = highlighted(h.snippet, r.terms); s.tabIndex = 0; s.title = 'Open this turn';
+        s.onclick = (e) => { e.stopPropagation(); openAt(h.session_ref, h.seq).catch(fail); };
+        li.append(el('div', 'muted small', (h.kind === 'prompt' ? 'You wrote' : 'Agent') + ' · turn ' + h.seq), s);
+      }
+      ul.append(li);
+    }
+    findOffset += r.results.length;
+    $('more').hidden = findOffset >= r.total;
+    $('more').onclick = () => (filtering(filterValues()) ? search(null, true) : list(true)).catch(fail);
+  }
+  async function openAt(ref, seq) {
+    await open(ref);
+    for (let n = 0; n < 40 && !document.getElementById('turn-' + seq) && current.has_earlier; n++) await open(ref, current.turns[0].seq);
+    const t = document.getElementById('turn-' + seq); if (t) { const d = $('detail'); d.scrollTop = t.offsetTop - d.offsetTop - 8; t.classList.add('flash'); }
+  }
+  for (const id of ['f-provider', 'f-project', 'f-state', 'f-from', 'f-to', 'f-bookmarked', 'f-sort']) $(id).onchange = () => search().catch(fail);
+  async function fillProjects() {
+    const { conversations } = await api('/api/conversations?limit=500');
+    const names = [...new Set(conversations.map((c) => c.project).filter(Boolean))].sort();
+    const sel = $('f-project'); const keep = sel.value; sel.replaceChildren(el('option', null, 'Any project')); sel.firstChild.value = '';
+    for (const n of names) { const o = el('option', null, n); o.value = n; sel.append(o); }
+    sel.value = keep;
+  }
+  fillProjects().catch(() => {});
   $('delete-all').onclick = async () => {
     if (confirm('Delete all personal history on this computer? This cannot be undone.')) { await api('/api/conversations', { method: 'DELETE', headers: { 'X-Confirm': 'delete-all' } }).catch(fail); selected = null; $('detail').replaceChildren(el('p', 'muted', 'All history deleted.')); await refresh(); }
   };
@@ -438,7 +495,7 @@ const JS = `'use strict';
 
   async function refresh() { await Promise.all([status(), $('search').value.trim() ? Promise.resolve() : list()]); }
   const missing = () => $('detail').replaceChildren(el('p', 'muted', 'This session has no personal history on this computer: it ran on another computer, before recording was on, or it was deleted.'));
-  refresh().then(() => (wanted ? open(wanted).catch((e) => (e instanceof Missing ? missing() : fail(e))) : undefined)).catch(fail);
+  refresh().then(() => (wanted ? (wantedTurn !== null ? openAt(wanted, wantedTurn) : open(wanted)).catch((e) => (e instanceof Missing ? missing() : fail(e))) : undefined)).catch(fail);
   setInterval(() => { if (!document.hidden) status().catch(() => {}); }, 30000);
 })();
 `;

@@ -146,6 +146,39 @@ export async function startViewer(
       const summary = summaryOf(history, parts[3] as string);
       return summary === undefined ? send(response, 404, { error: 'not_found' }) : send(response, 200, summary);
     }
+    if (request.method === 'GET' && url.pathname === '/api/find') {
+      // Search and filters (D-063): everything stays in this process; states use the same rules as the list.
+      const p = url.searchParams;
+      const provider = p.get('provider');
+      const state = p.get('state');
+      const day = (v: string | null) => (v !== null && /^\d{4}-\d{2}-\d{2}$/.test(v) ? new Date(`${v}T00:00:00`).toISOString() : undefined);
+      const to = day(p.get('to'));
+      const now = Date.now();
+      const found = history.find({
+        q: (p.get('q') ?? '').slice(0, 500),
+        ...(provider === 'claude-code' || provider === 'codex' ? { provider } : {}),
+        ...(p.get('project') !== null ? { project: (p.get('project') as string).slice(0, 100) } : {}),
+        ...(day(p.get('from')) !== undefined ? { from: day(p.get('from')) as string } : {}),
+        ...(to !== undefined ? { to: new Date(Date.parse(to) + 86_400_000).toISOString() } : {}),
+        ...(p.get('bookmarked') === '1' ? { bookmarked: true } : {}),
+        ...(state !== null && state !== '' ? { state: (c) => deriveStatus({ lastTurnStatus: c.last_turn_status, lastEvent: c.last_event, lastAt: c.last_at, ended: c.ended, now }).state === state } : {}),
+        sort: p.get('sort') === 'date' ? 'date' : 'relevance',
+        offset: integer(p.get('offset'), 0, 1_000_000) ?? 0,
+        limit: integer(p.get('limit'), 1, 100) ?? 30,
+      });
+      return send(response, 200, {
+        ...found,
+        results: found.results.map((r) => ({ ...r, conversation: { ...r.conversation, state: deriveStatus({ lastTurnStatus: r.conversation.last_turn_status, lastEvent: r.conversation.last_event, lastAt: r.conversation.last_at, ended: r.conversation.ended, now }) } })),
+      });
+    }
+    if (request.method === 'PUT' && parts.length === 5 && parts[2] === 'conversations' && SESSION_REF.test(parts[3] ?? '') && parts[4] === 'bookmark') {
+      const target = parts[3] as string;
+      readJson(request, 256, (value) => {
+        const on = (value as { value?: unknown } | undefined)?.value;
+        return typeof on === 'boolean' && history.setBookmark(target, on) ? send(response, 200, { bookmarked: on }) : send(response, 400, { error: 'invalid_value' });
+      });
+      return;
+    }
     if (request.method === 'PUT' && parts.length === 5 && parts[2] === 'conversations' && SESSION_REF.test(parts[3] ?? '') && (parts[4] === 'name' || parts[4] === 'project')) {
       // The person's own name or project label (D-060): a small JSON body, `{ "value": "…" }`, or `null` to reset.
       const target = parts[3] as string;

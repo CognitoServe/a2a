@@ -52,6 +52,7 @@ export interface Conversation {
   readonly custom_title: string | null;
   /** Where `project` comes from: the person's label for this conversation, or the repository label (D-040). */
   readonly project_source: 'custom' | 'repository' | null;
+  readonly bookmarked: boolean;
   readonly turns: number;
   /** The repository label the person chose for the folder (D-040), if any; not content. */
   readonly project: string | null;
@@ -127,6 +128,28 @@ export interface ConversationPage {
   readonly usage: UsageRow[];
 }
 
+export interface FindOptions {
+  readonly q?: string;
+  readonly provider?: Provider;
+  readonly project?: string;
+  /** ISO dates: conversations active in [from, to). */
+  readonly from?: string;
+  readonly to?: string;
+  readonly bookmarked?: boolean;
+  /** Keep only conversations whose state passes (applied by the caller's state function). */
+  readonly state?: (c: Conversation) => boolean;
+  readonly sort?: 'relevance' | 'date';
+  readonly offset?: number;
+  readonly limit?: number;
+}
+
+export interface FindResult {
+  readonly total: number;
+  /** The normalized words searched for (for highlighting as text). */
+  readonly terms: readonly string[];
+  readonly results: readonly { readonly conversation: Conversation; readonly matched: readonly string[]; readonly hits: readonly SearchHit[] }[];
+}
+
 export interface SearchHit {
   readonly session_ref: string;
   readonly seq: number;
@@ -154,6 +177,9 @@ export interface PersonalStore {
   usageReport(now?: Date): UsageReport;
   /** The person's own name for a conversation; null resets it to the automatic title. False if unknown or invalid. */
   rename(sessionRef: string, title: string | null): boolean;
+  setBookmark(sessionRef: string, on: boolean): boolean;
+  /** Search and filter conversations (D-063). */
+  find(options: FindOptions): FindResult;
   /** The person's project label for a conversation; null returns to the repository label. Local only. */
   setProject(sessionRef: string, project: string | null): boolean;
   conversations(limit?: number, offset?: number): Conversation[];
@@ -175,7 +201,7 @@ export interface StoreLimits {
   readonly maxBytes: number;
 }
 
-const SCHEMA_VERSION = '4';
+const SCHEMA_VERSION = '5';
 /** Per-conversation columns for lists: turn count, last turn status, last observed event, observed end. */
 const LIST_COLUMNS = `(SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns,
   (SELECT response_status FROM turns t WHERE t.session_ref = c.session_ref ORDER BY seq DESC LIMIT 1) AS last_turn_status,
@@ -204,14 +230,15 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
       const version = db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: Uint8Array } | undefined;
       const check = db.prepare("SELECT v FROM meta WHERE k = 'check'").get() as { v: Uint8Array } | undefined;
       const found = version === undefined ? undefined : Buffer.from(version.v).toString();
-      if ((found !== '1' && found !== '2' && found !== '3' && found !== SCHEMA_VERSION) || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
+      if ((found !== '1' && found !== '2' && found !== '3' && found !== '4' && found !== SCHEMA_VERSION) || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
         db.close();
         return undefined;
       }
       // Version 1 (D-053) gains the timeline and the project label; its conversations are kept as they are.
       if (found === '1') migrateToV2(db);
       if (found === '1' || found === '2') migrateToV3(db);
-      if (found !== SCHEMA_VERSION) migrateToV4(db);
+      if (found === '1' || found === '2' || found === '3') migrateToV4(db);
+      if (found !== SCHEMA_VERSION) migrateToV5(db);
     } else {
       db.exec('PRAGMA journal_mode = DELETE; PRAGMA auto_vacuum = INCREMENTAL;');
       db.exec(`
@@ -230,6 +257,7 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
       migrateToV2(db);
       migrateToV3(db);
       migrateToV4(db);
+      migrateToV5(db);
     }
     const store = createStore(db, key, limits);
     store.purge();
@@ -241,6 +269,19 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
       // Already closed.
     }
     return undefined;
+  }
+}
+
+/** Schema 4 → 5 (D-063): bookmarks. */
+function migrateToV5(db: DatabaseSync): void {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('ALTER TABLE conversations ADD COLUMN bookmarked INTEGER NOT NULL DEFAULT 0;');
+    db.prepare("UPDATE meta SET v = CAST('5' AS BLOB) WHERE k = 'schema'").run();
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
 }
 
@@ -436,6 +477,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     turns: Number(row['turns'] ?? 0),
     project: customProject ?? repository,
     project_source: customProject !== null ? 'custom' : repository !== null ? 'repository' : null,
+    bookmarked: Number(row['bookmarked'] ?? 0) === 1,
     last_turn_status: (row['last_turn_status'] as string | null) ?? null,
     last_event: typeof row['last_event_type'] === 'string' ? { type: row['last_event_type'], at: row['last_event_at'] as string } : null,
     ended: Number(row['ended'] ?? 0) === 1,
@@ -504,6 +546,75 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       if (clean === undefined) return false;
       const value = clean === null ? null : seal(key, clean, `${sessionRef}|custom_title`);
       return Number(q('UPDATE conversations SET custom_title = ? WHERE session_ref = ?').run(value, sessionRef).changes) === 1;
+    },
+    setBookmark(sessionRef, on) {
+      return Number(q('UPDATE conversations SET bookmarked = ? WHERE session_ref = ?').run(on ? 1 : 0, sessionRef).changes) === 1;
+    },
+    find(options) {
+      const terms = wordsOf(options.q ?? '').slice(0, 8);
+      const where: string[] = [];
+      const params: (string | number)[] = [];
+      if (options.provider !== undefined) (where.push('c.provider = ?'), params.push(options.provider));
+      if (options.project !== undefined) (where.push("COALESCE(c.custom_project, c.project, '') = ?"), params.push(options.project));
+      if (options.bookmarked === true) where.push('c.bookmarked = 1');
+      if (options.from !== undefined) (where.push('c.last_at >= ?'), params.push(options.from));
+      if (options.to !== undefined) (where.push('c.first_at < ?'), params.push(options.to));
+      const rows = q(`SELECT c.*, ${LIST_COLUMNS} FROM conversations c ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY last_at DESC LIMIT 20000`).all(...params) as Row[];
+      let candidates = rows.map(toConversation);
+      if (options.state !== undefined) candidates = candidates.filter(options.state);
+      const score = new Map<string, number>();
+      const matched = new Map<string, Set<string>>();
+      const hits = new Map<string, SearchHit[]>();
+      if (terms.length > 0) {
+        const allowed = new Set(candidates.map((c) => c.session_ref));
+        const add = (ref: string, points: number, what: string) => {
+          score.set(ref, (score.get(ref) ?? 0) + points);
+          (matched.get(ref) ?? matched.set(ref, new Set()).get(ref))?.add(what);
+        };
+        // Prompts and replies: every term must appear (FTS AND); better-ranked rows score more.
+        const found = q('SELECT rowid AS r FROM search WHERE search MATCH ? ORDER BY rank LIMIT 2000').all(hashWords(terms)) as { r: number }[];
+        found.forEach(({ r }, index) => {
+          const turn = q('SELECT session_ref, seq, prompt_at, response_at, prompt, response, id FROM turns WHERE id = ?').get(Math.floor(r / 2)) as Row | undefined;
+          if (turn === undefined || !allowed.has(turn['session_ref'] as string)) return;
+          const ref = turn['session_ref'] as string;
+          const kind = r % 2 === 0 ? 'prompt' : 'response';
+          add(ref, 10 / (1 + index / 50), kind === 'prompt' ? 'your prompt' : 'agent message');
+          const list = hits.get(ref) ?? [];
+          if (list.length < 3) {
+            const text = decrypt(turn, kind);
+            if (text !== null) list.push({ session_ref: ref, seq: turn['seq'] as number, kind, at: (turn[`${kind}_at`] as string | null) ?? null, snippet: snippet(text, terms) });
+            hits.set(ref, list);
+          }
+        });
+        // Names, projects, agents and activity categories: every term must appear in one of them.
+        const PROVIDER_WORDS: Record<Provider, string> = { 'claude-code': 'claude code claude-code', codex: 'codex' };
+        for (const c of candidates) {
+          const fields: [string, string, number][] = [
+            ['name', `${c.title ?? ''} ${c.auto_title ?? ''}`, 20],
+            ['project', c.project ?? '', 12],
+            ['agent', PROVIDER_WORDS[c.provider], 4],
+          ];
+          for (const [what, text, points] of fields) {
+            const words = new Set(wordsOf(text));
+            if (terms.every((t) => words.has(t))) add(c.session_ref, points, what);
+          }
+        }
+        const activities = terms.filter((t) => ['read', 'search', 'edit', 'create', 'command', 'web', 'delegate'].includes(t));
+        if (activities.length === terms.length) {
+          for (const r of q(`SELECT DISTINCT session_ref FROM timeline WHERE activity IN (${activities.map(() => '?').join(',')})`).all(...activities) as Row[]) {
+            if (allowed.has(r['session_ref'] as string)) add(r['session_ref'] as string, 2, 'activity');
+          }
+        }
+        candidates = candidates.filter((c) => score.has(c.session_ref));
+        if (options.sort !== 'date') candidates.sort((a, b) => (score.get(b.session_ref) ?? 0) - (score.get(a.session_ref) ?? 0) || b.last_at.localeCompare(a.last_at));
+      }
+      const offset = Math.max(0, Math.floor(options.offset ?? 0));
+      const limit = Math.min(Math.max(1, Math.floor(options.limit ?? 30)), 200);
+      return {
+        total: candidates.length,
+        terms,
+        results: candidates.slice(offset, offset + limit).map((c) => ({ conversation: c, matched: [...(matched.get(c.session_ref) ?? [])], hits: hits.get(c.session_ref) ?? [] })),
+      };
     },
     setProject(sessionRef, project) {
       const clean = project === null ? null : cleanLabel(project, PROJECT_CHARS);

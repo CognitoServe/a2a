@@ -1922,3 +1922,14 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   deliveries and back, burst cap (≤ 4 toasts for 250 events), history cap 200, XML escaping, link allow-list
   (127.0.0.1 viewer, https dashboard origin). Reporter, personal and notification suites: 65/65.
 - Off by default; not turned on for the owner tonight (it would notify on the owner's own sessions).
+
+## EXP-4.43 — Search, filters and bookmarks (2026-12-24)
+- `find`: FTS over HMAC word hashes for prompts and final messages (unchanged protection), plus whole-word matches on
+  names (automatic and custom), project labels, agent names and activity categories; filters by agent, project, date
+  range, state (same rules as the list) and bookmark; relevance or date order; pagination. Snippets are decrypted only
+  for displayed hits and highlighted in the page as text (`<mark>` elements, no HTML from content).
+- Tests: every field and filter, sort, paging, whole words only, deleted and delete-all content not found.
+  1,000 conversations / 10,000 turns: 234 ms for a text query and a filter query.
+- Browser (real history): "clock" → 3 conversations, 6 highlighted snippets; a snippet opens and outlines its turn.
+  Fixed: one-line snippets hid the highlighted word (now 3 lines); the jump scrolled the whole page.
+- Store schema 4 → 5 (bookmarks) on the real history after a backup; 4 conversations, 51 turns kept.

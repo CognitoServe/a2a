@@ -668,6 +668,13 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-063 — Local search over the encrypted history (2026-12-24)
+- **Decision:** search reuses the existing contentless FTS index of HMAC word hashes (D-053) and matches names,
+  projects, agents and activity in memory after decrypting only list metadata; bookmarks are a column (schema 5).
+  Whole words only (the index holds no plaintext, so no prefix or fuzzy search). No external index, embedding or
+  model. Deleting a conversation removes its index entries (existing), and nothing else caches content.
+- **Status:** Accepted (EXP-4.43).
+
 ## D-062 — Desktop notifications (2026-12-24)
 - **Decision:** the reporter raises Windows toasts from events it already stores (permission request, turn end, turn
   failure, 3 tool failures in a row) and two inferred conditions (no event for N minutes while a tool runs; 3 failed
