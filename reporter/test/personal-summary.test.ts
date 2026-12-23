@@ -135,3 +135,13 @@ describe('a2a command line', () => {
     assert.doesNotMatch(stderr, /EPIPE|Unhandled/);
   });
 });
+
+describe('viewer page script', () => {
+  it('parses (an escape lost inside the template literal once broke the whole page)', async () => {
+    const { VIEWER_ASSETS } = await import('../src/personal-viewer-assets.js');
+    const { Script } = await import('node:vm');
+    const body = VIEWER_ASSETS['/app.js']?.body;
+    assert.ok(body !== undefined);
+    assert.doesNotThrow(() => new Script(body.toString()));
+  });
+});

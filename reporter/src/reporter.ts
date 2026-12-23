@@ -258,6 +258,15 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       protector: options.personalKeyProtector ?? dpapiProtector,
       write: writeAtomically,
       lastEvents: () => readLastEvents(directory),
+      // The team dashboard's address for the viewer's link back: the configured server, or the enrolled one.
+      dashboardUrl: () => {
+        const url = delivery?.serverUrl ?? (team === undefined ? undefined : readCredentials(directory).current?.server_url);
+        try {
+          return url === undefined ? undefined : `${new URL(url).origin}/`;
+        } catch {
+          return undefined;
+        }
+      },
       ...(options.personalViewerPort === undefined ? {} : { viewerPort: options.personalViewerPort }),
     });
     service = createService({

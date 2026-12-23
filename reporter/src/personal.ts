@@ -61,6 +61,8 @@ export interface PersonalOptions {
   readonly write: (directory: string, name: string, content: string) => boolean;
   /** When each provider's last Level 1 event arrived (ms), to show whether its hooks run. */
   readonly lastEvents?: () => Partial<Record<Provider, number>>;
+  /** The team dashboard's address (the enrolled server's origin), for a link back; not content. */
+  readonly dashboardUrl?: () => string | undefined;
   /** The viewer's port; `VIEWER_PORT` by default, 0 for any free port. */
   readonly viewerPort?: number;
 }
@@ -129,7 +131,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     const withArrivals = () => {
       const last = options.lastEvents?.() ?? {};
       const iso = (at: number | undefined) => (at === undefined ? null : new Date(at).toISOString());
-      return { ...status(), last_event_at: { 'claude-code': iso(last['claude-code']), codex: iso(last.codex) } };
+      return { ...status(), last_event_at: { 'claude-code': iso(last['claude-code']), codex: iso(last.codex) }, dashboard_url: options.dashboardUrl?.() ?? null };
     };
     viewer = await startViewer(
       () => store,
