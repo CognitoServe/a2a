@@ -1886,3 +1886,7 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
 - **Tests:** reporter suite 655 + 4 new; one store-upgrade fixture fixed for the new columns. The F2 start-up test failed
   once in a 10-minute full run under load and passes alone (timing; not related to this change).
 - **Not run live:** new Claude Code/Codex sessions for naming; titles come from the same stored prompts as Block 2.
+- **Evaluation fixes (same day):** a sentence saying a problem went away ("the 401 errors should now stop") was listed
+  as a problem and raised attention; now skipped unless negated ("not fixed yet" still counts). Older turns whose tool
+  counts predate the timeline showed "no tool activity" in the session totals; totals now use those counts when the
+  timeline has none for a turn. Verified on the real conversation in the browser; 2 regression assertions added.

@@ -114,18 +114,38 @@ function lead(text: string | null, max: number): string | null {
 
 const PROBLEM = /\b(fail(?:ed|s|ing|ure|ures)?|errors?|exceptions?|unable|couldn'?t|could not|can'?t|cannot|blocked|broken|crash(?:ed|es)?|not (?:able|working|fixed|resolved|found)|didn'?t|did not|timed? ?out)\b/i;
 const NOT_A_PROBLEM = /\b(?:no|without|zero|0|none|never)\s+(?:\w+\s+)?(?:errors?|failures?|failed|problems?|issues?)\b|\ball\s+(?:\d+\s+)?(?:tests?\s+)?pass/i;
+/** A sentence that says a problem went away ("should now stop", "fixed", "no longer fails"), unless negated. */
+const RESOLVED = /\b(?:should (?:now )?(?:stop|go away|disappear|be (?:gone|fixed|resolved))|(?:is|are|was|were|has been|have been|now) (?:fixed|resolved|gone)|no longer|stopped (?:failing|happening))\b/i;
+const NEGATED_RESOLVED = /\b(?:not|n't|never)\s+(?:\w+\s+)?(?:fixed|resolved|gone|stop)/i;
 const TESTS_PASSED = /\btests?\b[^.!?]{0,80}\b(?:pass(?:ed|es|ing)?|green|succeed(?:ed|s)?)\b|\b\d+\s+(?:tests?\s+)?(?:passed|passing)\b/i;
 
 function problemsIn(text: string | null): string[] {
   if (text === null) return [];
   return sentences(plainText(text))
     .slice(0, 80)
-    .filter((s) => PROBLEM.test(s) && !NOT_A_PROBLEM.test(s))
+    .filter((s) => PROBLEM.test(s) && !NOT_A_PROBLEM.test(s) && !(RESOLVED.test(s) && !NEGATED_RESOLVED.test(s)))
     .slice(0, 2)
     .map((s) => clip(s, PROBLEM_CHARS));
 }
 
 // ------------------------------------------------------------------------------------------------ activity
+
+/**
+ * Tool counts kept on the turn itself (Block 1 and earlier) for a turn whose timeline holds no tool starts: older
+ * history and events from before the timeline existed. Still observed activity, never inferred.
+ */
+function withTurnCounts(observed: Observed, turn: Turn): Observed {
+  if (Object.keys(observed.tools).length > 0) return observed;
+  const tools: Record<string, number> = {};
+  for (const [kind, count] of Object.entries(turn.activity ?? {})) if (typeof count === 'number' && count > 0) tools[kind] = count;
+  return { ...observed, tools };
+}
+
+function sumTools(turns: readonly TurnSummary[]): Record<string, number> {
+  const tools: Record<string, number> = {};
+  for (const t of turns) for (const [kind, count] of Object.entries(t.observed.tools)) tools[kind] = (tools[kind] ?? 0) + count;
+  return tools;
+}
 
 function observe(events: readonly TimelineEvent[]): Observed {
   const tools: Record<string, number> = {};
@@ -228,7 +248,7 @@ export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLa
   return {
     seq: turn.seq,
     asked: lead(turn.prompt, ASKED_CHARS),
-    observed: observe(events),
+    observed: withTurnCounts(observe(events), turn),
     agent_says: lead(turn.response, SAYS_CHARS),
     claims_tests_passed: turn.response !== null && TESTS_PASSED.test(plainText(turn.response)),
     problems: problemsIn(turn.response),
@@ -261,7 +281,7 @@ export function summarizeConversation(page: ConversationPage, now = Date.now()):
     objective,
     latest_instruction: latest,
     instruction_changed: asked.length > 1 && objective !== latest,
-    observed: observe(timeline),
+    observed: { ...observe(timeline), tools: sumTools(perTurn) },
     reported: perTurn.filter((t) => t.agent_says !== null).slice(-3).map((t) => ({ seq: t.seq, text: t.agent_says as string })),
     problems,
     last_activity: lastEvent === null ? null : { at: lastEvent.at, text: describeEvent(lastEvent) },

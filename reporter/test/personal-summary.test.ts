@@ -75,6 +75,16 @@ describe('turn and session summaries', () => {
     assert.deepEqual([empty.state, empty.objective, empty.last_activity], ['empty', null, null]);
   });
 
+  it('does not list a resolved problem, and counts activity kept on older turns (evaluation of Block 3)', () => {
+    const t1 = { ...turn(1, 'Where is it failing?', 'The clock is fixed. The random 401 errors should now stop. The tests still fail on login. It is not fixed yet.', 'final', 0, 5), activity: { command: 1 } };
+    const s = summarizeConversation(page([t1], []), T0 + 10_000);
+    assert.deepEqual(s.problems, ['The tests still fail on login.', 'It is not fixed yet.'], 'a negated fix is still a problem');
+    assert.deepEqual(s.turns[0]?.observed.tools, { command: 1 });
+    assert.deepEqual(s.observed.tools, { command: 1 });
+    const fromTimeline = summarizeConversation(page([{ ...t1, activity: { command: 9 } }], [ev(2, 'tool_use_start', 'read')]), T0 + 10_000);
+    assert.deepEqual(fromTimeline.observed.tools, { read: 1 }, 'the timeline wins when it has tool starts');
+  });
+
   it('derives the state from evidence only', () => {
     const base = { lastAt: at(0), ended: false, now: T0 + 60_000 };
     assert.equal(deriveStatus({ ...base, lastTurnStatus: 'missing', lastEvent: { type: 'permission_request', at: at(30) } }).state, 'needs_approval');
