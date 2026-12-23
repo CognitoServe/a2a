@@ -133,3 +133,41 @@ describe('validateIngestionResponse', () => {
     });
   }
 });
+
+describe('heartbeat connections (D-056)', () => {
+  it('sends only the fixed connection fields, whatever else the source object holds', async () => {
+    const { createServer } = await import('node:http');
+    const bodies: unknown[] = [];
+    const server = createServer((request, response) => {
+      let text = '';
+      request.on('data', (chunk: Buffer) => (text += chunk.toString('utf8')));
+      request.on('end', () => {
+        if (request.url === '/v1/heartbeat') bodies.push(JSON.parse(text));
+        response.writeHead(200, { 'content-type': 'application/json' }).end(request.url === '/v1/heartbeat' ? '{"recorded":true}' : '{"accepted":0,"duplicates":0}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as { port: number }).port;
+    const queue = { readBatch: () => ({ ok: true, events: [], quarantined: 0, unreadable: 0 }) as const, acknowledge: () => ({ ok: true, removed: 0 }) as const, setAside: () => ({ ok: true, moved: 0 }) as const };
+    const reporterId = randomUUID();
+    const leaky = { claude_code: { hooks: 'installed', version: '2.1.168', path: 'C:\\Users\\someone' }, codex: { hooks: 'managed', version: null, file: 'x' }, user: 'someone' };
+    const sender = createSender({
+      queue,
+      target: { address: '127.0.0.1', port },
+      token: 'x'.repeat(32),
+      reporterId,
+      heartbeatIntervalMs: 20,
+      processes: () => ({ claude_code: 1, codex: 0 }),
+      integrations: () => leaky as never,
+    });
+    sender.start();
+    for (let i = 0; i < 100 && bodies.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    await sender.stop();
+    server.close();
+    assert.deepEqual(bodies[0], {
+      reporter_id: reporterId,
+      processes: { claude_code: 1, codex: 0 },
+      integrations: { claude_code: { hooks: 'installed', version: '2.1.168' }, codex: { hooks: 'managed', version: null } },
+    });
+  });
+});

@@ -343,9 +343,10 @@ function Devices({ auth, account, origin }: { auth: AuthApi; account: Account; o
       </div>
       {code !== undefined && (
         <div role="note" className="mt-2">
-          Single-use code, valid 15 minutes. In the A2A folder on the device, run this. It shows what it will do; add --yes to do it. Claude Code
-          reports from the next session; Codex after you trust the A2A hooks once (Settings &gt; Hooks in the Codex app, or /hooks in the CLI).
-          <input aria-label="Enrollment command" readOnly className="mt-1 w-full bg-transparent font-mono text-zinc-100" value={`node reporter/dist/src/a2a.js setup ${origin} ${code} --label "<device name>" --claude --codex --user`} onFocus={(e) => e.target.select()} />
+          Single-use code, valid 15 minutes. In the A2A folder on that computer, run this one command. It connects this account, adds A2A&apos;s
+          hooks to Claude Code and Codex for your user (other settings are kept), and starts A2A now and at sign-in. Then check Settings &gt;
+          Connections. Leave out --yes to see what it would change first.
+          <input aria-label="Enrollment command" readOnly className="mt-1 w-full bg-transparent font-mono text-zinc-100" value={`node reporter/dist/src/a2a.js setup ${origin} ${code} --label "<device name>" --autostart --yes`} onFocus={(e) => e.target.select()} />
         </div>
       )}
       <Problem code={problem} />

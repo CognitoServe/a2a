@@ -330,11 +330,40 @@ describe('migration 0007 on step 7d data', () => {
       await old.query("INSERT INTO users (user_id, login, display_name, password_hash) VALUES ($1, 'old', 'Old', 'scrypt$x')", [user]);
       await old.query("INSERT INTO reporter_credentials (reporter_id, team_id, user_id, secret_hash) VALUES ($1, $2, $3, decode(repeat('00', 32), 'hex'))", [reporter, team, user]);
       await withTeams(old, [team], (c) => c.query("INSERT INTO session_reporters (team_id, session_ref, reporter_id) VALUES ($1, repeat('a', 64), $2)", [team, reporter]));
-      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8, 9, 10] });
+      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8, 9, 10, 11] });
       assert.deepEqual((await withTeams(old, [team], (c) => c.query('SELECT user_id::text AS u FROM session_owners'))).rows, [{ u: user }]);
     } finally {
       await old.end();
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('agent connections (D-056)', () => {
+  it('stores fixed connection values from heartbeats, shows them with each agent’s last event to the owner only, and rejects anything else', async () => {
+    const d = await device(grace, teamA, 'conn');
+    const ref = randomBytes(32).toString('hex');
+    assert.equal((await report(d.credential, { events: [event({ session_ref: ref, event_type: 'session_start', observed_at: '2026-12-23T10:00:00.000Z' })] })).json().accepted, 1);
+    const integrations = { claude_code: { hooks: 'installed', version: '2.1.168' }, codex: { hooks: 'installed', version: null } };
+    assert.equal((await report(d.credential, { reporter_id: d.reporterId, processes: { claude_code: 1, codex: 1 }, integrations }, '/v1/heartbeat')).statusCode, 200);
+    const mine = (await get(grace, '/v1/devices')).json().devices.find((x: { reporter_id: string }) => x.reporter_id === d.reporterId);
+    assert.deepEqual(
+      [mine?.claude_code_hooks, mine?.codex_hooks, mine?.claude_code_version, mine?.codex_version, mine?.claude_code_last_event_at, mine?.codex_last_event_at],
+      ['installed', 'installed', '2.1.168', null, '2026-12-23T10:00:00.000Z', null],
+    );
+    assert.match(String(mine?.integrations_at), /^\d{4}-/);
+    for (const user of [ada, bob]) assert.ok(!(await get(user, '/v1/devices')).json().devices.some((x: { reporter_id: string }) => x.reporter_id === d.reporterId));
+    const spare = [await device(grace, teamA), await device(grace, teamA), await device(grace, teamA)];
+    const bads = [
+      { claude_code: { hooks: 'managed', version: null }, codex: { hooks: 'none', version: null } },
+      { claude_code: { hooks: 'installed', version: 'C:\\Users\\x' }, codex: { hooks: 'none', version: null } },
+      { claude_code: { hooks: 'installed', version: null, path: 'x' }, codex: { hooks: 'none', version: null } },
+      { claude_code: { hooks: 'installed', version: null } },
+      'installed',
+    ];
+    for (const [i, bad] of bads.entries()) {
+      const s = spare[i % 3] as { reporterId: string; credential: string };
+      assert.equal((await report(s.credential, { reporter_id: s.reporterId, integrations: bad }, '/v1/heartbeat')).statusCode, 400, JSON.stringify(bad));
     }
   });
 });

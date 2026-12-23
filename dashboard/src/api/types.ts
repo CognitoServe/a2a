@@ -108,6 +108,14 @@ export interface DeviceHealth {
   readonly processes_at: string | null;
   readonly claude_code_monitored: number;
   readonly codex_monitored: number;
+  /** Connection report from the device (D-056); `null` until a reporter that sends it has been heard from. */
+  readonly claude_code_hooks?: 'installed' | 'none' | null;
+  readonly codex_hooks?: 'installed' | 'managed' | 'none' | null;
+  readonly claude_code_version?: string | null;
+  readonly codex_version?: string | null;
+  readonly integrations_at?: string | null;
+  readonly claude_code_last_event_at?: string | null;
+  readonly codex_last_event_at?: string | null;
 }
 
 export interface DeviceList {

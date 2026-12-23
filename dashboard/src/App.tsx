@@ -121,7 +121,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
             )}
             {view === 'devices' && <DevicesView devices={devices} now={time} />}
             {view === 'personal' && <PersonalView />}
-            {view === 'settings' && <SettingsView account={account} />}
+            {view === 'settings' && <SettingsView account={account} devices={devices} now={time} />}
             {history && (
             <>
             <Overview counts={counts} selected={status} onSelect={setStatus} />

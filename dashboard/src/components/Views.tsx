@@ -5,6 +5,7 @@ import type { Loadable } from '../data.ts';
 import { elapsedSince, PROVIDER_LABEL } from '../format.ts';
 import { COUNTER_DEFINITION, liveGroups, overviewCounts, unmonitored, type OverviewCounts, type Unmonitored } from '../views.ts';
 import { CONTACT_MS } from '../views-contact.ts';
+import { Connections } from './Connections.tsx';
 import { FailureNotice, Notice } from './Notice.tsx';
 import { ProviderBadge } from './ProviderBadge.tsx';
 import { SessionCard } from './SessionCard.tsx';
@@ -292,9 +293,10 @@ export function PersonalView() {
   );
 }
 
-export function SettingsView({ account }: { account: ReactNode }) {
+export function SettingsView({ account, devices, now }: { account: ReactNode; devices?: Loadable<readonly DeviceHealth[]>; now?: number }) {
   return (
     <div className="max-w-3xl space-y-6 text-sm text-zinc-300">
+      {devices !== undefined && <Connections devices={devices} now={now ?? Date.now()} />}
       {account !== undefined && (
         <section aria-label="Account and team" className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-4">
           <h2 className="mb-3 text-xs font-semibold tracking-[0.12em] text-zinc-400 uppercase">Account and team</h2>

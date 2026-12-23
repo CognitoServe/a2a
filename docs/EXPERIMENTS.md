@@ -1795,3 +1795,19 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   and enrollment panel say how to trust the hooks; `a2a.js status` reports Codex hooks that never delivered (EXP-4.34).
 - **Not verified:** that Codex 0.179.0 and the Codex app load and run managed hooks from `%ProgramData%` (needs an
   administrator run on this computer).
+
+## EXP-4.36 — Connections in Settings (2026-12-23)
+- **Built (D-056):** the reporter adds `integrations` to each heartbeat: per agent, hooks `installed|managed|none` (read
+  from the agents' settings files for this data folder) and the CLI version (`x.y.z` or null). Copied field by field; the
+  server accepts exactly that shape (migration 0011) and returns it, with each agent's last event, in `/v1/devices` to
+  the device's owner only. Settings > Connections shows each agent per computer with one next step and a Copy button.
+  `a2a.js connect --yes` connects every agent found on an enrolled computer; `setup` without `--claude/--codex/--user`
+  does the same, so the enrollment command is one line.
+- **Verified live:** this computer's reporter reported `installed|installed|2.1.168|0.179.0`; both agents have events, so
+  both read Connected. Throwaway stack (http://localhost:8799, built-in browser): the panel rendered; it showed a false
+  "Not on this computer" while the first version check was still running and "Not connected" for computers monitored
+  through project hooks. Fixed (no report until the first check; events without user hooks count as connected) and
+  re-checked in the browser.
+- **Tests:** reporter 641 + 2 new; server suites pass (6 tests that pinned 10 migrations, the schema allow-list, the old
+  Codex message and the now-optional `--user` updated; key-store tests failing only under parallel load pass alone);
+  dashboard 82.

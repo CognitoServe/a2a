@@ -73,6 +73,7 @@ import {
 } from './credential.js';
 import { scanAgents, startDiscovery } from './discovery.js';
 import { createExitTracker, readClaudeRegistry } from './process-exit.js';
+import { createIntegrationWatch } from './integrations.js';
 import { deriveSessionRef } from './session-ref.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 import { ACTIVITY_EVENT_TYPES } from './event.js';
@@ -324,6 +325,8 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
             }
           })
         : undefined;
+    // Which agents are connected, for the dashboard's Settings (D-056); with discovery only (the long-running reporter).
+    const integrations = discovery === undefined ? undefined : createIntegrationWatch(root);
     const credentials = team === undefined ? undefined : teamCredentials(directory, team);
     const saveDelivery = () => {
       clearTimeout(saveTimer);
@@ -340,7 +343,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
           target,
           token: delivery.token,
           reporterId,
-          ...(discovery === undefined ? {} : { processes: () => discovery?.latest() }),
+          ...(discovery === undefined ? {} : { processes: () => discovery?.latest(), integrations: () => integrations?.latest() }),
           ...pick(delivery, ['batchSize', 'requestTimeoutMs', 'pollIntervalMs', 'baseDelayMs', 'maxDelayMs', 'heartbeatIntervalMs']),
           onStats: () => {
             saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
@@ -363,7 +366,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
             saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
           },
           reporterId,
-          ...(discovery === undefined ? {} : { processes: () => discovery?.latest() }),
+          ...(discovery === undefined ? {} : { processes: () => discovery?.latest(), integrations: () => integrations?.latest() }),
           ...pick(team, ['batchSize', 'requestTimeoutMs', 'pollIntervalMs', 'baseDelayMs', 'maxDelayMs', 'heartbeatIntervalMs']),
           onStats: () => {
             saveTimer ??= setTimeout(saveDelivery, countersFlushMs);
@@ -382,6 +385,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     const close = () => {
       closing ??= (async () => {
         discovery?.stop();
+        integrations?.stop();
         await credentials?.stop();
         await sender?.stop();
         await running.close();

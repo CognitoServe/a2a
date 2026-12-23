@@ -374,7 +374,17 @@ export function buildApp(options: AppOptions): FastifyInstance {
     // Optional `processes` (Level 1, D-048): agent processes the reporter counted on its device, counts only.
     const processes = isPlainObject(body) ? body['processes'] : undefined;
     const counts = processes === undefined ? undefined : processCounts(processes);
-    if (!isPlainObject(body) || Object.keys(body).length !== (processes === undefined ? 1 : 2) || !isReporterId(body['reporter_id']) || (processes !== undefined && counts === undefined)) {
+    // Optional `integrations` (D-056): hooks installed per agent and the agents' versions, fixed values only.
+    const connected = isPlainObject(body) ? body['integrations'] : undefined;
+    const integrations = connected === undefined ? undefined : integrationValues(connected);
+    const expected = 1 + (processes === undefined ? 0 : 1) + (connected === undefined ? 0 : 1);
+    if (
+      !isPlainObject(body) ||
+      Object.keys(body).length !== expected ||
+      !isReporterId(body['reporter_id']) ||
+      (processes !== undefined && counts === undefined) ||
+      (connected !== undefined && integrations === undefined)
+    ) {
       return fail(reply, 400, 'malformed_heartbeat');
     }
     const reporterId = body['reporter_id'];
@@ -387,6 +397,14 @@ export function buildApp(options: AppOptions): FastifyInstance {
       if (counts !== undefined) {
         await withTeams(options.pool, [writeTeam(request)], (client) =>
           client.query('UPDATE reporters SET claude_code_processes = $3, codex_processes = $4, processes_at = now() WHERE team_id = $1 AND reporter_id = $2', [writeTeam(request), reporterId, counts.claude_code, counts.codex]),
+        );
+      }
+      if (integrations !== undefined) {
+        await withTeams(options.pool, [writeTeam(request)], (client) =>
+          client.query(
+            'UPDATE reporters SET claude_code_hooks = $3, codex_hooks = $4, claude_code_version = $5, codex_version = $6, integrations_at = now() WHERE team_id = $1 AND reporter_id = $2',
+            [writeTeam(request), reporterId, integrations.claude_code.hooks, integrations.codex.hooks, integrations.claude_code.version, integrations.codex.version],
+          ),
         );
       }
       return { recorded: true };
@@ -482,13 +500,18 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const viewer = scopes.get(request)?.userId;
     return read(reply, () =>
       withTeams(options.pool, teams, async (client) => {
+        const lastEvent = (provider: string) =>
+          `(SELECT max(i.last_event_at) FROM session_reporters s JOIN session_index i ON i.team_id = s.team_id AND i.session_ref = s.session_ref
+             WHERE s.team_id = r.team_id AND s.reporter_id = r.reporter_id AND i.provider = '${provider}')`;
         const live = (provider: string) =>
           `(SELECT count(*)::int FROM session_reporters s JOIN session_index i ON i.team_id = s.team_id AND i.session_ref = s.session_ref
              WHERE s.team_id = r.team_id AND s.reporter_id = r.reporter_id AND i.provider = '${provider}' AND i.status <> 'ended')`;
         const rows = await client.query(
           `SELECT r.reporter_id::text AS reporter_id, c.label AS device, ${ISO_UTC('r.last_seen_at')} AS last_seen_at,
              r.claude_code_processes, r.codex_processes, ${ISO_UTC('r.processes_at')} AS processes_at,
-             ${live('claude-code')} AS claude_code_monitored, ${live('codex')} AS codex_monitored
+             ${live('claude-code')} AS claude_code_monitored, ${live('codex')} AS codex_monitored,
+             r.claude_code_hooks, r.codex_hooks, r.claude_code_version, r.codex_version, ${ISO_UTC('r.integrations_at')} AS integrations_at,
+             ${ISO_UTC(lastEvent('claude-code'))} AS claude_code_last_event_at, ${ISO_UTC(lastEvent('codex'))} AS codex_last_event_at
            FROM reporters r LEFT JOIN reporter_credentials c ON c.team_id = r.team_id AND c.reporter_id = r.reporter_id
            WHERE r.team_id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR c.user_id = $2::uuid) AND (c.revoked_at IS NULL)
            ORDER BY r.last_seen_at DESC LIMIT 50`,
@@ -545,6 +568,24 @@ function sameEvent(a: NormalizedEvent, b: NormalizedEvent): boolean {
 const isReporterId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 
 /** `{ claude_code, codex }`, each an integer from 0 to 64; anything else is undefined. */
+const AGENT_VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/;
+
+/** A heartbeat's `integrations`, exactly `{ claude_code: { hooks, version }, codex: { hooks, version } }`. */
+function integrationValues(value: unknown): { claude_code: { hooks: string; version: string | null }; codex: { hooks: string; version: string | null } } | undefined {
+  if (!isPlainObject(value) || Object.keys(value).length !== 2) return undefined;
+  const agent = (entry: unknown, hooks: readonly string[]) =>
+    isPlainObject(entry) &&
+    Object.keys(entry).length === 2 &&
+    typeof entry['hooks'] === 'string' &&
+    hooks.includes(entry['hooks']) &&
+    (entry['version'] === null || (typeof entry['version'] === 'string' && AGENT_VERSION.test(entry['version'])))
+      ? { hooks: entry['hooks'], version: entry['version'] as string | null }
+      : undefined;
+  const claude = agent(value['claude_code'], ['installed', 'none']);
+  const codex = agent(value['codex'], ['installed', 'managed', 'none']);
+  return claude === undefined || codex === undefined ? undefined : { claude_code: claude, codex };
+}
+
 function processCounts(value: unknown): { claude_code: number; codex: number } | undefined {
   if (!isPlainObject(value) || Object.keys(value).length !== 2) return undefined;
   const count = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 64;

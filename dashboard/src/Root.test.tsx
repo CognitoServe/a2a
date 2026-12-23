@@ -202,7 +202,7 @@ describe('devices', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Devices' }));
     await screen.findByText('laptop');
     fireEvent.click(screen.getByRole('button', { name: 'Enroll a device' }));
-    expect(((await screen.findByLabelText('Enrollment command')) as HTMLInputElement).value).toBe(`node reporter/dist/src/a2a.js setup https://a2a.test ${'C'.repeat(22)} --label "<device name>" --claude --codex --user`);
+    expect(((await screen.findByLabelText('Enrollment command')) as HTMLInputElement).value).toBe(`node reporter/dist/src/a2a.js setup https://a2a.test ${'C'.repeat(22)} --label "<device name>" --autostart --yes`);
     fireEvent.click(screen.getByRole('button', { name: 'Revoke laptop' }));
     await screen.findByText('revoked');
     expect(revokeDevice).toHaveBeenCalledWith(device.reporter_id);

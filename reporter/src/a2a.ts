@@ -1,7 +1,7 @@
 /**
  * The device command (D-039): sets A2A up on this computer, and takes it off again.
  *
- *   node reporter/dist/src/a2a.js setup <https://server> <enrollment code> [--claude] [--codex] (--user | --project <folder>)
+ *   node reporter/dist/src/a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--user | --project <folder>]
  *        [--label <device label>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
  *   node reporter/dist/src/a2a.js hooks  <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
  *   node reporter/dist/src/a2a.js start | stop | status [--project <folder>]
@@ -29,6 +29,7 @@ import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { readCredentials } from './credential.js';
 import { askAtTerminal, enroll } from './enroll-main.js';
 import type { Provider } from './event.js';
 import { QUEUE_DIRECTORY } from './event-queue.js';
@@ -61,7 +62,9 @@ const START_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 15_000;
 
 const USAGE = `usage:
-  a2a.js setup <https://server> <enrollment code> [--claude] [--codex] (--user | --project <folder>) [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
+  a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--user | --project <folder>] [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
+    (setup without --claude/--codex connects every agent found here, for this user)
+  a2a.js connect [--yes]   (this computer is enrolled: connect every agent found here)
   a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
   a2a.js hooks <install|uninstall> --codex --managed [--yes]   (administrator; every user of this computer, no /hooks review)
   a2a.js start | stop | status [--project <folder>]
@@ -93,6 +96,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   status: ['--project'],
   label: ['--name', '--branch', '--remove', '--yes'],
   remove: ['--project', '--delete-data', '--yes'],
+  connect: ['--yes'],
   personal: ['--retention-days', '--max-mb', '--all', '--yes', '--print'],
 };
 type Flags = ReadonlyMap<string, string>;
@@ -213,11 +217,52 @@ function changeFor(io: Io, root: string, provider: Provider, action: 'install' |
 
 const NOTHING_CHANGED = 'Nothing was changed. Run the same command with --yes to do it.';
 
+/** Agents present on this computer: their CLI answers, or their settings folder exists (desktop apps create it). */
+function agentsHere(io: Io): Provider[] {
+  return (['claude-code', 'codex'] as const).filter((provider) => io.version(provider) !== undefined || existsSync(configDirOf(provider, io.env)));
+}
+
+/**
+ * `connect` (D-056): one command for an enrolled device. Adds the A2A hooks for every agent found on this computer (every
+ * session of this user), starts the reporter and starts it at sign-in. Codex still needs its one-time trust step.
+ */
+async function connectAll(io: Io, root: string, flags: Flags): Promise<number> {
+  if (readCredentials(join(root, REPORTER_DIRECTORY_NAME)).current === undefined && readCredentials(join(root, REPORTER_DIRECTORY_NAME)).next === undefined) {
+    io.say('This computer is not connected to an A2A server yet. In the dashboard open Settings > Connections > Add this computer, and run the command it shows.');
+    return 1;
+  }
+  const providers = agentsHere(io);
+  if (providers.length === 0) {
+    io.say('Neither Claude Code nor Codex was found on this computer. Install one, then run this again.');
+    return 1;
+  }
+  const target: Target = { kind: 'user' };
+  const script = { file: autostartFile(io.env), text: autostartScript(root) };
+  for (const provider of providers) changeFor(io, root, provider, 'install', target, false);
+  if (!flags.has('--yes')) {
+    for (const provider of providers) sayHooks(io, provider, 'install', target, changeFor(io, root, provider, 'install', target, false));
+    io.say(`Would start the reporter, and start it at sign-in${script.file === undefined ? '' : ` (${script.file})`}.`);
+    io.say(NOTHING_CHANGED);
+    return 0;
+  }
+  io.say(`Reporter: ${await startReporterProcess(root, io.env)}`);
+  for (const provider of providers) sayHooks(io, provider, 'install', target, changeFor(io, root, provider, 'install', target, true));
+  if (script.file !== undefined) {
+    mkdirSync(join(script.file, '..'), { recursive: true });
+    writeFileSync(script.file, script.text);
+    io.say('The reporter starts at sign-in.');
+  }
+  io.say('Done. Settings > Connections in the dashboard shows each agent within a minute.');
+  return 0;
+}
+
 async function setup(io: Io, root: string, words: readonly string[], flags: Flags): Promise<number> {
   const [server, code, ...extra] = words;
   if (server === undefined || code === undefined || extra.length > 0) throw new UsageError(USAGE);
-  const target = targetOf(flags);
-  const providers = providersOf(flags);
+  // Without choices: every agent found on this computer, for every session of this user (D-056).
+  const target = ['--user', '--project', '--managed'].some((flag) => flags.has(flag)) ? targetOf(flags) : ({ kind: 'user' } as const);
+  const providers = flags.has('--claude') || flags.has('--codex') ? providersOf(flags) : agentsHere(io);
+  if (providers.length === 0) throw new Error('neither Claude Code nor Codex was found on this computer; install one first, or choose --claude or --codex');
   const script = flags.has('--autostart') ? { file: autostartFile(io.env), text: autostartScript(root) } : undefined;
   if (script !== undefined && script.file === undefined) throw new Error('the Startup folder was not found (APPDATA is not set)');
   // Every settings file is checked first: a problem there must not use up the enrollment code.
@@ -598,6 +643,10 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
     if (command === 'hooks') return hooks(io, root, words, flags);
     if (command === 'label') return label(io, root, words, flags);
     if (command === 'personal') return await personal(io, root, words, flags);
+    if (command === 'connect') {
+      if (words.length > 0) throw new UsageError(USAGE);
+      return await connectAll(io, root, flags);
+    }
     if (words.length > 0) throw new UsageError(USAGE);
     if (command === 'status') return await status(io, root, flags.get('--project'));
     if (command === 'remove') return await remove(io, root, flags);

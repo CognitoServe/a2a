@@ -30,7 +30,7 @@ before(async () => {
   cluster = await createCluster();
   const databaseUrl = await cluster.createDatabase();
   const pool = createPool(databaseUrl);
-  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10] });
+  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] });
   app = buildApp({ devToken: TOKEN, pool });
   admin = new pg.Client({ connectionString: databaseUrl });
   admin.on('error', () => {});
@@ -87,7 +87,7 @@ describe('event persistence', () => {
     const tables = (await admin.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
     assert.deepEqual(tables, ['audit_log', 'contact_gaps', 'enrollment_codes', 'events', 'invitations', 'login_sessions', 'memberships', 'reporter_credentials', 'reporters', 'schema_migrations', 'session_index', 'session_names', 'session_owners', 'session_reporters', 'teams', 'users']);
     const contact = (await admin.query("SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_name IN ('reporters', 'session_reporters', 'contact_gaps') ORDER BY 1")).rows.map((r) => r.c);
-    assert.deepEqual(contact, ['contact_gaps.lost_at', 'contact_gaps.reporter_id', 'contact_gaps.restored_at', 'contact_gaps.team_id', 'reporters.claude_code_processes', 'reporters.codex_processes', 'reporters.last_seen_at', 'reporters.processes_at', 'reporters.reporter_id', 'reporters.team_id', 'session_reporters.reporter_id', 'session_reporters.session_ref', 'session_reporters.team_id']);
+    assert.deepEqual(contact, ['contact_gaps.lost_at', 'contact_gaps.reporter_id', 'contact_gaps.restored_at', 'contact_gaps.team_id', 'reporters.claude_code_hooks', 'reporters.claude_code_processes', 'reporters.claude_code_version', 'reporters.codex_hooks', 'reporters.codex_processes', 'reporters.codex_version', 'reporters.integrations_at', 'reporters.last_seen_at', 'reporters.processes_at', 'reporters.reporter_id', 'reporters.team_id', 'session_reporters.reporter_id', 'session_reporters.session_ref', 'session_reporters.team_id']);
     const unique = await admin.query("SELECT 1 FROM pg_constraint WHERE conrelid = 'events'::regclass AND contype = 'p' AND conkey = ARRAY[8, 1]::smallint[]");
     assert.equal(unique.rowCount, 1, 'event_id is unique within its team (primary key team_id, event_id)');
   });

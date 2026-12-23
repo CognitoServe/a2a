@@ -89,6 +89,36 @@ describe('grouping and counters', () => {
   });
 });
 
+describe('settings: connections (D-056)', () => {
+  it('shows each agent per computer: connected, approve in Codex, not connected with a command to copy, not running', async () => {
+    const fixture = api();
+    const base = { claude_code_processes: 0, codex_processes: 0, processes_at: at(20), claude_code_monitored: 0, codex_monitored: 0, integrations_at: at(20) };
+    const connections: StatusApi = {
+      ...fixture,
+      listDevices: async () => ({
+        ok: true,
+        data: {
+          devices: [
+            { ...base, reporter_id: 'a', device: 'laptop', last_seen_at: at(5), claude_code_hooks: 'installed', claude_code_version: '2.1.168', claude_code_last_event_at: at(120), codex_hooks: 'installed', codex_version: '0.179.0', codex_last_event_at: null },
+            { ...base, reporter_id: 'b', device: 'desk', last_seen_at: at(5), claude_code_hooks: 'none', claude_code_version: '2.1.168', codex_hooks: 'none', codex_version: null },
+            { ...base, reporter_id: 'c', device: 'old pc', last_seen_at: at(600), claude_code_hooks: 'installed', codex_hooks: 'none' },
+          ],
+        },
+      }),
+    };
+    show({ api: connections, view: 'settings' });
+    const region = await screen.findByRole('region', { name: 'Connections' });
+    await waitFor(() => expect(within(region).getAllByText('Connected').length).toBe(1));
+    expect(within(region).getByText('Approve in Codex')).toBeTruthy();
+    expect(within(region).getByText(/Settings > Hooks/)).toBeTruthy();
+    expect(within(region).getByText('Not connected')).toBeTruthy();
+    expect(within(region).getByText('Not on this computer')).toBeTruthy();
+    expect(within(region).getAllByText('Reporter not running').length).toBe(2);
+    expect(within(region).getByText('node reporter/dist/src/a2a.js connect --yes')).toBeTruthy();
+    expect(within(region).getAllByRole('button', { name: 'Copy' }).length).toBe(3);
+  });
+});
+
 describe('codex hooks not trusted (EXP-4.35)', () => {
   it('a running Codex without sessions says how to trust the hooks', async () => {
     const fixture = api();

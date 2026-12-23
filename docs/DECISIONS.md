@@ -668,6 +668,15 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-056 — Connections in Settings, one-command setup (2026-12-23)
+- **Decision:** the dashboard shows, per computer, whether Claude Code and Codex are connected, from fixed values the
+  reporter sends with heartbeats (hook state, CLI version) and each agent's last event. A browser page cannot change a
+  computer's settings, so the dashboard gives one command to copy (`setup ... --autostart --yes` to enroll, `connect
+  --yes` afterwards); both connect every agent found, for this user, keeping other settings. The enrollment command now
+  includes `--yes`: pasting a command whose effect is described next to it is the explicit approval (leaving out
+  `--yes` still previews).
+- **Status:** Accepted (user request "simplify it"); verified live on this computer (EXP-4.36).
+
 ## D-055 — Managed Codex hooks for teams (2026-12-23)
 - **Decision:** besides per-user Codex hooks (each person trusts them once), an administrator can install them once per
   computer as Codex managed hooks, which Codex trusts by policy. Because they run for every user, everything they execute

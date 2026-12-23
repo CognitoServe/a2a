@@ -26,6 +26,7 @@
  * errors; statistics are counts only. Nothing here throws to the caller.
  */
 
+import type { Integrations } from './integrations.js';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
@@ -113,6 +114,8 @@ export interface SenderOptions {
   readonly heartbeatIntervalMs?: number;
   /** Agent process counts to add to each heartbeat (D-048), when known. */
   readonly processes?: () => { readonly claude_code: number; readonly codex: number } | undefined;
+  /** Which agents are connected (hooks installed, versions; D-056), added to each heartbeat when known. */
+  readonly integrations?: () => Integrations | undefined;
   /** Source of jitter in [0, 1); defaults to `Math.random`. */
   readonly random?: () => number;
   /** Called after every change of the statistics. */
@@ -498,7 +501,23 @@ export function createSender(options: SenderOptions): Sender {
       return;
     }
     const agents = options.processes?.();
-    const payload = Buffer.from(JSON.stringify({ reporter_id: reporterId, ...(agents === undefined ? {} : { processes: { claude_code: agents.claude_code, codex: agents.codex } }) }), 'utf8');
+    const connected = options.integrations?.();
+    // Fields are copied one by one: nothing else of these objects can reach the server.
+    const payload = Buffer.from(
+      JSON.stringify({
+        reporter_id: reporterId,
+        ...(agents === undefined ? {} : { processes: { claude_code: agents.claude_code, codex: agents.codex } }),
+        ...(connected === undefined
+          ? {}
+          : {
+              integrations: {
+                claude_code: { hooks: connected.claude_code.hooks, version: connected.claude_code.version },
+                codex: { hooks: connected.codex.hooks, version: connected.codex.version },
+              },
+            }),
+      }),
+      'utf8',
+    );
     const response = await post(connection.target, connection.token, HEARTBEAT_PATH, payload, requestTimeoutMs, stopper.signal);
     if (!response.ok && response.reason === 'stopped') {
       return;

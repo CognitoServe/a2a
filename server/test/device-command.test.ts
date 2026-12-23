@@ -111,7 +111,7 @@ describe('device command', { skip: !WINDOWS }, () => {
     const done = await a2a('setup', url, c, '--claude', '--codex', '--user', '--label', 'laptop', '--ca', tls.certPath, '--autostart', '--yes');
     assert.equal(done.code, 0, done.text);
     assert.match(done.text, /Reporter: started/);
-    assert.match(done.text, /enter \/hooks and trust/);
+    assert.match(done.text, /type \/hooks, trust the A2A entries/);
     assert.ok(!done.text.includes(c) && !done.text.includes('secret-value'));
     assert.deepEqual([Object.keys(json(claudeFile).hooks).length, Object.keys(json(codexFile).hooks).length], [9, 8]);
 
@@ -264,7 +264,7 @@ describe('device command', { skip: !WINDOWS }, () => {
   });
 
   it('refuses unclear commands', async () => {
-    for (const args of [['setup', url, 'c', '--claude'], ['setup', url, 'c', '--user'], ['setup', url, 'c', '--claude', '--user', '--project', BASE], ['hooks', 'install', '--user'], ['remove', '--user'], ['start', 'x'], ['toString'], ['stop', '--yes']]) {
+    for (const args of [['setup', url, 'c', '--claude', '--user', '--project', BASE], ['hooks', 'install', '--user'], ['remove', '--user'], ['start', 'x'], ['toString'], ['stop', '--yes']]) {
       assert.equal((await a2a(...args)).code, 2, args.join(' '));
     }
   });
