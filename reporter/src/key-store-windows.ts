@@ -27,6 +27,8 @@ export interface StorageProtection {
    * directories inside it) are owned by, and accessible only to, the current user. One check for all.
    */
   verifyAll(directory: string, contents: readonly string[]): 'ok' | 'insecure' | 'failed';
+  /** As `verifyAll`, without blocking the event loop (for checks while the reporter serves hooks). */
+  verifyAllAsync?(directory: string, contents: readonly string[]): Promise<'ok' | 'insecure' | 'failed'>;
   /**
    * Replaces the DACL of a named pipe this process is serving with a Deny entry for NETWORK (remote logons)
    * followed by one Allow entry for the current user (inheritance removed), then reads it back over a second
@@ -117,6 +119,18 @@ export const windowsProtection: StorageProtection = {
     return isOwnerOnlySddl(report.dir, user, true) && paths.every((sddl) => isOwnerOnlySddl(sddl, user, false))
       ? 'ok'
       : 'insecure';
+  },
+
+  async verifyAllAsync(directory, contents) {
+    if (contents.length === 0 || contents.some((path) => path.includes('|'))) {
+      return 'failed';
+    }
+    const report = parseReport(await runPowerShellAsync(INSPECT_SCRIPT, { A2A_KEY_STORE_DIR: directory, A2A_KEY_STORE_PATHS: contents.join('|') }));
+    if (report?.paths?.length !== contents.length) {
+      return 'failed';
+    }
+    const { user, paths } = report;
+    return isOwnerOnlySddl(report.dir, user, true) && paths.every((sddl) => isOwnerOnlySddl(sddl, user, false)) ? 'ok' : 'insecure';
   },
 };
 

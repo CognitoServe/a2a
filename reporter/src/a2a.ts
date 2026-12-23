@@ -448,8 +448,8 @@ async function personal(io: Io, root: string, words: readonly string[], flags: F
     if (!(await requestPersonal('reload', { root, timeoutMs: 5_000 })).ok) return undefined;
     // Opening unlocks the key through Windows, which can take a few seconds.
     for (const deadline = Date.now() + 20_000; Date.now() < deadline; await sleep(250)) {
-      const answer = await requestPersonal('status', { root });
-      if (!answer.ok) return undefined;
+      const answer = await requestPersonal('status', { root, timeoutMs: 3_000 });
+      if (!answer.ok) continue;
       const { enabled, open, problem } = answer.status;
       if (problem !== undefined || open === enabled) return answer.status;
     }

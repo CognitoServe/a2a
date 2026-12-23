@@ -1747,5 +1747,9 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   the token (401), with another `Host` (421), or changing data without this origin (403) are refused; no CORS headers.
 - **Limits:** `SubagentStop` messages and editable titles not built; the viewer link changes at each reporter start;
   `node:sqlite` is experimental in Node 24.
+- **Bug fixed [Verified]:** turning it on for the user's own reporter answered "not running": opening the store ran the
+  owner-only check synchronously (PowerShell, about a second), blocking the reporter, so status requests and any hook
+  arriving then timed out. The check is now asynchronous and the command retries status; the second attempt reported
+  "Recording".
 - **Note:** an unrestricted-concurrency test run saturated the CPU (100 %, other programs busy too) and was stopped; the
   suites were rerun at the usual limited concurrency.

@@ -100,7 +100,9 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       await shut(); // limits may have changed
     }
     const present = [SETTINGS_FILE_NAME, PERSONAL_KEY_FILE_NAME, HISTORY_FILE_NAME].map((name) => join(directory, name)).filter((path) => existsSync(path));
-    if (options.protection.verifyAll(directory, present) !== 'ok') {
+    // Never blocks the reporter while it serves hooks (EXP-4.33).
+    const verdict = options.protection.verifyAllAsync === undefined ? options.protection.verifyAll(directory, present) : await options.protection.verifyAllAsync(directory, present);
+    if (verdict !== 'ok') {
       problem = 'folder_insecure';
       return status();
     }
