@@ -18,7 +18,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import type { Provider } from './event.js';
 
-export type ResponseStatus = 'final' | 'none' | 'missing';
+export type ResponseStatus = 'final' | 'none' | 'missing' | 'failed';
 
 export interface Turn {
   readonly seq: number;
@@ -29,7 +29,10 @@ export interface Turn {
   readonly response_at: string | null;
   readonly response: string | null;
   readonly response_truncated: boolean;
-  /** `final`: the agent's final message; `none`: the provider reported no message; `missing`: none observed (yet). */
+  /**
+   * `final`: the agent's final message; `none`: the provider reported no message; `failed`: the provider reported that
+   * the turn failed (Level 1 `agent_turn_failure`); `missing`: none observed (yet).
+   */
   readonly response_status: ResponseStatus;
   /** Level 1 activity categories counted during the turn (derived, not content). */
   readonly activity: Readonly<Record<string, number>>;
@@ -43,6 +46,29 @@ export interface Conversation {
   /** Derived locally from the first prompt's first line. */
   readonly title: string | null;
   readonly turns: number;
+  /** The repository label the person chose for the folder (D-040), if any; not content. */
+  readonly project: string | null;
+}
+
+/** One Level 1 event of the conversation (metadata the reporter already receives; never content). */
+export interface TimelineEvent {
+  readonly at: string;
+  readonly type: string;
+  readonly activity: string | null;
+}
+
+export interface ConversationPage {
+  readonly conversation: Conversation;
+  /** Turns in order; with paging, the latest `limit` turns before `before`. */
+  readonly turns: Turn[];
+  /** Level 1 events from the first returned turn on (all of them for the first page). */
+  readonly timeline: TimelineEvent[];
+  /** Earlier turns exist (load them with `before` = the first returned `seq`). */
+  readonly has_earlier: boolean;
+  /** The provider reported the end of the session (`session_end`). */
+  readonly ended: boolean;
+  /** The timeline reached its per-conversation cap; later events were not kept. */
+  readonly timeline_capped: boolean;
 }
 
 export interface SearchHit {
@@ -62,9 +88,11 @@ export interface StoreStats {
 export interface PersonalStore {
   addPrompt(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string; truncated: boolean }): 'stored' | 'duplicate';
   addResponse(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string | null; truncated: boolean }): 'stored' | 'duplicate';
-  addActivity(sessionRef: string, category: string): void;
-  conversations(limit?: number): Conversation[];
-  conversation(sessionRef: string): { readonly conversation: Conversation; readonly turns: Turn[] } | undefined;
+  /** A Level 1 event of a session (D-057): kept in the conversation's timeline; a failure marks its turn. */
+  addEvent(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string }): void;
+  conversations(limit?: number, offset?: number): Conversation[];
+  /** The whole conversation, or a page of it: the latest `limit` turns with `seq` below `before`. */
+  conversation(sessionRef: string, page?: { readonly before?: number; readonly limit?: number }): ConversationPage | undefined;
   search(query: string, limit?: number): SearchHit[];
   deleteConversation(sessionRef: string): boolean;
   deleteAll(): void;
@@ -79,7 +107,9 @@ export interface StoreLimits {
   readonly maxBytes: number;
 }
 
-const SCHEMA_VERSION = '1';
+const SCHEMA_VERSION = '2';
+/** Timeline events kept per conversation; later ones are dropped (the page says so). */
+export const TIMELINE_CAP = 5000;
 const CHECK_TEXT = 'a2a personal history';
 const TITLE_CHARS = 80;
 const SNIPPET_CHARS = 160;
@@ -99,10 +129,13 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
     if (db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'meta'").get() !== undefined) {
       const version = db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: Uint8Array } | undefined;
       const check = db.prepare("SELECT v FROM meta WHERE k = 'check'").get() as { v: Uint8Array } | undefined;
-      if (version === undefined || Buffer.from(version.v).toString() !== SCHEMA_VERSION || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
+      const found = version === undefined ? undefined : Buffer.from(version.v).toString();
+      if ((found !== '1' && found !== SCHEMA_VERSION) || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
         db.close();
         return undefined;
       }
+      // Version 1 (D-053) gains the timeline and the project label; its conversations are kept as they are.
+      if (found === '1') migrateToV2(db);
     } else {
       db.exec('PRAGMA journal_mode = DELETE; PRAGMA auto_vacuum = INCREMENTAL;');
       db.exec(`
@@ -117,7 +150,8 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
           UNIQUE (session_ref, turn_key), UNIQUE (session_ref, seq));
         CREATE VIRTUAL TABLE search USING fts5(body, content='', contentless_delete=1);
       `);
-      db.prepare("INSERT INTO meta (k, v) VALUES ('schema', ?), ('check', ?)").run(Buffer.from(SCHEMA_VERSION), seal(key, CHECK_TEXT, 'check'));
+      db.prepare("INSERT INTO meta (k, v) VALUES ('schema', '1'), ('check', ?)").run(seal(key, CHECK_TEXT, 'check'));
+      migrateToV2(db);
     }
     const store = createStore(db, key, limits);
     store.purge();
@@ -129,6 +163,25 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
       // Already closed.
     }
     return undefined;
+  }
+}
+
+/** Schema 1 → 2 in one transaction: the timeline table and the conversation's project label. */
+function migrateToV2(db: DatabaseSync): void {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`
+      ALTER TABLE conversations ADD COLUMN project TEXT;
+      CREATE TABLE timeline (
+        id INTEGER PRIMARY KEY, session_ref TEXT NOT NULL REFERENCES conversations ON DELETE CASCADE,
+        at TEXT NOT NULL, type TEXT NOT NULL, activity TEXT);
+      CREATE INDEX timeline_session ON timeline (session_ref, at);
+    `);
+    db.prepare("UPDATE meta SET v = ? WHERE k = 'schema'").run(Buffer.from(SCHEMA_VERSION));
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
   }
 }
 
@@ -209,7 +262,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     q('UPDATE turns SET prompt_at = ?, prompt = ?, prompt_truncated = ? WHERE id = ?').run(at, seal(key, text, aad(sessionRef, id, 'prompt')), truncated ? 1 : 0, id);
     index(id, 0, text);
     const conversation = q('SELECT title FROM conversations WHERE session_ref = ?').get(sessionRef) as Row | undefined;
-    const title = text.split(/\r?\n/).find((line) => line.trim() !== '')?.trim().slice(0, TITLE_CHARS);
+    const title = deriveTitle(text);
     if (conversation !== undefined && conversation['title'] === null && title !== undefined) {
       q('UPDATE conversations SET title = ? WHERE session_ref = ?').run(seal(key, title, `${sessionRef}|title`), sessionRef);
     }
@@ -237,13 +290,41 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       q('DELETE FROM search WHERE rowid IN (?, ?)').run(row.id * 2, row.id * 2 + 1);
     }
   };
+  /** The stored title, or (EXP-4.37) a better one when it was only a wrapper tag such as `<system-reminder>`. */
+  const titleFor = (row: Row): string | null => {
+    const stored = titleOf(row);
+    if (stored !== null && !WRAPPER_ONLY.test(stored)) return stored;
+    const sessionRef = row['session_ref'] as string;
+    for (const turn of q('SELECT * FROM turns WHERE session_ref = ? AND prompt IS NOT NULL ORDER BY seq LIMIT 20').all(sessionRef) as Row[]) {
+      const text = decrypt(turn, 'prompt');
+      const title = text === null ? undefined : deriveTitle(text);
+      if (title !== undefined) {
+        q('UPDATE conversations SET title = ? WHERE session_ref = ?').run(seal(key, title, `${sessionRef}|title`), sessionRef);
+        return title;
+      }
+    }
+    return stored;
+  };
   const toConversation = (row: Row): Conversation => ({
     session_ref: row['session_ref'] as string,
     provider: row['provider'] as Provider,
     first_at: row['first_at'] as string,
     last_at: row['last_at'] as string,
-    title: titleOf(row),
+    title: titleFor(row),
     turns: Number(row['turns'] ?? 0),
+    project: (row['project'] as string | null) ?? null,
+  });
+  const toTurn = (turn: Row): Turn => ({
+    seq: turn['seq'] as number,
+    turn_key: (turn['turn_key'] as string | null) ?? null,
+    prompt_at: (turn['prompt_at'] as string | null) ?? null,
+    prompt: decrypt(turn, 'prompt'),
+    prompt_truncated: turn['prompt_truncated'] === 1,
+    response_at: (turn['response_at'] as string | null) ?? null,
+    response: decrypt(turn, 'response'),
+    response_truncated: turn['response_truncated'] === 1,
+    response_status: turn['response_status'] as ResponseStatus,
+    activity: JSON.parse(turn['activity'] as string) as Record<string, number>,
   });
 
   const store: PersonalStore = {
@@ -291,41 +372,53 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       return result;
     },
 
-    addActivity(sessionRef, category) {
+    addEvent({ provider, sessionRef, at, type, activity, project }) {
       transaction(() => {
+        touch(provider, sessionRef, at);
+        if (project !== undefined) q('UPDATE conversations SET project = ? WHERE session_ref = ?').run(project, sessionRef);
+        if ((q('SELECT count(*) AS n FROM timeline WHERE session_ref = ?').get(sessionRef) as { n: number }).n < TIMELINE_CAP) {
+          q('INSERT INTO timeline (session_ref, at, type, activity) VALUES (?, ?, ?, ?)').run(sessionRef, at, type, activity ?? null);
+        }
         const last = latest(sessionRef);
         if (last === undefined || last['response_status'] !== 'missing') return;
-        const counts = JSON.parse(last['activity'] as string) as Record<string, number>;
-        counts[category] = (counts[category] ?? 0) + 1;
-        q('UPDATE turns SET activity = ? WHERE id = ?').run(JSON.stringify(counts), last['id'] as number);
+        if (type === 'tool_use_start' && activity !== undefined) {
+          const counts = JSON.parse(last['activity'] as string) as Record<string, number>;
+          counts[activity] = (counts[activity] ?? 0) + 1;
+          q('UPDATE turns SET activity = ? WHERE id = ?').run(JSON.stringify(counts), last['id'] as number);
+        }
+        // The provider reported that the turn failed: that is its outcome; no message is invented.
+        if (type === 'agent_turn_failure') q("UPDATE turns SET response_status = 'failed', response_at = ? WHERE id = ?").run(at, last['id'] as number);
       });
+      afterWrite();
     },
 
-    conversations(limit = 200) {
+    conversations(limit = 200, offset = 0) {
       const rows = q(
-        'SELECT c.*, (SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns FROM conversations c ORDER BY last_at DESC LIMIT ?',
-      ).all(Math.min(Math.max(1, limit), 1000)) as Row[];
+        'SELECT c.*, (SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns FROM conversations c ORDER BY last_at DESC LIMIT ? OFFSET ?',
+      ).all(Math.min(Math.max(1, limit), 1000), Math.max(0, Math.floor(offset))) as Row[];
       return rows.map(toConversation);
     },
 
-    conversation(sessionRef) {
+    conversation(sessionRef, page = {}) {
       const row = q('SELECT c.*, (SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns FROM conversations c WHERE session_ref = ?').get(sessionRef) as Row | undefined;
       if (row === undefined) return undefined;
-      const turns = (q('SELECT * FROM turns WHERE session_ref = ? ORDER BY seq').all(sessionRef) as Row[]).map(
-        (turn): Turn => ({
-          seq: turn['seq'] as number,
-          turn_key: (turn['turn_key'] as string | null) ?? null,
-          prompt_at: (turn['prompt_at'] as string | null) ?? null,
-          prompt: decrypt(turn, 'prompt'),
-          prompt_truncated: turn['prompt_truncated'] === 1,
-          response_at: (turn['response_at'] as string | null) ?? null,
-          response: decrypt(turn, 'response'),
-          response_truncated: turn['response_truncated'] === 1,
-          response_status: turn['response_status'] as ResponseStatus,
-          activity: JSON.parse(turn['activity'] as string) as Record<string, number>,
-        }),
+      const before = page.before ?? Number.MAX_SAFE_INTEGER;
+      const limit = Math.min(Math.max(1, page.limit ?? 1_000_000), 1_000_000);
+      const rows = (q('SELECT * FROM turns WHERE session_ref = ? AND seq < ? ORDER BY seq DESC LIMIT ?').all(sessionRef, before, limit) as Row[]).reverse();
+      const turns = rows.map(toTurn);
+      const first = turns[0];
+      const has_earlier = first !== undefined && q('SELECT 1 FROM turns WHERE session_ref = ? AND seq < ? LIMIT 1').get(sessionRef, first.seq) !== undefined;
+      // Events from the first returned turn on; on the first page also those before it (session start).
+      const from = has_earlier ? (first?.prompt_at ?? first?.response_at ?? '') : '';
+      const last = turns.at(-1);
+      const next = last === undefined ? undefined : (q('SELECT prompt_at, response_at FROM turns WHERE session_ref = ? AND seq > ? ORDER BY seq LIMIT 1').get(sessionRef, last.seq) as Row | undefined);
+      const until = next === undefined ? '\uffff' : ((next['prompt_at'] as string | null) ?? (next['response_at'] as string | null) ?? '\uffff');
+      const timeline = (q('SELECT at, type, activity FROM timeline WHERE session_ref = ? AND at >= ? AND at < ? ORDER BY at, id').all(sessionRef, from, until) as Row[]).map(
+        (event): TimelineEvent => ({ at: event['at'] as string, type: event['type'] as string, activity: (event['activity'] as string | null) ?? null }),
       );
-      return { conversation: toConversation(row), turns };
+      const count = (q('SELECT count(*) AS n FROM timeline WHERE session_ref = ?').get(sessionRef) as { n: number }).n;
+      const ended = q("SELECT 1 FROM timeline WHERE session_ref = ? AND type = 'session_end' LIMIT 1").get(sessionRef) !== undefined;
+      return { conversation: toConversation(row), turns, timeline, has_earlier, ended, timeline_capped: count >= TIMELINE_CAP };
     },
 
     search(query, limit = 50) {
@@ -359,6 +452,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       transaction(() => {
         q('DELETE FROM search').run();
         q('DELETE FROM turns').run();
+        q('DELETE FROM timeline').run();
         q('DELETE FROM conversations').run();
       });
       db.exec('VACUUM');
@@ -391,6 +485,21 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     },
   };
   return store;
+}
+
+/** A title that is only a wrapper tag, from before titles skipped wrapper blocks. */
+const WRAPPER_ONLY = /^<[\w-]+>$/;
+const TITLE_SCAN_CHARS = 4096;
+
+/**
+ * A conversation title: the first line the person typed. Blocks that agents wrap around injected text
+ * (`<system-reminder>…</system-reminder>`, `<task-notification>…`) are skipped; `undefined` when nothing else is left.
+ */
+export function deriveTitle(text: string): string | undefined {
+  // A bounded prefix: the pattern backtracks on many unclosed tags (2.9 s for 180 KB, review F-1); 4 KB is instant.
+  const typed = text.slice(0, TITLE_SCAN_CHARS).replace(/(^|\n)[ \t]*<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\2>[ \t]*(?=\r?\n|$)/gi, '\n');
+  const line = typed.split(/\r?\n/).find((candidate) => candidate.trim() !== '' && !/^<\/?[\w-]+[^>]*>$/.test(candidate.trim()));
+  return line?.trim().slice(0, TITLE_CHARS);
 }
 
 /** Lower-case words (letters, digits, underscore) in normalized form; the unit of search. */

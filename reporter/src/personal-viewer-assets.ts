@@ -1,5 +1,7 @@
 /** Static files of the personal history viewer. They contain no data; the page fetches it with the run's token. */
 
+import { parseMarkdown } from './personal-markdown.js';
+
 const INDEX = `<!doctype html>
 <html lang="en">
 <head>
@@ -15,11 +17,13 @@ const INDEX = `<!doctype html>
   <div><span class="dot"></span><strong>A2A</strong> <span class="muted">Personal history</span></div>
   <div class="right"><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button><span id="status" class="muted small"></span></div>
 </header>
-<p class="notice">Only on this computer. Exact prompts and each turn's final agent message, encrypted at rest, never sent to the A2A server or your team. Recorded from Claude Code and Codex sessions whose A2A hooks run (Codex: after you trust them). Not kept: tool output, intermediate messages.</p>
+<div class="notice"><span>Only on this computer. Your exact prompts, each turn's final agent message and the activity A2A observed; encrypted at rest, never sent to the A2A server or your team.</span> <span id="arrivals"></span></div>
 <main>
   <aside>
     <input id="search" type="search" placeholder="Search whole words" aria-label="Search personal history" autocomplete="off">
     <ul id="list" aria-label="Conversations"></ul>
+    <button id="more" type="button" hidden>Load more conversations</button>
+    <p class="muted small pad">Conversations from before recording was turned on were not recorded. A2A does not read the agents' own transcript files, so it cannot recover them.</p>
     <button id="delete-all" class="danger" type="button">Delete all history</button>
   </aside>
   <section id="detail" aria-live="polite"><p class="muted">Choose a conversation.</p></section>
@@ -28,95 +32,223 @@ const INDEX = `<!doctype html>
 </html>
 `;
 
-const CSS = `:root{color-scheme:dark;--bg:#070b16;--panel:#0d1424;--line:#1c2740;--text:#d6deeb;--muted:#7d8aa5;--cyan:#22d3ee;--amber:#fbbf24;--red:#f87171}
-*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 system-ui,Segoe UI,sans-serif}
+const CSS = `:root{color-scheme:dark;--bg:#070b16;--panel:#0d1424;--line:#1c2740;--text:#d6deeb;--muted:#7d8aa5;--cyan:#22d3ee;--amber:#fbbf24;--red:#f87171;--green:#34d399}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,Segoe UI,sans-serif}
 header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--cyan);margin-right:8px}
-.muted{color:var(--muted)}.small{font-size:12px}
+.muted{color:var(--muted)}.small{font-size:12px}.pad{padding:0 14px;margin:8px 0}
 .right{display:flex;gap:12px;align-items:center}.rec{font-size:12px;font-weight:600}.rec.on{color:var(--cyan)}.rec.off{color:var(--amber)}
-.notice{margin:0;padding:8px 20px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
-main{display:grid;grid-template-columns:320px 1fr;height:calc(100vh - 90px)}
+.notice{display:flex;flex-wrap:wrap;gap:4px 16px;padding:8px 20px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+#arrivals{display:flex;flex-wrap:wrap;gap:4px 16px}.ok{color:var(--green)}.warn{color:var(--amber)}
+main{display:grid;grid-template-columns:330px 1fr;height:calc(100vh - 92px)}
 aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
 input{margin:12px;padding:8px 10px;background:var(--panel);border:1px solid var(--line);border-radius:6px;color:var(--text)}
-input:focus,button:focus-visible,li:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
-ul{list-style:none;margin:0;padding:0 8px;overflow:auto;flex:1}
-li{padding:8px 10px;border-radius:6px;cursor:pointer;border:1px solid transparent}
-li:hover{background:var(--panel)}li[aria-selected=true]{border-color:rgba(34,211,238,.5);background:var(--panel)}
-li .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+input:focus,button:focus-visible,li:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+ul#list{list-style:none;margin:0;padding:0 8px;overflow:auto;flex:1}
+#list li{padding:8px 10px;border-radius:6px;cursor:pointer;border:1px solid transparent}
+#list li:hover{background:var(--panel)}#list li[aria-selected=true]{border-color:rgba(34,211,238,.5);background:var(--panel)}
+#list .t{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 button{background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:6px 10px;cursor:pointer;font:inherit}
-button:hover{border-color:var(--cyan)}.danger{color:var(--red)}aside .danger{margin:12px}
+button:hover{border-color:var(--cyan)}.danger{color:var(--red)}aside button{margin:6px 12px}
 section{overflow:auto;padding:16px 24px}
-.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.bar h1{font-size:16px;margin:0 auto 0 0}
-.turn{border:1px solid var(--line);border-radius:8px;margin-bottom:12px;background:var(--panel)}
-.part{padding:10px 14px}.part+.part{border-top:1px solid var(--line)}
-.label{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);display:flex;gap:8px}
-.label .you{color:var(--cyan)}
-pre{white-space:pre-wrap;word-break:break-word;margin:6px 0 0;font:13px/1.5 ui-monospace,Consolas,monospace}
-.cut{color:var(--amber);font-size:12px}.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-.chip{font-size:11px;border:1px solid var(--line);border-radius:10px;padding:0 8px;color:var(--muted)}
-@media (max-width:800px){main{grid-template-columns:1fr;height:auto}aside{border-right:0;max-height:40vh}}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:4px}.bar h1{font-size:17px;margin:0 auto 0 0}
+.meta{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:12px;color:var(--muted);margin-bottom:14px}
+.badge{font-size:11px;font-weight:700;border:1px solid var(--line);border-radius:4px;padding:0 6px;color:var(--text)}
+.turn{border:1px solid var(--line);border-radius:10px;margin-bottom:14px;background:var(--panel)}
+.part{padding:12px 16px}.part+.part{border-top:1px solid var(--line)}
+.label{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);display:flex;gap:10px;align-items:center}
+.label .you{color:var(--cyan)}.label .agent{color:var(--text)}.label button{margin-left:auto;padding:1px 8px;font-size:11px;text-transform:none;letter-spacing:0}
+pre,.prompt{white-space:pre-wrap;word-break:break-word;margin:6px 0 0;font:13px/1.55 ui-monospace,Consolas,monospace}
+.prompt{font:14px/1.55 system-ui,Segoe UI,sans-serif}
+.md{margin-top:6px;overflow-wrap:anywhere}.md p{margin:6px 0}.md h1,.md h2,.md h3,.md h4,.md h5,.md h6{font-size:14px;margin:12px 0 4px}
+.md ul,.md ol{margin:6px 0;padding-left:22px}.md blockquote{margin:6px 0;padding-left:10px;border-left:2px solid var(--line);color:var(--muted)}
+.md code{font:12.5px ui-monospace,Consolas,monospace;background:#0a1020;border:1px solid var(--line);border-radius:4px;padding:0 4px}
+.md pre{background:#0a1020;border:1px solid var(--line);border-radius:6px;padding:10px 12px;overflow:auto;white-space:pre}
+.md pre code{border:0;padding:0;background:none}.md a{color:var(--cyan)}.md hr{border:0;border-top:1px solid var(--line)}
+.lang{font-size:10px;color:var(--muted);text-transform:uppercase;margin-top:8px}
+.cut{color:var(--amber);font-size:12px}.state{font-size:13px;margin-top:6px}.state.fail{color:var(--red)}.state.wait{color:var(--amber)}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}.chip{font-size:11px;border:1px solid var(--line);border-radius:10px;padding:0 8px;color:var(--muted)}
+details{margin-top:8px;font-size:12px}summary{cursor:pointer;color:var(--muted)}
+ol.tl{list-style:none;margin:6px 0 0;padding:0 0 0 10px;border-left:1px solid var(--line)}
+ol.tl li{display:flex;gap:10px;padding:1px 0}ol.tl time{color:var(--muted);font-variant-numeric:tabular-nums;min-width:70px}
+ol.tl .fail{color:var(--red)}ol.tl .perm{color:var(--amber)}
+main.locked{display:block;height:auto}.center{max-width:560px;margin:60px auto;text-align:center}.center code{display:block;margin:12px 0;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:6px;font:13px ui-monospace,Consolas,monospace;color:var(--cyan)}
+@media (max-width:800px){main{grid-template-columns:1fr;height:auto}aside{border-right:0;max-height:45vh}}
 `;
 
 const JS = `'use strict';
 (() => {
-  if (location.hash.length > 1) { sessionStorage.setItem('a2a-token', location.hash.slice(1)); history.replaceState(null, '', '/'); }
-  const token = sessionStorage.getItem('a2a-token') || '';
+  const parseMarkdown = ${parseMarkdown.toString()};
+  const HEX = /^[0-9a-f]{64}$/;
+  let wanted = null;
+  const hash = location.hash.slice(1);
+  if (HEX.test(hash)) localStorage.setItem('a2a-token', hash);
+  else if (hash.startsWith('session=') && HEX.test(hash.slice(8))) wanted = hash.slice(8);
+  if (hash) history.replaceState(null, '', '/');
+  // A new link opened in this tab (unlock or a session from the dashboard) changes only the fragment: start again.
+  window.addEventListener('hashchange', () => location.reload());
+  const token = () => localStorage.getItem('a2a-token') || '';
   const $ = (id) => document.getElementById(id);
   const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
   const when = (iso) => iso ? new Date(iso).toLocaleString() : '';
+  const clock = (iso) => iso ? new Date(iso).toLocaleTimeString() : '';
+  const ago = (iso) => { const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
+  const NAME = { 'claude-code': 'Claude Code', codex: 'Codex' };
+  class Locked extends Error {}
+  class Missing extends Error {}
   const api = async (path, init = {}) => {
-    const r = await fetch(path, { ...init, headers: { Authorization: 'Bearer ' + token, ...(init.headers || {}) } });
-    if (r.status === 401) throw new Error('This link has expired. Run "node a2a.js personal open" again.');
-    if (r.status === 503) throw new Error('Personal history is off on this computer.');
+    const r = await fetch(path, { ...init, headers: { Authorization: 'Bearer ' + token(), ...(init.headers || {}) } });
+    if (r.status === 401) { localStorage.removeItem('a2a-token'); throw new Locked(); }
+    if (r.status === 404) throw new Missing('Not found.');
+    if (r.status === 503) throw new Error('Personal history is off on this computer. Turn it on with: node reporter/dist/src/a2a.js personal on');
     if (!r.ok) throw new Error('Request failed (' + r.status + ').');
     return r.json();
   };
-  let selected = null;
-  const fail = (e) => { $('detail').replaceChildren(el('p', 'cut', e.message)); };
+  const fail = (e) => {
+    if (e instanceof Locked) {
+      const box = el('div', 'center');
+      box.append(el('h2', null, 'Personal history is locked'), el('p', 'muted', 'Only the person signed in to this computer can open it. In the A2A folder, run:'), el('code', null, 'node reporter/dist/src/a2a.js personal open'), el('p', 'muted small', 'The link changes every time A2A starts. After opening it once, links from the A2A dashboard work in this browser until A2A restarts.'));
+      const main = document.querySelector('main'); main.className = 'locked'; main.replaceChildren(box);
+      return;
+    }
+    $('detail').replaceChildren(el('p', 'cut', e.message));
+  };
+
+  // ---------- Markdown, built with textContent only
+  function inlines(parent, parts) {
+    for (const p of parts) {
+      if (p.t === 'text') parent.append(document.createTextNode(p.text));
+      else if (p.t === 'code') parent.append(el('code', null, p.text));
+      else if (p.t === 'b') parent.append(el('strong', null, p.text));
+      else if (p.t === 'i') parent.append(el('em', null, p.text));
+      else if (p.t === 'link' && /^https?:\\/\\//i.test(p.href)) { const a = el('a', null, p.text); a.href = p.href; a.rel = 'noopener noreferrer'; a.target = '_blank'; a.title = p.href; parent.append(a); }
+      else parent.append(document.createTextNode(p.text));
+    }
+    return parent;
+  }
+  function markdown(text) {
+    const root = el('div', 'md');
+    for (const b of parseMarkdown(text)) {
+      if (b.t === 'code') { if (b.lang) root.append(el('div', 'lang', b.lang)); const pre = el('pre'); pre.append(el('code', null, b.text)); root.append(pre); }
+      else if (b.t === 'pre') root.append(el('pre', null, b.text));
+      else if (b.t === 'h') root.append(inlines(el('h' + Math.min(6, Math.max(1, b.level))), b.inl));
+      else if (b.t === 'p') root.append(inlines(el('p'), b.inl));
+      else if (b.t === 'quote') root.append(inlines(el('blockquote'), b.inl));
+      else if (b.t === 'hr') root.append(el('hr'));
+      else if (b.t === 'ul' || b.t === 'ol') { const list = el(b.t); for (const item of b.items) list.append(inlines(el('li'), item)); root.append(list); }
+    }
+    return root;
+  }
+
+  // ---------- header
   async function status() {
     const s = await api('/api/status');
     const rec = $('rec'); rec.className = 'rec ' + (s.recording ? 'on' : 'off'); rec.textContent = s.recording ? '● Recording' : '❚❚ Paused';
     const t = $('toggle'); t.hidden = false; t.textContent = s.recording ? 'Pause recording' : 'Resume recording';
     t.onclick = async () => { await api('/api/recording/' + (s.recording ? 'pause' : 'resume'), { method: 'POST' }).catch(fail); await status(); };
     $('status').textContent = s.conversations + (s.conversations === 1 ? ' conversation, ' : ' conversations, ') + s.turns + (s.turns === 1 ? ' turn, ' : ' turns, ') + (s.bytes / 1048576).toFixed(1) + ' MB of ' + s.max_megabytes + ' MB, kept ' + s.retention_days + ' days';
-  }
-  async function list() {
-    const { conversations } = await api('/api/conversations');
-    const ul = $('list'); ul.replaceChildren();
-    if (conversations.length === 0) ul.append(el('li', 'muted', 'Nothing recorded yet.'));
-    for (const c of conversations) {
-      const li = el('li'); li.tabIndex = 0; li.setAttribute('aria-selected', String(c.session_ref === selected));
-      li.append(el('div', 't', c.title || 'Untitled conversation'), el('div', 'muted small', (c.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + c.turns + (c.turns === 1 ? ' turn · ' : ' turns · ') + when(c.last_at)));
-      li.onclick = () => open(c.session_ref); li.onkeydown = (e) => { if (e.key === 'Enter') open(c.session_ref); };
-      ul.append(li);
+    const arrivals = $('arrivals'); arrivals.replaceChildren();
+    for (const p of ['claude-code', 'codex']) {
+      const at = s.last_event_at && s.last_event_at[p];
+      arrivals.append(at ? el('span', 'ok', NAME[p] + ': events arriving (' + ago(at) + ')') : el('span', 'warn', NAME[p] + (p === 'codex' ? ': no events yet. Codex runs A2A\\'s hooks only after you trust them once (Codex app: Settings > Hooks; CLI: /hooks).' : ': no events yet.')));
     }
   }
-  async function open(ref) {
-    selected = ref;
-    const { conversation, turns } = await api('/api/conversations/' + ref);
-    const d = $('detail'); d.replaceChildren();
-    const bar = el('div', 'bar');
-    const exp = el('button', null, 'Export'); exp.type = 'button'; exp.onclick = () => download(ref);
-    const del = el('button', 'danger', 'Delete conversation'); del.type = 'button';
-    del.onclick = async () => { if (confirm('Delete this conversation from this computer? This cannot be undone.')) { await api('/api/conversations/' + ref, { method: 'DELETE' }); selected = null; d.replaceChildren(el('p', 'muted', 'Deleted.')); await refresh(); } };
-    bar.append(el('h1', null, conversation.title || 'Untitled conversation'), el('span', 'muted small', 'Session ' + ref.slice(0, 8)), exp, del);
-    d.append(bar);
-    for (const t of turns) {
-      const box = el('article', 'turn');
-      const p = el('div', 'part'); const pl = el('div', 'label'); pl.append(el('span', 'you', 'You wrote'), el('span', null, when(t.prompt_at)));
-      p.append(pl, t.prompt === null ? el('p', 'muted', 'Prompt not observed.') : el('pre', null, t.prompt));
-      if (t.prompt_truncated) p.append(el('div', 'cut', 'Cut at 256 KB.'));
-      const r = el('div', 'part'); const rl = el('div', 'label'); rl.append(el('span', null, "Agent's final message"), el('span', null, when(t.response_at)));
-      r.append(rl, t.response !== null ? el('pre', null, t.response) : el('p', 'muted', t.response_status === 'none' ? 'The agent reported no final message.' : 'No final message observed.'));
+
+  // ---------- list
+  let selected = null; let shown = 0;
+  function item(c) {
+    const li = el('li'); li.tabIndex = 0; li.setAttribute('aria-selected', String(c.session_ref === selected)); li.dataset.ref = c.session_ref;
+    li.append(el('div', 't', c.title || (c.turns ? 'Untitled conversation' : 'Activity only, no prompt recorded')), el('div', 'muted small', NAME[c.provider] + (c.project ? ' · ' + c.project : '') + ' · ' + c.turns + (c.turns === 1 ? ' turn · ' : ' turns · ') + when(c.last_at)));
+    li.onclick = () => open(c.session_ref).catch(fail); li.onkeydown = (e) => { if (e.key === 'Enter') open(c.session_ref).catch(fail); };
+    return li;
+  }
+  async function list(more) {
+    const offset = more ? shown : 0;
+    const { conversations } = await api('/api/conversations?limit=100&offset=' + offset);
+    const ul = $('list'); if (!more) { ul.replaceChildren(); shown = 0; }
+    if (!more && conversations.length === 0) ul.append(el('li', 'muted', 'Nothing recorded yet. Start a Claude Code or Codex session; its prompts appear here.'));
+    for (const c of conversations) ul.append(item(c));
+    shown += conversations.length;
+    $('more').hidden = conversations.length < 100;
+  }
+  $('more').onclick = () => list(true).catch(fail);
+  const mark = () => { for (const li of $('list').children) if (li.dataset.ref) li.setAttribute('aria-selected', String(li.dataset.ref === selected)); };
+
+  // ---------- one conversation
+  const EVENT = { session_start: 'Session started', session_end: 'Session ended', prompt_submit: 'Prompt sent', tool_use_start: 'Tool started', tool_use_end: 'Tool finished', tool_use_failure: 'Tool failed', permission_request: 'Permission asked', agent_stop: 'Turn finished', agent_turn_failure: 'Turn failed' };
+  const startOf = (t) => t.prompt_at || t.response_at || '';
+  function timelineFor(t, next, events) {
+    const from = startOf(t); const until = next ? startOf(next) : '\\uffff';
+    return events.filter((e) => e.at >= from && e.at < until && e.type !== 'prompt_submit');
+  }
+  function eventList(events) {
+    const ol = el('ol', 'tl');
+    for (const e of events) {
+      const li = el('li'); const tm = el('time', null, clock(e.at)); tm.dateTime = e.at;
+      li.append(tm, el('span', e.type.includes('failure') ? 'fail' : e.type === 'permission_request' ? 'perm' : null, (EVENT[e.type] || e.type) + (e.activity ? ' · ' + e.activity : '')));
+      ol.append(li);
+    }
+    return ol;
+  }
+  function turnView(t, isLast, ended, events) {
+    const box = el('article', 'turn');
+    const p = el('div', 'part'); const pl = el('div', 'label'); pl.append(el('span', 'you', 'You wrote'), el('span', null, when(t.prompt_at)));
+    p.append(pl, t.prompt === null ? el('p', 'muted', 'No prompt recorded for this turn. It may have started without a typed prompt (for example after a background task), or its prompt was not observed.') : el('div', 'prompt', t.prompt));
+    if (t.prompt_truncated) p.append(el('div', 'cut', 'Cut at 256 KB.'));
+    const r = el('div', 'part'); const rl = el('div', 'label'); rl.append(el('span', 'agent', "Agent's final message"), el('span', null, when(t.response_at)));
+    r.append(rl);
+    if (t.response !== null) {
+      const raw = el('button', null, 'Show as text'); raw.type = 'button'; let plain = false;
+      const body = el('div'); body.append(markdown(t.response));
+      raw.onclick = () => { plain = !plain; raw.textContent = plain ? 'Show formatted' : 'Show as text'; body.replaceChildren(plain ? el('pre', null, t.response) : markdown(t.response)); };
+      rl.append(raw); r.append(body);
       if (t.response_truncated) r.append(el('div', 'cut', 'Cut at 256 KB.'));
-      const counts = Object.entries(t.activity);
-      if (counts.length) { const chips = el('div', 'chips'); for (const [k, n] of counts) chips.append(el('span', 'chip', k + ' × ' + n)); r.append(chips); }
-      box.append(p, r); d.append(box);
+    } else if (t.response_status === 'none') r.append(el('p', 'state', 'The agent reported no final message for this turn.'));
+    else if (t.response_status === 'failed') r.append(el('p', 'state fail', 'The turn failed, as reported by the agent. There is no final message.'));
+    else if (isLast && !ended) r.append(el('p', 'state wait', 'Running, or stopped before it finished. A final message appears here if the agent sends one.'));
+    else r.append(el('p', 'state wait', 'Ended without a final message: it was interrupted, or its message was not observed.'));
+    const counts = Object.entries(t.activity);
+    if (counts.length) { const chips = el('div', 'chips'); for (const [k, n] of counts) chips.append(el('span', 'chip', k + ' × ' + n)); r.append(chips); }
+    if (events.length) {
+      const failed = events.filter((e) => e.type.includes('failure')).length;
+      const d = el('details'); d.append(el('summary', null, 'Activity: ' + events.length + (events.length === 1 ? ' event' : ' events') + (failed ? ', ' + failed + ' failed' : '')), eventList(events)); r.append(d);
     }
-    if (!$('search').value.trim()) await list(); // keep search results in place
+    box.append(p, r);
+    return box;
+  }
+  let current = null;
+  async function open(ref, before) {
+    const page = await api('/api/conversations/' + ref + '?limit=30' + (before ? '&before=' + before : ''));
+    const d = $('detail');
+    if (!before) {
+      selected = ref; mark(); current = { ref, turns: [], timeline: [], ended: page.ended };
+      d.replaceChildren();
+      const c = page.conversation;
+      const bar = el('div', 'bar');
+      const exp = el('button', null, 'Export'); exp.type = 'button'; exp.onclick = () => download(ref).catch(fail);
+      const del = el('button', 'danger', 'Delete conversation'); del.type = 'button';
+      del.onclick = async () => { if (confirm('Delete this conversation from this computer? This cannot be undone.')) { await api('/api/conversations/' + ref, { method: 'DELETE' }).catch(fail); selected = null; d.replaceChildren(el('p', 'muted', 'Conversation deleted.')); await refresh(); } };
+      bar.append(el('h1', null, c.title || 'Untitled conversation'), exp, del);
+      const meta = el('div', 'meta');
+      meta.append(el('span', 'badge', NAME[c.provider]), ...(c.project ? [el('span', null, 'Project ' + c.project)] : []), el('span', null, 'Session ' + ref.slice(0, 12)), el('span', null, 'Started ' + when(c.first_at)), el('span', null, 'Last activity ' + when(c.last_at)), el('span', null, c.turns + (c.turns === 1 ? ' turn' : ' turns')), el('span', page.ended ? null : 'ok', page.ended ? 'Session ended' : 'Session not reported ended'));
+      if (page.timeline_capped) meta.append(el('span', 'warn', 'Activity list full: later events not kept'));
+      d.append(bar, meta, el('div', null), el('div', null));
+    }
+    current.turns = page.turns.concat(current.turns);
+    current.timeline = page.timeline.concat(current.timeline.filter((e) => !page.timeline.some((p) => p.at === e.at && p.type === e.type)));
+    const [, , earlierBox, turnsBox] = d.children;
+    earlierBox.replaceChildren();
+    if (page.has_earlier) { const b = el('button', null, 'Load earlier turns'); b.type = 'button'; b.onclick = () => open(ref, current.turns[0].seq).catch(fail); earlierBox.append(b); }
+    turnsBox.replaceChildren();
+    const lead = current.turns.length && !page.has_earlier ? current.timeline.filter((e) => e.at < startOf(current.turns[0])) : [];
+    if (lead.length) { const pre = el('details'); pre.append(el('summary', null, 'Before the first turn: ' + lead.length + (lead.length === 1 ? ' event' : ' events')), eventList(lead)); turnsBox.append(pre); }
+    if (!current.turns.length) turnsBox.append(el('p', 'muted', 'No prompt or final message was recorded for this session. Activity observed:'), eventList(current.timeline));
+    current.turns.forEach((t, i) => turnsBox.append(turnView(t, i === current.turns.length - 1, current.ended, timelineFor(t, current.turns[i + 1], current.timeline))));
+    if (!before && turnsBox.lastElementChild) turnsBox.lastElementChild.scrollIntoView({ block: 'end' });
   }
   async function download(ref) {
-    const r = await fetch('/api/export' + (ref ? '?session=' + ref : ''), { headers: { Authorization: 'Bearer ' + token } });
+    const r = await fetch('/api/export' + (ref ? '?session=' + ref : ''), { headers: { Authorization: 'Bearer ' + token() } });
+    if (!r.ok) throw new Error('Export failed (' + r.status + ').');
     const url = URL.createObjectURL(await r.blob()); const a = el('a'); a.href = url; a.download = 'a2a-personal-history.json'; a.click(); URL.revokeObjectURL(url);
   }
   let timer;
@@ -124,10 +256,10 @@ const JS = `'use strict';
   async function search(q) {
     if (!q.trim()) { await list(); return; }
     const { hits } = await api('/api/search?q=' + encodeURIComponent(q));
-    const ul = $('list'); ul.replaceChildren();
+    const ul = $('list'); ul.replaceChildren(); $('more').hidden = true;
     if (hits.length === 0) ul.append(el('li', 'muted', 'No matches.'));
     for (const h of hits) {
-      const li = el('li'); li.tabIndex = 0;
+      const li = el('li'); li.tabIndex = 0; li.dataset.ref = h.session_ref;
       li.append(el('div', 't', h.snippet), el('div', 'muted small', (h.kind === 'prompt' ? 'You wrote' : 'Agent') + ' · ' + when(h.at)));
       li.onclick = () => open(h.session_ref).catch(fail); ul.append(li);
     }
@@ -135,8 +267,10 @@ const JS = `'use strict';
   $('delete-all').onclick = async () => {
     if (confirm('Delete all personal history on this computer? This cannot be undone.')) { await api('/api/conversations', { method: 'DELETE', headers: { 'X-Confirm': 'delete-all' } }).catch(fail); selected = null; $('detail').replaceChildren(el('p', 'muted', 'All history deleted.')); await refresh(); }
   };
-  async function refresh() { await Promise.all([status(), list()]); }
-  refresh().catch(fail);
+  async function refresh() { await Promise.all([status(), $('search').value.trim() ? Promise.resolve() : list()]); }
+  const missing = () => $('detail').replaceChildren(el('p', 'muted', 'This session has no personal history on this computer: it ran on another computer, before recording was on, or it was deleted.'));
+  refresh().then(() => (wanted ? open(wanted).catch((e) => (e instanceof Missing ? missing() : fail(e))) : undefined)).catch(fail);
+  setInterval(() => { if (!document.hidden) status().catch(() => {}); }, 30000);
 })();
 `;
 

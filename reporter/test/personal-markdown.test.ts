@@ -1,0 +1,57 @@
+/** The viewer's Markdown reader (D-057): structure only, HTML stays text, only http(s) links keep a target. */
+
+import assert from 'node:assert/strict';
+import { createServer } from 'node:net';
+import { Script } from 'node:vm';
+import { describe, it } from 'node:test';
+
+import { parseMarkdown, type Block } from '../src/personal-markdown.js';
+import { VIEWER_ASSETS } from '../src/personal-viewer-assets.js';
+import { startViewer } from '../src/personal-viewer.js';
+
+const texts = (blocks: Block[]) => JSON.stringify(blocks);
+
+describe('personal history Markdown', () => {
+  it('reads headings, paragraphs, lists, quotes, code fences and inline marks', () => {
+    const blocks = parseMarkdown('## Plan\nFirst **bold** and `code` and *it*.\n\n- a\n- b\n\n1. one\n2. two\n\n> note\n\n```ts\nconst x = 1;\n\n```\n---');
+    assert.deepEqual(blocks.map((b) => b.t), ['h', 'p', 'ul', 'ol', 'quote', 'code', 'hr']);
+    assert.deepEqual(blocks[5], { t: 'code', lang: 'ts', text: 'const x = 1;\n' });
+    assert.deepEqual((blocks[1] as { inl: { t: string }[] }).inl.map((i) => i.t), ['text', 'b', 'text', 'code', 'text', 'i', 'text']);
+  });
+
+  it('never produces markup: HTML, script and unsafe links stay text', () => {
+    const hostile = '<script>alert(1)</script>\n<img src=x onerror=alert(1)>\n[click](javascript:alert(1)) [d](data:text/html,x) [rel](/api/export) [ok](https://example.com/a)';
+    const blocks = parseMarkdown(hostile);
+    const links = blocks.flatMap((b) => ('inl' in b ? b.inl : [])).filter((i) => i.t === 'link');
+    assert.deepEqual(links, [{ t: 'link', text: 'ok', href: 'https://example.com/a' }]);
+    assert.ok(texts(blocks).includes('<script>alert(1)</script>'), 'kept as plain text');
+  });
+
+  it('ends on every input, including an unclosed fence and very long text', () => {
+    assert.equal(parseMarkdown('```\nopen').length, 1);
+    for (const odd of ['#######', '|', '>', '- ', '1.', '***', '_', '`', '\n\n\n', '#x', '~~~']) assert.ok(Array.isArray(parseMarkdown(odd)));
+    const started = Date.now();
+    parseMarkdown(`${'word *a* `b` [c](https://d.e) '.repeat(20_000)}\n`.repeat(5));
+    assert.ok(Date.now() - started < 3000);
+  });
+
+  it('the viewer page script parses and builds text with textContent only', () => {
+    const js = VIEWER_ASSETS['/app.js']?.body ?? '';
+    assert.doesNotThrow(() => new Script(js));
+    assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(js));
+  });
+
+  it('the viewer uses its fixed port when free and another free port when it is taken', async () => {
+    const blocker = createServer();
+    await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));
+    const taken = (blocker.address() as { port: number }).port;
+    const viewer = await startViewer(() => undefined, 'f'.repeat(64), () => ({}), () => false, taken);
+    assert.ok(viewer !== undefined);
+    assert.notEqual(new URL(viewer.link).port, String(taken));
+    await viewer.close();
+    blocker.close();
+    const free = await startViewer(() => undefined, 'f'.repeat(64), () => ({}), () => false, taken);
+    assert.equal(new URL(free?.link ?? '').port, String(taken));
+    await free?.close();
+  });
+});

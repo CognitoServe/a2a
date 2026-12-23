@@ -56,7 +56,10 @@ hook process ──IPC (existing, owner-only pipe)──► local reporter ─�
   `ProtectedData`, no dependency). This protects against other accounts and copied disks, not against malware running
   as the same user. Each value's nonce is random; the session, turn and kind are authenticated with it. As built, the search index holds a keyed hash (HMAC-SHA-256) of each word,
   not the words, so search matches whole words only; deleting a conversation removes its entries and rebuilds the index. A full-disk-encrypted device is still recommended.
-- **Access:** a viewer served by the reporter on `127.0.0.1` only, reachable with a per-run random token opened via
+- **Access (D-057):** fixed port 8796 when free, so the dashboard links to it ("Open personal history", and "Open
+  conversation" on the owner's own sessions); the token is kept in that origin's localStorage, a link without a valid
+  token shows a locked page. Responses are rendered as Markdown built with `textContent` only.
+- **Access (as first built):** a viewer served by the reporter on `127.0.0.1` only, reachable with a per-run random token opened via
   `a2a.js personal open` (no CORS, `Host` and `Origin` checks, no third-party scripts, strict CSP). The token travels in
   the URL fragment, which browsers never send. The team dashboard's Settings only explains the feature; it never
   fetches content. The viewer link changes at every reporter start.
@@ -70,6 +73,7 @@ hook process ──IPC (existing, owner-only pipe)──► local reporter ─�
 |---|---|
 | `conversations` | `session_ref` (Level 1 pseudonym, joins the timeline), `provider`, `first_at`, `last_at`, `title` (derived locally from the first prompt, encrypted) |
 | `turns` | `session_ref`, `seq`, `turn_key` (provider `prompt_id` / `turn_id`, or none), `prompt_at`, `prompt` (exact, encrypted), `prompt_truncated`, `response_at`, `response` (exact, encrypted, nullable), `response_truncated`, `response_status` (`final` / `none` / `missing`), `activity` (counts per Level 1 category, derived) |
+| `timeline` | `session_ref`, `at`, `type`, `activity`: the session's Level 1 events (metadata, not content; schema 2, D-057) |
 | `search` | contentless FTS5 index of keyed word hashes |
 | `meta` | schema version, key check value |
 

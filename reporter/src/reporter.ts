@@ -121,6 +121,8 @@ export interface ReporterOptions {
   readonly onStopRequest?: () => void;
   /** Protects the personal history key (Level 2); Windows DPAPI unless replaced in tests. */
   readonly personalKeyProtector?: KeyProtector;
+  /** The personal history viewer's port (default `VIEWER_PORT`; 0: any free port, for tests). */
+  readonly personalViewerPort?: number;
 }
 
 export interface DeliveryOptions {
@@ -250,7 +252,14 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     const exits = options.discoverAgents === true ? createExitTracker() : undefined;
     // Personal history (Level 2): opened below only if the person turned it on.
     const lastEvents: Partial<Record<'claude-code' | 'codex', number>> = readLastEvents(directory);
-    const personal = createPersonalController({ root, protection, protector: options.personalKeyProtector ?? dpapiProtector, write: writeAtomically });
+    const personal = createPersonalController({
+      root,
+      protection,
+      protector: options.personalKeyProtector ?? dpapiProtector,
+      write: writeAtomically,
+      lastEvents: () => readLastEvents(directory),
+      ...(options.personalViewerPort === undefined ? {} : { viewerPort: options.personalViewerPort }),
+    });
     service = createService({
       personal,
       key: keyResult.key,
@@ -721,12 +730,16 @@ function createService(options: ServiceOptions) {
         return;
       }
       increment(stored.duplicate ? 'duplicate' : 'accepted');
-      if (!stored.duplicate && activity !== undefined && event.event.event_type === 'tool_use_start') options.personal?.activity(event.event.session_ref, activity);
       options.onProviderEvent?.(request['provider'] === 'codex' ? 'codex' : 'claude-code');
       if (typeof request['session_id'] === 'string') options.onSessionEvent?.(request['provider'] === 'codex' ? 'codex' : 'claude-code', request['session_id'], event.event.event_type);
       finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: stored.duplicate });
       if (!stored.duplicate) {
         options.onEnqueued();
+      }
+      // After the hook has its answer (review F-2): the timeline write never delays it.
+      if (!stored.duplicate && options.personal?.isOpen() === true) {
+        const { session_ref: sessionRef, observed_at: at, event_type: type, repository: project } = event.event;
+        options.personal.event({ provider: request['provider'] === 'codex' ? 'codex' : 'claude-code', sessionRef, at, type, ...(activity === undefined ? {} : { activity }), ...(project === undefined ? {} : { project }) });
       }
     }
 

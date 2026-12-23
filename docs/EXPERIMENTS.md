@@ -1811,3 +1811,29 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
 - **Tests:** reporter 641 + 2 new; server suites pass (6 tests that pinned 10 migrations, the schema allow-list, the old
   Codex message and the now-optional `--user` updated; key-store tests failing only under parallel load pass alone);
   dashboard 82.
+
+## EXP-4.37 — Level 2 Block 1: complete personal conversation history (2026-12-23)
+- **Audit (real store):** 2 Claude Code conversations / 31 turns, 0 Codex (the Codex app's hooks are untrusted, so
+  nothing arrives: the "Recording but nothing captured" case); 3 turns without a final message, 1 turn without a prompt
+  (Claude Code turns started by a background-task notification), titles like `<task-notification>` (the exact prompt
+  begins with an injected wrapper).
+- **Bugs fixed (each with a regression test):** activity counts were kept while recording was paused; a viewer tab
+  ignored a new link that changed only the fragment (unlock or session link had no effect); titles taken from wrapper
+  blocks; review F-1: title derivation backtracked for 4.4 s on 256 KB of unclosed tags (bounded to 4 KB); review F-2:
+  the timeline write ran before the hook's answer (moved after it); `personal status` said "Not recording" while the
+  store was still opening after a start (now "Starting").
+- **Built (D-057):** store schema 2 (in-place upgrade, data kept: verified on the real store, 4 conversations / 35 turns
+  before and after): per-conversation timeline of the Level 1 events the reporter already receives (type, category,
+  time; cap 5000), `failed` turn status from `agent_turn_failure`, project label, paging. Viewer: safe Markdown (token
+  tree, `textContent` only, http(s) links only), activity per turn, honest states (running / ended without a final
+  message / failed / no prompt recorded), per-agent arrival status, locked screen, fixed port 8796 with the token in the
+  viewer origin's own storage; dashboard: "Open personal history" and per-session "Open conversation" links (own
+  sessions only).
+- **Real sessions (harmless A2A-TEST prompts):** Claude Code CLI two concurrent sessions kept separate; resumed session
+  joined its conversation in order; Read tool counted on the right turn; Codex CLI (`--dangerously-bypass-hook-trust`,
+  one invocation) two turns incl. a command; reporter restart kept everything; paused prompt not recorded (no entry at
+  all); deletion removed list, file text and search hits; server dump, server logs and reporter queue: 0 matches of the
+  test text; Level 1 events still arrived (7 Claude Code, 1 Codex sessions); browser: lock, unlock, deep link, Markdown,
+  timeline. Claude Code desktop app sessions recorded (this machine). **Blocked:** Codex desktop app (hooks untrusted).
+- **Tests:** reporter personal 24 (store, timeline, paging, upgrade, titles, Markdown safety, port fallback, end to end),
+  full reporter suites, dashboard 82.

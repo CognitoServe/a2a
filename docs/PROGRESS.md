@@ -650,6 +650,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   prompt or response is collected.
 - Level 2 personal history built after approval (items 1 and 2): local, encrypted, opt-in; `a2a.js personal`, loopback viewer
   (D-053, EXP-4.33). OpenTelemetry usage metrics (item 3) not approved.
+- Level 2 Block 1 complete personal conversation history (D-057, EXP-4.37): timeline and outcomes per turn, failed
+  turns, safe Markdown, dashboard links to the local viewer; 5 bugs fixed; real Claude Code and Codex CLI sessions
+  verified; Codex desktop app blocked by untrusted hooks.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

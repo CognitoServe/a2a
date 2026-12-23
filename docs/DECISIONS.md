@@ -668,6 +668,16 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-057 — Personal history: timeline, viewer link, safe rendering (2026-12-23)
+- **Decision:** within the approved scope (hook `prompt` and `last_assistant_message`; no transcript files), the local
+  store also keeps each session's Level 1 events (type, category, time, project label: metadata already sent to the
+  server) to show activity and outcomes per turn, and marks turns the provider reported as failed. Nothing is inferred:
+  a turn without a final message says so. The viewer listens on 127.0.0.1:8796 (another free port if taken) so the
+  dashboard can link to it; the per-run token stays required and is kept in that origin's localStorage (cookies on
+  127.0.0.1 are shared across ports, so not used). Markdown is parsed to plain values and built with `textContent`.
+  Conversations from before recording cannot be recovered: transcript files are not read (would need new approval).
+- **Status:** Accepted (Block 1 mandate); verified with real Claude Code and Codex sessions (EXP-4.37).
+
 ## D-056 — Connections in Settings, one-command setup (2026-12-23)
 - **Decision:** the dashboard shows, per computer, whether Claude Code and Codex are connected, from fixed values the
   reporter sends with heartbeats (hook state, CLI version) and each agent's last event. A browser page cannot change a

@@ -47,7 +47,8 @@ export interface PersonalController {
   reload(): Promise<PersonalStatus>;
   status(): PersonalStatus;
   content(input: ContentInput): 'stored' | 'duplicate' | 'off' | 'failed';
-  activity(sessionRef: string, category: string): void;
+  /** A stored Level 1 event of a session, for its conversation's timeline (D-057); only while recording. */
+  event(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string }): void;
   /** Deletes every conversation (store open) or the history and its key (store closed). */
   deleteAll(): boolean;
   close(): Promise<void>;
@@ -58,6 +59,10 @@ export interface PersonalOptions {
   readonly protection: StorageProtection;
   readonly protector: KeyProtector;
   readonly write: (directory: string, name: string, content: string) => boolean;
+  /** When each provider's last Level 1 event arrived (ms), to show whether its hooks run. */
+  readonly lastEvents?: () => Partial<Record<Provider, number>>;
+  /** The viewer's port; `VIEWER_PORT` by default, 0 for any free port. */
+  readonly viewerPort?: number;
 }
 
 export function createPersonalController(options: PersonalOptions): PersonalController {
@@ -121,10 +126,21 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       return status();
     }
     const { startViewer } = await import('./personal-viewer.js');
-    viewer = await startViewer(() => store, randomBytes(32).toString('hex'), status, (paused) => {
-      const current = readPersonalSettings(options.root);
-      return current !== undefined && current.enabled && options.write(directory, SETTINGS_FILE_NAME, serializeSettings({ ...current, paused }));
-    });
+    const withArrivals = () => {
+      const last = options.lastEvents?.() ?? {};
+      const iso = (at: number | undefined) => (at === undefined ? null : new Date(at).toISOString());
+      return { ...status(), last_event_at: { 'claude-code': iso(last['claude-code']), codex: iso(last.codex) } };
+    };
+    viewer = await startViewer(
+      () => store,
+      randomBytes(32).toString('hex'),
+      withArrivals,
+      (paused) => {
+        const current = readPersonalSettings(options.root);
+        return current !== undefined && current.enabled && options.write(directory, SETTINGS_FILE_NAME, serializeSettings({ ...current, paused }));
+      },
+      options.viewerPort,
+    );
     if (viewer === undefined || !options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link: viewer.link })}\n`)) {
       await shut();
       problem = 'viewer_unavailable';
@@ -162,11 +178,13 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         return 'failed';
       }
     },
-    activity(sessionRef, category) {
+    event(input) {
+      // Nothing is kept while recording is off or paused, not even metadata (EXP-4.37: counts were kept while paused).
+      if (store === undefined || !isRecording(readPersonalSettings(options.root))) return;
       try {
-        store?.addActivity(sessionRef, category);
+        store.addEvent(input);
       } catch {
-        // Derived counts only; never affects the event.
+        // Metadata for the timeline only; never affects the event.
       }
     },
     deleteAll() {

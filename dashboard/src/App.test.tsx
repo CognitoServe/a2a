@@ -149,7 +149,8 @@ describe('rendering', () => {
     await screen.findByRole('list', { name: 'Event timeline' });
     // Navigation labels ("Personal history") are not session data.
     const navigation = container.querySelector('nav[aria-label="Main"]')?.textContent ?? '';
-    const text = (container.textContent ?? '').replace(navigation, '').toLowerCase();
+    // Nor is the owner's link to their own personal history viewer.
+    const text = (container.textContent ?? '').replace(navigation, '').toLowerCase().replaceAll('(personal history)', '');
     for (const term of ['person', 'repository', 'branch', 'task:', 'prompt text', 'tool name', 'user name']) {
       expect(text.includes(term), term).toBe(false);
     }

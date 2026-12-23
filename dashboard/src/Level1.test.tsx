@@ -162,8 +162,9 @@ describe('views', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Personal history' }));
     expect(screen.getByRole('heading', { name: 'Personal history on your computer' })).toBeTruthy();
     expect(screen.getByText(/never sent to this server or your team/)).toBeTruthy();
-    expect(screen.getByText(/personal open/)).toBeTruthy();
+    expect(screen.getAllByText(/personal open/).length).toBeGreaterThan(0);
     expect(screen.getByRole('cell', { name: 'Codex desktop app' })).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open personal history' }).getAttribute('href')).toBe('http://127.0.0.1:8796/');
   });
 
   it('groups live agents, shows the idle and codex sessions, and the unmonitored count', async () => {
@@ -188,6 +189,10 @@ describe('views', () => {
     fireEvent.change(within(details).getByLabelText(/Your name for this session/), { target: { value: '  Payments  ' } });
     fireEvent.click(within(details).getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(within(details).getByText('Payments')).toBeTruthy());
+    // The owner can open its conversation in the personal history viewer on their own computer (D-057).
+    const open = within(details).getByRole('link', { name: 'Open conversation (personal history)' });
+    expect(open.getAttribute('href')).toMatch(/^http:\/\/127\.0\.0\.1:8796\/#session=[0-9a-f]{64}$/);
+    expect(open.getAttribute('rel')).toBe('noopener noreferrer');
   });
 
   it('shows activity categories in the timeline', async () => {
@@ -213,5 +218,6 @@ describe('views', () => {
     const details = await screen.findByRole('complementary', { name: 'Session details' });
     await within(details).findByText('Provider');
     expect(within(details).queryByRole('button', { name: /Rename|Name it/ })).toBeNull();
+    expect(within(details).queryByRole('link', { name: /Open conversation/ })).toBeNull();
   });
 });

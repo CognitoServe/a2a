@@ -111,13 +111,74 @@ describe('personal store', () => {
 
   it('counts activity categories on the open turn only', async () => {
     const { store: s } = await store();
+    const tool = (activity: string, at: string) => s.addEvent({ provider: 'claude-code', sessionRef: REF_A, at, type: 'tool_use_start', activity });
     s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(3), text: 'go', truncated: false });
-    s.addActivity(REF_A, 'edit');
-    s.addActivity(REF_A, 'edit');
-    s.addActivity(REF_A, 'command');
+    tool('edit', ago(2.9));
+    tool('edit', ago(2.8));
+    tool('command', ago(2.7));
     s.addResponse({ provider: 'claude-code', sessionRef: REF_A, at: ago(2), text: 'done', truncated: false });
-    s.addActivity(REF_A, 'read'); // after the turn ended: not counted
+    tool('read', ago(1)); // after the turn ended: not counted
     assert.deepEqual(s.conversation(REF_A)?.turns[0]?.activity, { edit: 2, command: 1 });
+  });
+
+  it('keeps a timeline of Level 1 events with outcomes, marks failed turns, keeps the project label, and pages (D-057)', async () => {
+    const { store: s } = await store();
+    const ev = (type: string, at: string, activity?: string) => s.addEvent({ provider: 'codex', sessionRef: REF_B, at, type, ...(activity === undefined ? {} : { activity }), project: 'shop-api' });
+    ev('session_start', ago(100));
+    for (let i = 0; i < 5; i++) {
+      const t = 90 - i * 10;
+      s.addPrompt({ provider: 'codex', sessionRef: REF_B, turnKey: `t${i}`, at: ago(t), text: `prompt ${i}`, truncated: false });
+      ev('tool_use_start', ago(t - 1), 'command');
+      ev(i === 1 ? 'tool_use_failure' : 'tool_use_end', ago(t - 2), 'command');
+      if (i === 3) ev('agent_turn_failure', ago(t - 3));
+      else if (i < 4) s.addResponse({ provider: 'codex', sessionRef: REF_B, turnKey: `t${i}`, at: ago(t - 3), text: `answer ${i}`, truncated: false });
+    }
+    const all = s.conversation(REF_B);
+    assert.equal(all?.conversation.project, 'shop-api');
+    assert.deepEqual(all?.turns.map((t) => t.response_status), ['final', 'final', 'final', 'failed', 'missing']);
+    assert.equal(all?.turns[3]?.response, null, 'nothing invented for a failed turn');
+    assert.equal(all?.timeline.filter((e) => e.type === 'tool_use_failure').length, 1);
+    assert.equal(all?.ended, false);
+    const page = s.conversation(REF_B, { limit: 2 });
+    assert.deepEqual([page?.turns.map((t) => t.seq), page?.has_earlier], [[4, 5], true]);
+    assert.ok(page?.timeline.every((e) => e.at >= (page.turns[0]?.prompt_at ?? '')), 'only events of the page');
+    const earlier = s.conversation(REF_B, { before: 4, limit: 10 });
+    assert.deepEqual([earlier?.turns.map((t) => t.seq), earlier?.has_earlier, earlier?.timeline[0]?.type], [[1, 2, 3], false, 'session_start']);
+    assert.ok(earlier?.timeline.every((e) => e.at < (page?.turns[0]?.prompt_at ?? '')), 'events stop where the next page starts');
+    ev('session_end', ago(1));
+    assert.equal(s.conversation(REF_B)?.ended, true);
+    s.deleteConversation(REF_B);
+    assert.equal(s.conversation(REF_B), undefined);
+  });
+
+  it('titles skip wrapper blocks agents add to prompts; the prompt itself stays exact (EXP-4.37)', async () => {
+    const { store: s } = await store();
+    const injected = '<task-notification>\n<id>1</id>\n</task-notification>';
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(5), text: injected, truncated: false });
+    assert.equal(s.conversations()[0]?.title, null, 'no title from a wrapper alone');
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(4), text: '<system-reminder>\nctx\n</system-reminder>\nFix the <b>login</b> page', truncated: false });
+    assert.equal(s.conversations()[0]?.title, 'Fix the <b>login</b> page');
+    assert.equal(s.conversation(REF_A)?.turns[0]?.prompt, injected);
+    // Review F-1: many unclosed tags no longer stall the reporter.
+    const started = Date.now();
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_B, at: ago(3), text: '\n<li>item'.repeat(29_000), truncated: false });
+    assert.ok(Date.now() - started < 500, `took ${Date.now() - started} ms`);
+  });
+
+  it('upgrades a version 1 store in place, keeping its conversations', async () => {
+    const { store: s, file, key } = await store();
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(3), text: 'kept across the upgrade', truncated: false });
+    s.close();
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(file);
+    db.exec("DROP TABLE timeline; ALTER TABLE conversations DROP COLUMN project; UPDATE meta SET v = CAST('1' AS BLOB) WHERE k = 'schema';");
+    db.close();
+    const reopened = await openPersonalStore(file, key, LIMITS);
+    assert.ok(reopened !== undefined);
+    stores.push(reopened);
+    assert.equal(reopened.conversation(REF_A)?.turns[0]?.prompt, 'kept across the upgrade');
+    reopened.addEvent({ provider: 'claude-code', sessionRef: REF_A, at: ago(1), type: 'tool_use_start', activity: 'read' });
+    assert.equal(reopened.conversation(REF_A)?.timeline.length, 1);
   });
 
   it('searches whole words, case- and accent-form-insensitively, and returns snippets', async () => {
@@ -203,7 +264,7 @@ const io = { env: process.env, say: (line: string) => say.push(line), version: (
 async function reporterWithPersonal(enabled: boolean): Promise<{ root: string; reporter: Reporter }> {
   const root = fresh();
   if (enabled) assert.equal(await run(['personal', 'on', '--yes', '--root', root], io), 0);
-  const started = await startReporter({ root, personalKeyProtector: fakeProtector });
+  const started = await startReporter({ root, personalKeyProtector: fakeProtector, personalViewerPort: 0 });
   assert.ok(started.ok);
   reporters.push(started.reporter);
   for (let i = 0; i < 40 && enabled; i += 1) {
@@ -275,8 +336,18 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     const list = JSON.parse((await get(link, '/api/conversations', auth)).body) as { conversations: { session_ref: string; provider: string }[] };
     assert.equal(list.conversations.length, 2);
     const claude = list.conversations.find((c) => c.provider === 'claude-code');
-    const detail = JSON.parse((await get(link, `/api/conversations/${claude?.session_ref}`, auth)).body) as { turns: { prompt: string; response: string; turn_key: string; activity: Record<string, number> }[] };
+    const detail = JSON.parse((await get(link, `/api/conversations/${claude?.session_ref}`, auth)).body) as {
+      turns: { prompt: string; response: string; turn_key: string; activity: Record<string, number> }[];
+      timeline: { type: string; activity: string | null }[];
+    };
     assert.deepEqual(detail.turns.map((t) => [t.prompt, t.response, t.turn_key, t.activity]), [[SECRET_PROMPT, ANSWER, 'p-1', { edit: 1 }]]);
+    // The timeline holds the Level 1 events of the session (D-057), in order, with categories; never content.
+    assert.deepEqual(detail.timeline.map((e) => [e.type, e.activity]), [['prompt_submit', null], ['tool_use_start', 'edit'], ['agent_stop', null]]);
+    const codex = list.conversations.find((c) => c.provider === 'codex');
+    const codexDetail = JSON.parse((await get(link, `/api/conversations/${codex?.session_ref}?limit=1`, auth)).body) as { turns: { response_status: string }[]; has_earlier: boolean };
+    assert.deepEqual([codexDetail.turns.map((t) => t.response_status), codexDetail.has_earlier], [['none'], false]);
+    const status = JSON.parse((await get(link, '/api/status', auth)).body) as { last_event_at: Record<string, string | null> };
+    assert.match(String(status.last_event_at['claude-code']), /^\d{4}-/);
     assert.equal(claude?.session_ref, events[0]?.session_ref, 'same pseudonym as the Level 1 timeline');
   });
 

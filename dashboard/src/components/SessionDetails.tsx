@@ -1,5 +1,6 @@
 import { useState } from 'react';
 
+import { personalConversationLink } from '../personal-link.ts';
 import { EVENT_TYPES, type EventType, type SessionStatus, type StatusApi } from '../api/types.ts';
 import { useSessionDetail, type Failure } from '../data.ts';
 import { describeActivity, describeEvent, elapsedSince, EVENT_LABEL, formatClock, formatDate, formatDateTime, contactMarkers, type ContactMarker, formatDuration, NOTE_LABEL, PROVIDER_LABEL, receiptDelay, SILENCE_MS, zoneLabel, STATUS_DESCRIPTION, STATUS_LABEL, STATUS_TONE, UNCONFIRMED_TEXT, unconfirmedFor } from '../format.ts';
@@ -50,6 +51,17 @@ export function SessionDetails({
         {value.state === 'ready' && (
           <>
             {value.value.session.mine && <NameEditor key={value.value.session.name ?? ''} api={api} sessionRef={sessionRef} name={value.value.session.name} />}
+            {value.value.session.mine && (
+              <a
+                href={personalConversationLink(sessionRef)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="mb-3 inline-flex items-center gap-1.5 rounded-md border border-cyan-400/30 px-2.5 py-1 text-xs text-cyan-200 hover:border-cyan-300/70"
+                title="Opens on the computer where this session ran, if personal history records there. Its content never comes to this server."
+              >
+                Open conversation (personal history)
+              </a>
+            )}
             <StatusLabel status={value.value.session.status} />
             <p className="mt-1 text-sm text-zinc-200">{describeActivity(value.value.session)}</p>
             <p className="mt-1 text-sm text-zinc-500">{STATUS_DESCRIPTION[value.value.session.status]}</p>

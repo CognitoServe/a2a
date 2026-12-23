@@ -555,8 +555,13 @@ async function personal(io: Io, root: string, words: readonly string[], flags: F
     }
     const problem = typeof status['problem'] === 'string' ? PROBLEM[status['problem']] : undefined;
     if (problem !== undefined) io.say(`Personal history is on but not recording: ${problem}.`);
-    else if (status['open'] === true) io.say(`Recording. ${String(status['conversations'])} conversations, ${String(status['turns'])} turns, ${(Number(status['bytes']) / 1048576).toFixed(1)} MB.`);
-    else io.say('Not recording.');
+    else if (status['open'] === true) {
+      const kept = `${String(status['conversations'])} conversations, ${String(status['turns'])} turns, ${(Number(status['bytes']) / 1048576).toFixed(1)} MB.`;
+      io.say(status['recording'] === false ? `Paused: nothing new is kept until you resume (in the viewer). ${kept}` : `Recording. ${kept}`);
+    } else if (status['enabled'] === true) {
+      // EXP-4.37: right after A2A starts the history is still opening (Windows unlocks its key); not a failure.
+      io.say('Starting: the history opens a few seconds after A2A starts. Run this again shortly.');
+    } else io.say('Not recording.');
   };
 
   if (action === 'on' || action === 'off') {

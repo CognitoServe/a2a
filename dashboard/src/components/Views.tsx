@@ -4,6 +4,7 @@ import type { DeviceHealth, Provider, SessionView } from '../api/types.ts';
 import type { Loadable } from '../data.ts';
 import { elapsedSince, PROVIDER_LABEL } from '../format.ts';
 import { COUNTER_DEFINITION, liveGroups, overviewCounts, unmonitored, type OverviewCounts, type Unmonitored } from '../views.ts';
+import { PERSONAL_VIEWER } from '../personal-link.ts';
 import { CONTACT_MS } from '../views-contact.ts';
 import { Connections } from './Connections.tsx';
 import { FailureNotice, Notice } from './Notice.tsx';
@@ -250,6 +251,20 @@ export function PersonalView() {
           Optional and off by default. When you turn it on for a device, it keeps your exact prompts and each turn's final agent reply there,
           encrypted, with search, titles and the activity of each turn. It is never sent to this server or your team, so it never appears on this
           page, and this page cannot tell whether it is recording.
+        </p>
+        <p className="mt-3 flex flex-wrap items-center gap-3">
+          <a
+            href={PERSONAL_VIEWER}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="rounded-md border border-cyan-400/40 bg-cyan-400/10 px-3 py-1.5 text-sm font-medium text-cyan-100 hover:border-cyan-300/80"
+          >
+            Open personal history
+          </a>
+          <span className="text-xs text-zinc-500">
+            Works on the computer where your agents run. The first time after A2A starts, unlock it with &quot;personal open&quot; below; after that
+            this button and each session&apos;s &quot;Open conversation&quot; link open it directly.
+          </span>
         </p>
         <p className="mt-3 text-zinc-400">On the computer where your agents run, in the A2A folder:</p>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">

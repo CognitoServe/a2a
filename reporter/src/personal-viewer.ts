@@ -7,6 +7,9 @@
  *   session storage and removes it from the address bar.
  * - `Host` must be this loopback address (no DNS rebinding); requests that change something must also come from this
  *   origin. No CORS headers, so other web pages cannot read responses.
+ * - It listens on `VIEWER_PORT` when that is free, so the dashboard can link to a conversation (D-057); the page keeps
+ *   the run's token in this origin's own storage (origins include the port, cookies would not), and a link without a
+ *   valid token shows only how to unlock it. Any other free port is used when that one is taken.
  * - Static files hold no data. A strict Content-Security-Policy allows only this origin's own script and styles; text
  *   is shown with `textContent` only.
  */
@@ -18,6 +21,13 @@ import type { PersonalStore } from './personal-store.js';
 import { VIEWER_ASSETS } from './personal-viewer-assets.js';
 
 const SESSION_REF = /^[0-9a-f]{64}$/;
+/** The viewer's preferred port (the dashboard links here); another free port is used when it is taken. */
+export const VIEWER_PORT = 8796;
+const integer = (value: string | null, min: number, max: number): number | undefined => {
+  if (value === null || !/^\d{1,9}$/.test(value)) return undefined;
+  const n = Number(value);
+  return n >= min && n <= max ? n : undefined;
+};
 const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
@@ -38,6 +48,7 @@ export async function startViewer(
   token: string,
   status: () => object,
   setPaused: (paused: boolean) => boolean,
+  port = VIEWER_PORT,
 ): Promise<Viewer | undefined> {
   const expected = Buffer.from(`Bearer ${token}`);
   let origin = '';
@@ -70,11 +81,14 @@ export async function startViewer(
     if (request.method === 'POST' && (url.pathname === '/api/recording/pause' || url.pathname === '/api/recording/resume')) {
       return send(response, setPaused(url.pathname.endsWith('pause')) ? 200 : 409, status());
     }
-    if (request.method === 'GET' && url.pathname === '/api/conversations') return send(response, 200, { conversations: history.conversations() });
+    if (request.method === 'GET' && url.pathname === '/api/conversations') {
+      return send(response, 200, { conversations: history.conversations(integer(url.searchParams.get('limit'), 1, 500) ?? 100, integer(url.searchParams.get('offset'), 0, 1_000_000) ?? 0) });
+    }
     if (request.method === 'GET' && url.pathname === '/api/search') return send(response, 200, { hits: history.search((url.searchParams.get('q') ?? '').slice(0, 500)) });
     if (resource === 'conversations' && ref !== undefined && SESSION_REF.test(ref)) {
       if (request.method === 'GET') {
-        const found = history.conversation(ref);
+        const before = integer(url.searchParams.get('before'), 1, 1_000_000_000);
+        const found = history.conversation(ref, { ...(before === undefined ? {} : { before }), limit: integer(url.searchParams.get('limit'), 1, 200) ?? 30 });
         return found === undefined ? send(response, 404, { error: 'not_found' }) : send(response, 200, found);
       }
       if (request.method === 'DELETE') return send(response, history.deleteConversation(ref) ? 200 : 404, {});
@@ -88,7 +102,7 @@ export async function startViewer(
       const refs = only !== null && SESSION_REF.test(only) ? [only] : history.conversations(1000).map((c) => c.session_ref);
       const conversations = refs.flatMap((r) => {
         const found = history.conversation(r);
-        return found === undefined ? [] : [{ ...found.conversation, turns: found.turns }];
+        return found === undefined ? [] : [{ ...found.conversation, turns: found.turns, timeline: found.timeline }];
       });
       response.writeHead(200, {
         ...SECURITY_HEADERS,
@@ -101,10 +115,12 @@ export async function startViewer(
     send(response, 404, { error: 'not_found' });
   }
 
-  const listening = await new Promise<boolean>((resolve) => {
-    server.once('error', () => resolve(false));
-    server.listen(0, '127.0.0.1', () => resolve(true));
-  });
+  const listen = (on: number) =>
+    new Promise<boolean>((resolve) => {
+      server.once('error', () => resolve(false));
+      server.listen(on, '127.0.0.1', () => resolve(true));
+    });
+  const listening = (port !== 0 && (await listen(port))) || (await listen(0));
   const address = server.address();
   if (!listening || address === null || typeof address === 'string') {
     server.close();
