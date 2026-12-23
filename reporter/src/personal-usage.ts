@@ -213,6 +213,8 @@ export function startUsageReceiver(onRecords: (records: UsageRecord[]) => void, 
   });
   server.requestTimeout = 10_000;
   server.headersTimeout = 5_000;
+  // Exporters hold one or two connections each; a cap keeps another local process from exhausting the reporter (EXP-4.47).
+  server.maxConnections = 64;
   return new Promise((resolve) => {
     server.once('error', () => resolve(undefined));
     server.listen(port, '127.0.0.1', () => {

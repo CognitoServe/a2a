@@ -1952,3 +1952,29 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
 - Team dashboard: not inspectable in the built-in browser (its self-signed certificate is not trusted there, and
   bypassing it is out of bounds). Reviewed by code and tests (82/82); the Personal page now lists the new local
   features. The owner should check the dashboard visually.
+
+## EXP-4.46 — Reliability and performance baselines (2026-12-24)
+Windows 11, Node 24.5, one machine; numbers are baselines, not guarantees.
+- **Hook latency** (isolated reporter, temporary root, 30 hook runs): p50 106 ms, p95 132 ms, max 149 ms end to end,
+  of which ~57 ms is Node start-up (bare `node -e 0`). The agent waits this long per hook event.
+- **Reporter at rest** (live instance, 60 s): 3.0% of one core, 115 MB working set, 293 handles. Includes the personal
+  store, viewer, usage receiver and the 60 s notification tick.
+- **Store at scale** (synthetic: 500 conversations, 10,000 turns, 80,000 events, 10,000 usage rows, 65 MB):
+  conversation list 21 ms; one conversation (30 turns) + summary 7 ms; usage report 105 ms; text search 275 ms;
+  filter-only search 25 ms; 30-day activity report 261 ms; delete one conversation 22 ms; process RSS 93 MB.
+  Writes average ~5.5 ms each (one synchronous transaction per event): fine for hook-rate traffic, slow for bulk
+  imports (none exist). Not changed.
+- **F2 start-up test flake:** the test delays protection by 1.5 s and must open two connections inside that window.
+  Under a loaded 10-minute full run, process start-up can eat the window; the connections then arrive after
+  protection and are closed only by the 10 s request timeout, failing the "closed at ready" assertion. Not a product
+  defect (the reporter behaved correctly in both orders). Window widened to 4 s; reporter suite 38/38.
+- Full reporter suite after the change: 681/681 (14.6 min, one process at a time).
+
+## EXP-4.47 — Security review fixes (2026-12-24)
+- Internal review of Blocks 4–8 (`docs/SECURITY_REVIEW_2026-12.md`): no critical, high or medium findings.
+- S-1: usage receiver `maxConnections = 64`. S-2: regression test that a foreign `Host` (DNS rebinding) gets 403.
+  `personal-usage.test.js` 7/7.
+
+## EXP-4.48 — Reproducible build (2026-12-24)
+- Two clean `tsc` builds of `reporter/` (TypeScript 7.1.2) into separate folders: 72 files, identical SHA-256.
+  No runtime dependencies; `package-lock.json` pins the build tools.

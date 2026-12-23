@@ -232,6 +232,7 @@ describe('usage receiver', () => {
     assert.equal(await post('/v1/logs', '\u0000', { 'Content-Type': 'application/x-protobuf' }), 415);
     assert.equal(await post('/v1/logs', '{}', { 'Content-Type': 'application/json', Origin: 'http://evil.example' }), 403);
     assert.equal(await post('/v1/logs', '', {}, 'GET'), 403);
+    assert.equal(await post('/v1/logs', '{}', { 'Content-Type': 'application/json', Host: 'rebound.example:8797' }), 403, 'DNS rebinding: a foreign Host is refused');
     assert.ok([0, 413].includes(await post('/v1/logs', 'x'.repeat(9 * 1024 * 1024))));
     explode = true;
     assert.equal(await post('/v1/logs', JSON.stringify(otlp(claudeRequest()))), 200, 'a storage failure never reaches the agent');
