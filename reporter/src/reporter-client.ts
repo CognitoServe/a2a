@@ -11,6 +11,7 @@ import net from 'node:net';
 import { isAbsolute, join } from 'node:path';
 
 import {
+  CONTENT_FRAME_BYTES,
   IPC_VERSION,
   REJECTION_REASONS,
   REPORTER_DIRECTORY_NAME,
@@ -105,6 +106,61 @@ async function sendEventUnchecked(
   return rejection(frame);
 }
 
+export interface ContentMetadata {
+  readonly hookEventName: 'UserPromptSubmit' | 'Stop';
+  readonly sessionId: string;
+  readonly provider?: 'codex';
+  /** The provider's turn identifier (`prompt_id`, `turn_id`), if it gave one. */
+  readonly turn?: string;
+  /** When the hook observed it (ISO 8601, UTC). */
+  readonly at: string;
+  /** Exact text, already cut to `MAX_TEXT_BYTES`; `null` when the provider reported no final message. */
+  readonly text: string | null;
+  readonly truncated: boolean;
+}
+
+/**
+ * Hands a prompt or final message to the reporter's personal history (Level 2, D-053). Only for a person who turned
+ * personal history on; the reporter refuses it otherwise. Never rejects.
+ */
+export async function sendContent(content: ContentMetadata, options: ClientOptions = {}): Promise<{ readonly ok: true } | ClientFailure> {
+  try {
+    const response = await exchange(
+      options,
+      {
+        type: 'content',
+        hook_event_name: content.hookEventName,
+        session_id: content.sessionId,
+        ...(content.provider === undefined ? {} : { provider: content.provider }),
+        ...(content.turn === undefined ? {} : { turn: content.turn }),
+        at: content.at,
+        text_b64: content.text === null ? null : Buffer.from(content.text, 'utf8').toString('base64'),
+        truncated: content.truncated,
+      },
+      CONTENT_FRAME_BYTES,
+    );
+    if (!response.ok) return response;
+    return response.frame['type'] === 'result' && response.frame['ok'] === true ? { ok: true } : rejection(response.frame);
+  } catch {
+    return { ok: false, code: 'internal_error' };
+  }
+}
+
+/** Personal history status from the running reporter; `reload` applies changed settings, `delete_all` deletes the history. */
+export async function requestPersonal(
+  action: 'status' | 'reload' | 'delete_all',
+  options: ClientOptions = {},
+): Promise<{ readonly ok: true; readonly status: Readonly<Record<string, unknown>> } | ClientFailure> {
+  try {
+    const response = await exchange(options, { type: 'personal', action });
+    if (!response.ok) return response;
+    const { v: _v, type, ok, ...status } = response.frame;
+    return type === 'personal' && ok === true ? { ok: true, status } : type === 'personal' ? { ok: false, code: 'internal_error' } : rejection(response.frame);
+  } catch {
+    return { ok: false, code: 'internal_error' };
+  }
+}
+
 /** Reads the reporter's counters and queue size. Never rejects. */
 export async function requestStatus(
   options: ClientOptions = {},
@@ -150,7 +206,7 @@ function rejection(frame: Record<string, unknown>): ClientFailure {
 
 type Exchange = { readonly ok: true; readonly frame: Record<string, unknown> } | ClientFailure;
 
-function exchange(options: ClientOptions, request: Record<string, unknown>): Promise<Exchange> {
+function exchange(options: ClientOptions, request: Record<string, unknown>, limit?: number): Promise<Exchange> {
   if (typeof options !== 'object' || options === null) {
     return Promise.resolve({ ok: false, code: 'invalid_argument' });
   }
@@ -216,7 +272,7 @@ function exchange(options: ClientOptions, request: Record<string, unknown>): Pro
             settle({ ok: false, code: frame?.['type'] === 'result' && frame['ok'] === false ? rejection(frame).code : 'server_unverified' });
             return;
           }
-          const bytes = encodeFrame({ v: IPC_VERSION, ...request, proof: proofFor(secret, 'client', clientNonce, frame['nonce']) });
+          const bytes = encodeFrame({ v: IPC_VERSION, ...request, proof: proofFor(secret, 'client', clientNonce, frame['nonce']) }, limit);
           if (bytes === undefined) {
             settle({ ok: false, code: 'invalid_argument' });
             return;

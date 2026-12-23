@@ -238,8 +238,21 @@ export function SettingsView({ account }: { account: ReactNode }) {
           <li>That a monitored Claude Code session's process exited without reporting an end (process IDs stay on your computer).</li>
           <li>Folder and branch labels you chose, and names you give sessions.</li>
         </ul>
-        <p className="mt-2 text-zinc-500">Never prompts, responses, commands, tool arguments, file contents, paths or secrets. A2A observes only: it cannot send prompts, approve requests or stop agents.</p>
+        <p className="mt-2 text-zinc-500">The server never receives prompts, responses, commands, tool arguments, file contents, paths or secrets. A2A observes only: it cannot send prompts, approve requests or stop agents.</p>
         <p className="mt-2 text-zinc-500">Activity categories, process counts and session names are shown to you only, never to teammates.</p>
+      </section>
+      <section aria-labelledby="personal-heading" className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-4 text-sm text-zinc-300">
+        <h2 id="personal-heading" className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          Personal history on your computer
+        </h2>
+        <p className="mt-2">
+          Optional and off by default. When you turn it on for a device, it keeps your exact prompts and each turn's final agent message there,
+          encrypted, for your eyes only. It is never sent to this server or your team, so it never appears here.
+        </p>
+        <p className="mt-2 text-zinc-500">
+          On that device: <span className="font-mono text-zinc-400">node a2a.js personal on</span> to turn it on,{' '}
+          <span className="font-mono text-zinc-400">personal open</span> for the viewer, <span className="font-mono text-zinc-400">personal delete --all</span> to erase it.
+        </p>
       </section>
     </div>
   );

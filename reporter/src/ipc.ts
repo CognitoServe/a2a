@@ -20,6 +20,11 @@ import { resolve } from 'node:path';
 
 export const IPC_VERSION = 1;
 export const MAX_FRAME_BYTES = 1024;
+/**
+ * Limit for the one request frame of a connection while personal history is open (Level 2, D-053): a prompt or final
+ * message of at most `MAX_TEXT_BYTES`, base64-encoded. Every other frame keeps `MAX_FRAME_BYTES`.
+ */
+export const CONTENT_FRAME_BYTES = 400 * 1024;
 export const REPORTER_DIRECTORY_NAME = 'reporter';
 export const SECRET_FILE_NAME = 'ipc-secret';
 export const COUNTERS_FILE_NAME = 'counters.json';
@@ -88,28 +93,32 @@ export function parseSecret(content: Buffer): Buffer | undefined {
  * Splits a byte stream into lines of at most `MAX_FRAME_BYTES` bytes. `push` returns the complete lines
  * received so far, or `'oversized'` once a line exceeds the limit (the stream must then be abandoned).
  */
-export function createLineReader(): { push(chunk: Buffer): Buffer[] | 'oversized' } {
+export function createLineReader(): { push(chunk: Buffer): Buffer[] | 'oversized'; setLimit(bytes: number): void } {
   let pending = Buffer.alloc(0);
+  let limit = MAX_FRAME_BYTES;
   return {
     push(chunk) {
       pending = Buffer.concat([pending, chunk]);
       const lines: Buffer[] = [];
       let newline = pending.indexOf(0x0a);
       while (newline !== -1) {
-        if (newline > MAX_FRAME_BYTES) {
+        if (newline > limit) {
           return 'oversized';
         }
         lines.push(pending.subarray(0, newline));
         pending = pending.subarray(newline + 1);
         newline = pending.indexOf(0x0a);
       }
-      return pending.length > MAX_FRAME_BYTES ? 'oversized' : lines;
+      return pending.length > limit ? 'oversized' : lines;
+    },
+    setLimit(bytes) {
+      limit = bytes;
     },
   };
 }
 
 /** Serializes one frame; `undefined` if it would exceed the frame limit. */
-export function encodeFrame(frame: object): Buffer | undefined {
+export function encodeFrame(frame: object, limit: number = MAX_FRAME_BYTES): Buffer | undefined {
   const bytes = Buffer.from(`${JSON.stringify(frame)}\n`, 'utf8');
-  return bytes.length - 1 > MAX_FRAME_BYTES ? undefined : bytes;
+  return bytes.length - 1 > limit ? undefined : bytes;
 }

@@ -668,6 +668,17 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-053 — Level 2 personal history (approved 2026-12-23)
+- **Decision:** with personal history turned on for a device (`a2a.js personal on --yes`), the hooks hand the exact
+  prompt (`UserPromptSubmit.prompt`) and the turn's final message (`Stop.last_assistant_message`) to the local reporter
+  in a separate IPC request; the reporter stores them encrypted (AES-256-GCM, DPAPI-protected key) in
+  `<root>\personal\history.db`, searchable through keyed word hashes, viewable only through a loopback viewer with a
+  per-run token. Nothing of it enters the event queue or reaches the server. Exact text is kept; A2A does not mask
+  secrets (the design's either/or). 30 days, 200 MB by default.
+- **Rejected:** transcript files (unstable formats), plain-word search index (words on disk), a viewer inside the team
+  dashboard (content would cross to the server's origin), OpenTelemetry (not approved; needs global settings).
+- **Status:** Accepted (docs/LEVEL_2.md, EXP-4.33).
+
 ## D-052 — Team controls in Settings (Dashboard V2, 2026-12-22)
 - **Decision:** the header shows only the signed-in person and Sign out; invitations, members, sharing and devices move
   to Settings. Authorization is unchanged (server-side). Devices view explains running versus monitored counts once.

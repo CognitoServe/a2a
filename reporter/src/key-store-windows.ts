@@ -155,7 +155,7 @@ function parseReport(output: string | undefined): AclReport | undefined {
 
 /** Returns stdout of a successful run, or `undefined` on any failure. Never throws. */
 /** As `runPowerShell`, without blocking the event loop. Never rejects. */
-function runPowerShellAsync(script: string, variables: Record<string, string>): Promise<string | undefined> {
+export function runPowerShellAsync(script: string, variables: Record<string, string>): Promise<string | undefined> {
   return new Promise((resolve) => {
     try {
       const systemRoot = process.env['SystemRoot'];

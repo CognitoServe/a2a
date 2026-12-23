@@ -47,6 +47,7 @@ import {
   REPORTER_DIRECTORY_NAME,
   SECRET_BYTES,
   SECRET_FILE_NAME,
+  CONTENT_FRAME_BYTES,
   createLineReader,
   encodeFrame,
   isHex64,
@@ -75,6 +76,9 @@ import { createExitTracker, readClaudeRegistry } from './process-exit.js';
 import { deriveSessionRef } from './session-ref.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 import { ACTIVITY_EVENT_TYPES } from './event.js';
+import { createPersonalController, type PersonalController } from './personal.js';
+import { dpapiProtector, type KeyProtector } from './personal-key.js';
+import { MAX_TEXT_BYTES, readPersonalSettings } from './personal-settings.js';
 import { isActivity, isBranchName, isRepositoryLabel, validateEvent } from './validate.js';
 
 export { REJECTION_REASONS, type Counters, type RejectionReason } from './ipc.js';
@@ -114,6 +118,8 @@ export interface ReporterOptions {
   readonly delivery?: DeliveryOptions | TeamDeliveryOptions;
   /** Called when `a2a.js stop` asks for a graceful stop (same proof as every request, D-039). Without it such requests are refused. */
   readonly onStopRequest?: () => void;
+  /** Protects the personal history key (Level 2); Windows DPAPI unless replaced in tests. */
+  readonly personalKeyProtector?: KeyProtector;
 }
 
 export interface DeliveryOptions {
@@ -175,8 +181,17 @@ const STAGING_PREFIX = '.reporter.staging-';
 const HELLO_KEYS = ['v', 'type', 'nonce'] as const;
 const EVENT_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id'] as const;
 const STATUS_KEYS = ['v', 'type', 'proof'] as const;
+/** A prompt or final message for personal history (Level 2, D-053); `provider` and `turn` are optional. */
+const CONTENT_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id', 'at', 'text_b64', 'truncated'] as const;
+const PERSONAL_KEYS = ['v', 'type', 'proof', 'action'] as const;
 /** An event may also name its provider (Codex, checkpoint 6) and carry labels (D-040). */
-const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch', 'activity'] as const;
+const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch', 'activity', 'turn', 'at', 'text_b64', 'truncated', 'action'] as const;
+const CONTENT_EVENTS: Readonly<Record<string, 'prompt' | 'response'>> = { UserPromptSubmit: 'prompt', Stop: 'response' };
+const TURN_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
+const BASE64_TEXT = /^[A-Za-z0-9+/]*={0,2}$/;
+/** A hook's own observation time is used if it is this close to the reporter's clock. */
+const MAX_CONTENT_SKEW_MS = 10 * 60 * 1000;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 
 /** Starts the reporter. Never throws; nothing is left listening if it fails. */
 export async function startReporter(options: ReporterOptions = {}): Promise<{ readonly ok: true; readonly reporter: Reporter } | StartFailure> {
@@ -232,7 +247,10 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     let sender: Sender | undefined;
     // Sessions whose agent process exits without reporting an end (D-051); with discovery only.
     const exits = options.discoverAgents === true ? createExitTracker() : undefined;
+    // Personal history (Level 2): opened below only if the person turned it on.
+    const personal = createPersonalController({ root, protection, protector: options.personalKeyProtector ?? dpapiProtector, write: writeAtomically });
     service = createService({
+      personal,
       key: keyResult.key,
       queue: queueResult.queue,
       secret,
@@ -282,6 +300,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       return fail('storage_failed');
     }
     service.markReady(loaded);
+    if (readPersonalSettings(root)?.enabled === true) void personal.reload();
 
     let saveTimer: NodeJS.Timeout | undefined;
     // Agent process counts for heartbeats (D-048), only when asked for (the long-running reporter, never tests by default).
@@ -357,6 +376,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
         await credentials?.stop();
         await sender?.stop();
         await running.close();
+        await personal.close();
         saveDelivery();
       })().catch(() => undefined);
       return closing;
@@ -466,6 +486,8 @@ interface ServiceOptions {
   readonly onSessionEvent?: (provider: 'claude-code' | 'codex', sessionId: string, eventType: string) => void;
   /** A client that holds the run's secret asked this process to stop; without it such requests are refused. */
   readonly onStop?: (() => void) | undefined;
+  /** Personal history (Level 2); content requests are refused while it is not open. */
+  readonly personal?: PersonalController | undefined;
 }
 
 function createService(options: ServiceOptions) {
@@ -588,6 +610,7 @@ function createService(options: ServiceOptions) {
               return;
             }
             stage = 'request';
+            if (options.personal?.isOpen() === true) reader.setLimit(CONTENT_FRAME_BYTES);
             socket.write(challenge);
           } else if (stage === 'request') {
             handleRequest(line);
@@ -604,7 +627,13 @@ function createService(options: ServiceOptions) {
     function handleRequest(line: Buffer): void {
       const request = parseFrame(line, REQUEST_KEYS);
       const keys =
-        request?.['type'] === 'event'
+        request?.['type'] === 'content'
+          ? request['provider'] === undefined || request['provider'] === 'codex'
+            ? [...CONTENT_KEYS, ...(['provider', 'turn'] as const).filter((key) => request[key] !== undefined)]
+            : undefined
+          : request?.['type'] === 'personal'
+            ? PERSONAL_KEYS
+            : request?.['type'] === 'event'
           ? (request['provider'] === undefined || request['provider'] === 'codex') && (request['branch'] === undefined || request['repository'] !== undefined)
             ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch', 'activity'] as const).filter((key) => request[key] !== undefined)]
             : undefined
@@ -638,6 +667,14 @@ function createService(options: ServiceOptions) {
         });
         return;
       }
+      if (request['type'] === 'content') {
+        handleContent(request);
+        return;
+      }
+      if (request['type'] === 'personal') {
+        handlePersonal(request['action']);
+        return;
+      }
       if (request['type'] === 'stop') {
         finish({ v: IPC_VERSION, type: 'result', ok: true });
         setImmediate(() => options.onStop?.());
@@ -669,11 +706,62 @@ function createService(options: ServiceOptions) {
         return;
       }
       increment(stored.duplicate ? 'duplicate' : 'accepted');
+      if (!stored.duplicate && activity !== undefined && event.event.event_type === 'tool_use_start') options.personal?.activity(event.event.session_ref, activity);
       if (typeof request['session_id'] === 'string') options.onSessionEvent?.(request['provider'] === 'codex' ? 'codex' : 'claude-code', request['session_id'], event.event.event_type);
       finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: stored.duplicate });
       if (!stored.duplicate) {
         options.onEnqueued();
       }
+    }
+
+    /** Personal history requests are answered without touching the Level 1 counters. */
+    function answer(frame: Record<string, unknown>): void {
+      finish({ v: IPC_VERSION, ...frame });
+    }
+
+    function handleContent(request: Record<string, unknown>): void {
+      const personal = options.personal;
+      if (personal === undefined || !personal.isOpen()) return answer({ type: 'result', ok: false, code: 'unavailable' });
+      const { hook_event_name: hookEventName, session_id: sessionId, turn, at, text_b64: encoded, truncated } = request;
+      const kind = typeof hookEventName === 'string' ? CONTENT_EVENTS[hookEventName] : undefined;
+      const now = new Date();
+      const observed = typeof at === 'string' && ISO_TIME.test(at) ? Date.parse(at) : Number.NaN;
+      let text: string | null = null;
+      if (typeof encoded === 'string' && BASE64_TEXT.test(encoded) && encoded.length <= Math.ceil(MAX_TEXT_BYTES / 3) * 4) {
+        try {
+          text = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.from(encoded, 'base64'));
+        } catch {
+          return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
+        }
+      } else if (encoded !== null) {
+        return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
+      }
+      if (kind === undefined || typeof truncated !== 'boolean' || (turn !== undefined && (typeof turn !== 'string' || !TURN_KEY.test(turn))) || (kind === 'prompt' && text === null)) {
+        return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
+      }
+      // The session reference comes from the same normalizer as events', given only the two fields it reads.
+      const provider = request['provider'] === 'codex' ? 'codex' : 'claude-code';
+      const normalized = normalizeClaudeCodeHookInput(JSON.stringify({ hook_event_name: hookEventName, session_id: sessionId }), options.key, now, provider);
+      if (!normalized.ok) return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
+      const result = personal.content({
+        provider,
+        sessionRef: normalized.event.session_ref,
+        kind,
+        at: Number.isFinite(observed) && Math.abs(observed - now.getTime()) <= MAX_CONTENT_SKEW_MS ? new Date(observed).toISOString() : now.toISOString(),
+        text,
+        truncated,
+        ...(typeof turn === 'string' ? { turnKey: turn } : {}),
+      });
+      if (result === 'stored' || result === 'duplicate') answer({ type: 'result', ok: true, duplicate: result === 'duplicate' });
+      else answer({ type: 'result', ok: false, code: result === 'off' ? 'unavailable' : 'internal_error' });
+    }
+
+    function handlePersonal(action: unknown): void {
+      const personal = options.personal;
+      if (personal === undefined || (action !== 'status' && action !== 'reload' && action !== 'delete_all')) return answer({ type: 'result', ok: false, code: 'malformed_request' });
+      if (action === 'reload') void personal.reload(); // can take seconds (DPAPI); the caller asks for the status
+      const deleted = action === 'delete_all' ? personal.deleteAll() : true;
+      answer({ type: 'personal', ok: deleted, opening: action === 'reload', ...personal.status() });
     }
   }
 

@@ -1,7 +1,7 @@
 # Level 2 — Personal transparency (design, awaiting approval)
 
-Status: **proposal, 2026-12-22. Nothing here is implemented.** Collecting prompts, responses or transcripts starts only
-after explicit approval of this design (the approval requested is at the end). Level 1 works unchanged without it.
+Status: **items 1 and 2 approved 2026-12-23 and implemented (D-053, EXP-4.33).** Item 3 (OpenTelemetry usage metrics)
+is not approved and not implemented. Level 1 works unchanged without Level 2; personal history is off by default.
 
 ## Goal
 
@@ -47,30 +47,34 @@ hook process ──IPC (existing, owner-only pipe)──► local reporter ─�
 - **Opt-in:** off by default. Turned on per person and per device with `a2a.js personal on`, which shows exactly what
   is collected and asks for confirmation; `a2a.js personal off` stops collection at once (existing data kept until
   deleted). The hook reads `prompt` / `last_assistant_message` only when the device's setting is on.
-- **Storage:** `node:sqlite` (built into Node.js; no new dependency) database in the reporter's owner-only data folder,
+- **Storage (as built):** `node:sqlite` (built into Node.js; no new dependency) database in the reporter's owner-only data folder,
   with full-text search (FTS5; verified on Node 24.5). `node:sqlite` is still marked experimental in Node 24: the store
   is isolated behind one module so it can be replaced, and the Level 1 path never loads it. Bounded: 200 MB default cap, oldest sessions removed first; each text capped at
   256 KiB (longer text truncated and marked).
 - **Encryption at rest:** content columns encrypted with AES-256-GCM using a key protected by Windows DPAPI for the
   current user (new: the Level 1 session key relies on owner-only ACLs; DPAPI is reachable through PowerShell's
   `ProtectedData`, no dependency). This protects against other accounts and copied disks, not against malware running
-  as the same user. The search index necessarily holds plain words; it lives in the same
-  owner-only folder and is covered by the same deletion. A full-disk-encrypted device is still recommended.
+  as the same user. Each value's nonce is random; the session, turn and kind are authenticated with it. As built, the search index holds a keyed hash (HMAC-SHA-256) of each word,
+  not the words, so search matches whole words only; deleting a conversation removes its entries and rebuilds the index. A full-disk-encrypted device is still recommended.
 - **Access:** a viewer served by the reporter on `127.0.0.1` only, reachable with a per-run random token opened via
-  `a2a.js personal open` (no CORS, `Host` and `Origin` checks, no third-party scripts, strict CSP). The team dashboard
-  shows only a "Personal history on this computer" link for the owner's own sessions; it never fetches content.
+  `a2a.js personal open` (no CORS, `Host` and `Origin` checks, no third-party scripts, strict CSP). The token travels in
+  the URL fragment, which browsers never send. The team dashboard's Settings only explains the feature; it never
+  fetches content. The viewer link changes at every reporter start.
 - **Retention and deletion:** configurable retention (default 30 days, like Level 1); delete one session; delete
   everything (`a2a.js personal delete --all`, also in the viewer); export one session or all as JSON for the owner.
   Deletion removes rows, search entries and vacuums the database.
 
-## Data schema (proposed)
+## Data schema (as built, `reporter/src/personal-store.ts`)
 
 | Table | Columns |
 |---|---|
-| `conversations` | `session_ref` (Level 1 pseudonym, joins the timeline), `provider`, `first_at`, `last_at`, `title` (derived locally, editable), `title_source` (`user` / `derived`) |
-| `turns` | `session_ref`, `turn_key` (provider `prompt_id` / `turn_id`, else a local counter), `prompt_at`, `prompt` (exact, encrypted), `response_at`, `response` (exact, encrypted, nullable), `response_status` (`final` / `missing` / `interrupted`) |
-| `turn_activity` | `session_ref`, `turn_key`, counts per Level 1 category (derived, not content) |
-| `usage` (only with the OpenTelemetry option) | `session_ref`, `turn_key`, token counts by type, cost if reported |
+| `conversations` | `session_ref` (Level 1 pseudonym, joins the timeline), `provider`, `first_at`, `last_at`, `title` (derived locally from the first prompt, encrypted) |
+| `turns` | `session_ref`, `seq`, `turn_key` (provider `prompt_id` / `turn_id`, or none), `prompt_at`, `prompt` (exact, encrypted), `prompt_truncated`, `response_at`, `response` (exact, encrypted, nullable), `response_truncated`, `response_status` (`final` / `none` / `missing`), `activity` (counts per Level 1 category, derived) |
+| `search` | contentless FTS5 index of keyed word hashes |
+| `meta` | schema version, key check value |
+
+Not built: editable titles, the `usage` table (item 3, not approved), `SubagentStop` messages (would need a new hook
+in the user's Claude Code settings).
 
 Exact provider text and derived values are separate columns and labelled differently in the viewer ("you wrote",
 "agent's final message" versus "derived title", "activity summary"). Derived titles come from the first prompt's

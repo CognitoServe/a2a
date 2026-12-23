@@ -1,0 +1,181 @@
+/**
+ * Personal history in the reporter (Level 2, D-053): opens the encrypted store and the local viewer only while the
+ * person's settings say it is on, and takes in prompts and final messages handed over by the hooks. Nothing here
+ * reaches the event queue, the sender or the server.
+ */
+
+import { randomBytes } from 'node:crypto';
+import { existsSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+
+import type { Provider } from './event.js';
+import type { StorageProtection } from './key-store-windows.js';
+import { loadOrCreatePersonalKey, type KeyProtector } from './personal-key.js';
+import { HISTORY_FILE_NAME, PERSONAL_DIRECTORY_NAME, PERSONAL_KEY_FILE_NAME, readPersonalSettings, SETTINGS_FILE_NAME, VIEWER_FILE_NAME } from './personal-settings.js';
+import type { PersonalStore } from './personal-store.js';
+import type { Viewer } from './personal-viewer.js';
+
+const PURGE_INTERVAL_MS = 60 * 60 * 1000;
+
+export interface PersonalStatus {
+  readonly enabled: boolean;
+  readonly open: boolean;
+  readonly retention_days?: number;
+  readonly max_megabytes?: number;
+  readonly conversations?: number;
+  readonly turns?: number;
+  readonly bytes?: number;
+  /** Why it is on but not open; a fixed code. */
+  readonly problem?: 'settings_invalid' | 'folder_insecure' | 'key_unavailable' | 'store_unavailable' | 'viewer_unavailable';
+}
+
+export interface ContentInput {
+  readonly provider: Provider;
+  readonly sessionRef: string;
+  readonly kind: 'prompt' | 'response';
+  readonly turnKey?: string;
+  readonly at: string;
+  readonly text: string | null;
+  readonly truncated: boolean;
+}
+
+export interface PersonalController {
+  isOpen(): boolean;
+  /** Reads the settings again and opens or closes the store to match. */
+  reload(): Promise<PersonalStatus>;
+  status(): PersonalStatus;
+  content(input: ContentInput): 'stored' | 'duplicate' | 'off' | 'failed';
+  activity(sessionRef: string, category: string): void;
+  /** Deletes every conversation (store open) or the history and its key (store closed). */
+  deleteAll(): boolean;
+  close(): Promise<void>;
+}
+
+export interface PersonalOptions {
+  readonly root: string;
+  readonly protection: StorageProtection;
+  readonly protector: KeyProtector;
+  readonly write: (directory: string, name: string, content: string) => boolean;
+}
+
+export function createPersonalController(options: PersonalOptions): PersonalController {
+  const directory = join(options.root, PERSONAL_DIRECTORY_NAME);
+  let store: PersonalStore | undefined;
+  let viewer: Viewer | undefined;
+  let purgeTimer: NodeJS.Timeout | undefined;
+  let problem: PersonalStatus['problem'];
+  let pending: Promise<PersonalStatus> | undefined;
+
+  const shut = async () => {
+    clearInterval(purgeTimer);
+    purgeTimer = undefined;
+    await viewer?.close();
+    viewer = undefined;
+    store?.close();
+    store = undefined;
+    rmSync(join(directory, VIEWER_FILE_NAME), { force: true });
+  };
+
+  const status = (): PersonalStatus => {
+    const settings = readPersonalSettings(options.root);
+    if (settings === undefined) return { enabled: false, open: false, problem: 'settings_invalid' };
+    const base = { enabled: settings.enabled, open: store !== undefined, retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes };
+    if (store === undefined) return problem === undefined ? base : { ...base, problem };
+    return { ...base, ...store.stats() };
+  };
+
+  const open = async (): Promise<PersonalStatus> => {
+    problem = undefined;
+    const settings = readPersonalSettings(options.root);
+    if (settings === undefined) {
+      await shut();
+      problem = 'settings_invalid';
+      return status();
+    }
+    if (!settings.enabled) {
+      await shut();
+      return status();
+    }
+    if (store !== undefined) {
+      await shut(); // limits may have changed
+    }
+    const present = [SETTINGS_FILE_NAME, PERSONAL_KEY_FILE_NAME, HISTORY_FILE_NAME].map((name) => join(directory, name)).filter((path) => existsSync(path));
+    if (options.protection.verifyAll(directory, present) !== 'ok') {
+      problem = 'folder_insecure';
+      return status();
+    }
+    const key = await loadOrCreatePersonalKey(directory, options.protector, (name, content) => options.write(directory, name, content));
+    if (key === undefined) {
+      problem = 'key_unavailable';
+      return status();
+    }
+    const { openPersonalStore } = await import('./personal-store.js');
+    store = await openPersonalStore(join(directory, HISTORY_FILE_NAME), key, { retentionDays: settings.retentionDays, maxBytes: settings.maxMegabytes * 1024 * 1024 });
+    key.fill(0);
+    if (store === undefined) {
+      problem = 'store_unavailable';
+      return status();
+    }
+    const { startViewer } = await import('./personal-viewer.js');
+    viewer = await startViewer(() => store, randomBytes(32).toString('hex'), () => ({ retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes }));
+    if (viewer === undefined || !options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link: viewer.link })}\n`)) {
+      await shut();
+      problem = 'viewer_unavailable';
+      return status();
+    }
+    purgeTimer = setInterval(() => {
+      try {
+        store?.purge();
+      } catch {
+        // Tried again at the next interval.
+      }
+    }, PURGE_INTERVAL_MS);
+    purgeTimer.unref();
+    return status();
+  };
+
+  return {
+    isOpen: () => store !== undefined,
+    reload() {
+      // One reload at a time; a second request waits for the first.
+      const next = (pending ?? Promise.resolve(status())).then(open, open);
+      pending = next;
+      return next;
+    },
+    status,
+    content(input) {
+      if (store === undefined) return 'off';
+      try {
+        return input.kind === 'prompt'
+          ? input.text === null
+            ? 'failed'
+            : store.addPrompt({ provider: input.provider, sessionRef: input.sessionRef, at: input.at, text: input.text, truncated: input.truncated, ...(input.turnKey === undefined ? {} : { turnKey: input.turnKey }) })
+          : store.addResponse({ provider: input.provider, sessionRef: input.sessionRef, at: input.at, text: input.text, truncated: input.truncated, ...(input.turnKey === undefined ? {} : { turnKey: input.turnKey }) });
+      } catch {
+        return 'failed';
+      }
+    },
+    activity(sessionRef, category) {
+      try {
+        store?.addActivity(sessionRef, category);
+      } catch {
+        // Derived counts only; never affects the event.
+      }
+    },
+    deleteAll() {
+      try {
+        if (store !== undefined) {
+          store.deleteAll();
+          return true;
+        }
+        rmSync(join(directory, HISTORY_FILE_NAME), { force: true });
+        rmSync(join(directory, `${HISTORY_FILE_NAME}-journal`), { force: true });
+        rmSync(join(directory, PERSONAL_KEY_FILE_NAME), { force: true });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    close: shut,
+  };
+}

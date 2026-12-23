@@ -1,0 +1,122 @@
+/**
+ * The personal history viewer (Level 2, D-053): a small web page served by the reporter on 127.0.0.1 only, for the
+ * person whose computer it is. It is the only way history leaves the store, and it never leaves the computer.
+ *
+ * - A random 256-bit token per run is required on every API request (`Authorization: Bearer`). The link that
+ *   `a2a.js personal open` prints carries it in the URL fragment, which browsers never send to a server; the page moves it to
+ *   session storage and removes it from the address bar.
+ * - `Host` must be this loopback address (no DNS rebinding); requests that change something must also come from this
+ *   origin. No CORS headers, so other web pages cannot read responses.
+ * - Static files hold no data. A strict Content-Security-Policy allows only this origin's own script and styles; text
+ *   is shown with `textContent` only.
+ */
+
+import { timingSafeEqual } from 'node:crypto';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+
+import type { PersonalStore } from './personal-store.js';
+import { VIEWER_ASSETS } from './personal-viewer-assets.js';
+
+const SESSION_REF = /^[0-9a-f]{64}$/;
+const SECURITY_HEADERS = {
+  'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'no-referrer',
+  'Cache-Control': 'no-store',
+  'Cross-Origin-Resource-Policy': 'same-origin',
+  'X-Frame-Options': 'DENY',
+} as const;
+
+export interface Viewer {
+  /** `http://127.0.0.1:<port>/#<token>` */
+  readonly link: string;
+  close(): Promise<void>;
+}
+
+export async function startViewer(store: () => PersonalStore | undefined, token: string, status: () => Record<string, unknown>): Promise<Viewer | undefined> {
+  const expected = Buffer.from(`Bearer ${token}`);
+  let origin = '';
+  const server: Server = createServer((request, response) => {
+    try {
+      handle(request, response);
+    } catch {
+      send(response, 500, { error: 'internal_error' });
+    }
+  });
+
+  function handle(request: IncomingMessage, response: ServerResponse): void {
+    if (request.headers.host !== origin.slice('http://'.length)) return send(response, 421, { error: 'wrong_host' });
+    const url = new URL(request.url ?? '/', origin);
+    const asset = VIEWER_ASSETS[url.pathname];
+    if (request.method === 'GET' && asset !== undefined) {
+      response.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': asset.type });
+      response.end(asset.body);
+      return;
+    }
+    if (!url.pathname.startsWith('/api/')) return send(response, 404, { error: 'not_found' });
+    const presented = Buffer.from(request.headers.authorization ?? '');
+    if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return send(response, 401, { error: 'unauthorized' });
+    if (request.method !== 'GET' && request.headers.origin !== origin) return send(response, 403, { error: 'wrong_origin' });
+    const history = store();
+    if (history === undefined) return send(response, 503, { error: 'personal_history_off' });
+
+    const [, , resource, ref] = url.pathname.split('/');
+    if (request.method === 'GET' && url.pathname === '/api/status') return send(response, 200, { ...status(), ...history.stats() });
+    if (request.method === 'GET' && url.pathname === '/api/conversations') return send(response, 200, { conversations: history.conversations() });
+    if (request.method === 'GET' && url.pathname === '/api/search') return send(response, 200, { hits: history.search((url.searchParams.get('q') ?? '').slice(0, 500)) });
+    if (resource === 'conversations' && ref !== undefined && SESSION_REF.test(ref)) {
+      if (request.method === 'GET') {
+        const found = history.conversation(ref);
+        return found === undefined ? send(response, 404, { error: 'not_found' }) : send(response, 200, found);
+      }
+      if (request.method === 'DELETE') return send(response, history.deleteConversation(ref) ? 200 : 404, {});
+    }
+    if (request.method === 'DELETE' && url.pathname === '/api/conversations' && request.headers['x-confirm'] === 'delete-all') {
+      history.deleteAll();
+      return send(response, 200, {});
+    }
+    if (request.method === 'GET' && url.pathname === '/api/export') {
+      const only = url.searchParams.get('session');
+      const refs = only !== null && SESSION_REF.test(only) ? [only] : history.conversations(1000).map((c) => c.session_ref);
+      const conversations = refs.flatMap((r) => {
+        const found = history.conversation(r);
+        return found === undefined ? [] : [{ ...found.conversation, turns: found.turns }];
+      });
+      response.writeHead(200, {
+        ...SECURITY_HEADERS,
+        'Content-Type': 'application/json; charset=utf-8',
+        'Content-Disposition': `attachment; filename="a2a-personal-history${only === null ? '' : `-${only.slice(0, 8)}`}.json"`,
+      });
+      response.end(JSON.stringify({ export_version: 1, exported_at: new Date().toISOString(), conversations }, null, 2));
+      return;
+    }
+    send(response, 404, { error: 'not_found' });
+  }
+
+  const listening = await new Promise<boolean>((resolve) => {
+    server.once('error', () => resolve(false));
+    server.listen(0, '127.0.0.1', () => resolve(true));
+  });
+  const address = server.address();
+  if (!listening || address === null || typeof address === 'string') {
+    server.close();
+    return undefined;
+  }
+  origin = `http://127.0.0.1:${address.port}`;
+  server.requestTimeout = 10_000;
+  server.headersTimeout = 5_000;
+  server.maxHeadersCount = 50;
+  return {
+    link: `${origin}/#${token}`,
+    close: () =>
+      new Promise((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
+
+function send(response: ServerResponse, status: number, body: unknown): void {
+  response.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'application/json; charset=utf-8' });
+  response.end(JSON.stringify(body));
+}

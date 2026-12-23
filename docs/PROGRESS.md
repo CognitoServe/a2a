@@ -648,6 +648,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Level 1 stabilization: agent process exit, longer background hook limit, count semantics, team controls in Settings
   (D-051, D-052, EXP-4.32). Level 2 personal transparency designed (`docs/LEVEL_2.md`); **awaiting approval** before any
   prompt or response is collected.
+- Level 2 personal history built after approval (items 1 and 2): local, encrypted, opt-in; `a2a.js personal`, loopback viewer
+  (D-053, EXP-4.33). OpenTelemetry usage metrics (item 3) not approved.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

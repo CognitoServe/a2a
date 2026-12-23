@@ -114,7 +114,9 @@ describe('views', () => {
     await screen.findByRole('heading', { name: 'Devices and connections' });
     expect(screen.getByRole('button', { name: 'Devices and connections' }).getAttribute('aria-current')).toBe('page');
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
-    expect(screen.getByText(/Never prompts, responses, commands/)).toBeTruthy();
+    expect(screen.getByText(/never receives prompts, responses, commands/)).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Personal history on your computer' })).toBeTruthy();
+    expect(screen.getByText(/never sent to this server or your team/)).toBeTruthy();
   });
 
   it('groups live agents, shows the idle and codex sessions, and the unmonitored count', async () => {

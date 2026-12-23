@@ -6,6 +6,9 @@
  * client. If the person labelled folders on this device (D-040), it also compares the session's `cwd` with them in
  * memory and hands over only the label. For tool and permission events it maps `tool_name` to an activity category
  * (D-045) and hands over only the category. It never loads the session key, never opens the queue and never stores the payload.
+ * Only if the person turned personal history on (Level 2, D-053), it also hands the exact prompt (`UserPromptSubmit`)
+ * or the turn's final message (`Stop`) to the reporter's encrypted local store, in a separate request that never
+ * reaches the event queue or the server.
  *
  * Failure isolation (R1–R3): it writes nothing to stdout or stderr, exits with code 0 on every path, and ends
  * itself after `LIFETIME_MS` whatever stdin or the reporter do. Failures the reporter cannot see (no reporter,
@@ -23,7 +26,8 @@ import { REPORTER_DIRECTORY_NAME } from './ipc.js';
 import { defaultKeyStoreRoot } from './key-store.js';
 import { labelsFor } from './labels.js';
 import { CLAUDE_CODE_ALLOWED_FIELDS, extractClaudeCodeMetadata } from './providers/claude-code-hook.js';
-import { sendEvent } from './reporter-client.js';
+import { readPersonalSettings, truncateUtf8 } from './personal-settings.js';
+import { sendContent, sendEvent, type ContentMetadata } from './reporter-client.js';
 import { SYNC } from './hook-sync.js';
 
 /** Internal lifetime limit (R2). Proposed value; the hook normally finishes in well under 200 ms. */
@@ -111,8 +115,14 @@ async function deliver(input: Buffer): Promise<void> {
   }
   background = provider === 'claude-code' && !SYNC['claude-code'].includes(extracted.metadata.hookEventName);
   const labels = await labelsFor(root as string, parsed.value);
+  const content = contentOf(parsed.value as Record<string, unknown>, extracted.metadata);
   const remaining = (background ? BACKGROUND_LIFETIME_MS : LIFETIME_MS) - EXIT_RESERVE_MS - (Date.now() - started);
   const result = await sendEvent({ ...extracted.metadata, ...(provider === 'codex' ? { provider } : {}), ...labels }, { root: root as string, timeoutMs: Math.max(1, Math.min(background ? BACKGROUND_EXCHANGE_MS : 1_000, remaining)) });
+  if (content !== undefined) {
+    // Personal history is best effort: its outcome is never recorded as a hook failure.
+    const left = (background ? BACKGROUND_LIFETIME_MS : LIFETIME_MS) - EXIT_RESERVE_MS - (Date.now() - started);
+    if (left > 50) await sendContent(content, { root: root as string, timeoutMs: Math.min(background ? BACKGROUND_EXCHANGE_MS : 1_000, left) });
+  }
   if (result.ok) {
     finish();
     return;
@@ -121,6 +131,30 @@ async function deliver(input: Buffer): Promise<void> {
   // Codes the reporter itself answered with are already counted by the reporter (R8).
   const local: readonly string[] = ['unavailable', 'timeout', 'server_unverified', 'protocol_error', 'invalid_argument', 'internal_error'];
   finish(local.includes(code) ? (code === 'invalid_argument' ? 'internal_error' : (code as HookDiagnostic)) : undefined);
+}
+
+const TURN_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
+
+/** The prompt or final message, only while personal history is on; never for any other event. */
+function contentOf(payload: Record<string, unknown>, metadata: { hookEventName: string; sessionId: string }): ContentMetadata | undefined {
+  const { hookEventName, sessionId } = metadata;
+  if (hookEventName !== 'UserPromptSubmit' && hookEventName !== 'Stop') return undefined;
+  if (readPersonalSettings(root as string)?.enabled !== true) return undefined;
+  const raw = payload[hookEventName === 'UserPromptSubmit' ? 'prompt' : 'last_assistant_message'];
+  if (raw !== null && typeof raw !== 'string') return undefined;
+  if (raw === null && hookEventName === 'UserPromptSubmit') return undefined;
+  // Claude Code names a turn `prompt_id`, Codex `turn_id`.
+  const turn = payload[provider === 'codex' ? 'turn_id' : 'prompt_id'];
+  const cut = raw === null ? { text: null, truncated: false } : truncateUtf8(raw);
+  return {
+    hookEventName,
+    sessionId,
+    ...(provider === 'codex' ? { provider } : {}),
+    ...(typeof turn === 'string' && TURN_KEY.test(turn) ? { turn } : {}),
+    at: new Date(started).toISOString(),
+    text: cut.text,
+    truncated: cut.truncated,
+  };
 }
 
 function main(): void {

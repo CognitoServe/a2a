@@ -1732,3 +1732,20 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   failures (delivery, device command) that passed alone and in the rerun, plus 3 exhaustiveness tests, fixed.
 - **Mistake recorded:** `npx prettier` downloaded prettier 3.10.3 from npm and ran it on one file without approval; the
   file was restored from git and the npx cache folder it created was removed.
+
+## EXP-4.33 — Level 2 personal history, built and verified (2026-12-23)
+- **Approval:** items 1 and 2 of `docs/LEVEL_2.md` approved by the user on 2026-12-23; item 3 not approved, not built.
+- **Live [Verified]:** isolated root and project folder, reporter not enrolled (nothing sent anywhere), personal history
+  on. Claude Code 2.1.168 (`claude -p`, one Bash tool call) and Codex 0.179.0 (`codex exec`): both prompts and both final
+  messages stored exactly; Claude turn shows activity `command × 1`; search found the response. The 10 queued Level 1
+  events contained none of the prompt or response text. No hook failure was recorded.
+- **Provider fields [Verified]:** Claude Code 2.1.168 sent no `prompt_id` (turns pair by order and time); Codex sent a
+  36-character `turn_id`. Both sent `last_assistant_message` on `Stop`.
+- **At rest [Verified by test]:** neither the text nor its words appear in `history.db` (encrypted values, keyed word
+  hashes); after deletion the index is rebuilt; a store with another key is refused unchanged; DPAPI round trip works.
+- **Viewer [Verified]:** screenshot with real data, no console errors; token moved out of the address bar; requests without
+  the token (401), with another `Host` (421), or changing data without this origin (403) are refused; no CORS headers.
+- **Limits:** `SubagentStop` messages and editable titles not built; the viewer link changes at each reporter start;
+  `node:sqlite` is experimental in Node 24.
+- **Note:** an unrestricted-concurrency test run saturated the CPU (100 %, other programs busy too) and was stopped; the
+  suites were rerun at the usual limited concurrency.

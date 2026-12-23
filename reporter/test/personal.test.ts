@@ -1,0 +1,333 @@
+/**
+ * Level 2 personal history (D-053): the encrypted store, the hook-to-reporter path, isolation from Level 1, the local
+ * viewer's guards, the `personal` commands, retention, deletion and the Windows DPAPI key.
+ */
+
+import assert from 'node:assert/strict';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { request } from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { after, describe, it } from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import { run } from '../src/a2a.js';
+import { openEventQueue } from '../src/event-queue.js';
+import { dpapiProtector, loadOrCreatePersonalKey, type KeyProtector } from '../src/personal-key.js';
+import { DEFAULT_SETTINGS, MAX_TEXT_BYTES, readPersonalSettings, serializeSettings, truncateUtf8 } from '../src/personal-settings.js';
+import { openPersonalStore, type PersonalStore } from '../src/personal-store.js';
+import { requestPersonal, sendContent } from '../src/reporter-client.js';
+import { startReporter, writeAtomically, type Reporter } from '../src/reporter.js';
+import { assertExcludes } from './helpers.js';
+
+const WINDOWS = process.platform === 'win32';
+const HOOK = fileURLToPath(new URL('../src/hook.js', import.meta.url));
+const ICACLS = join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'icacls.exe');
+const BASE = mkdtempSync(join(tmpdir(), 'a2a-personal-test-'));
+const reporters: Reporter[] = [];
+const stores: PersonalStore[] = [];
+after(async () => {
+  for (const store of stores) {
+    try {
+      store.close();
+    } catch {
+      // closed by the test
+    }
+  }
+  await Promise.all(reporters.map((reporter) => reporter.close()));
+  if (WINDOWS) spawnSync(ICACLS, [BASE, '/reset', '/T', '/C', '/Q'], { windowsHide: true });
+  rmSync(BASE, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+let counter = 0;
+const fresh = () => join(BASE, `case-${(counter += 1)}`);
+const REF_A = 'a'.repeat(64);
+const REF_B = 'b'.repeat(64);
+const LIMITS = { retentionDays: 30, maxBytes: 50 * 1024 * 1024 };
+const ago = (seconds: number) => new Date(Date.now() - seconds * 1000).toISOString();
+
+/** A stand-in for DPAPI: reversible, so tests run fast; the real one is tested below. */
+const fakeProtector: KeyProtector = {
+  protect: async (raw) => Buffer.from(raw).reverse().toString('base64'),
+  unprotect: async (text) => {
+    const raw = Buffer.from(text, 'base64').reverse();
+    return raw.length === 32 ? raw : undefined;
+  },
+};
+
+async function store(file = join(fresh(), 'h.db'), key = randomBytes(32), limits = LIMITS): Promise<{ store: PersonalStore; file: string; key: Buffer }> {
+  rmSync(join(file, '..'), { recursive: true, force: true });
+  spawnSync(process.execPath, ['-e', `require('fs').mkdirSync(${JSON.stringify(join(file, '..'))}, { recursive: true })`]);
+  const opened = await openPersonalStore(file, key, limits);
+  assert.ok(opened !== undefined);
+  stores.push(opened);
+  return { store: opened, file, key };
+}
+
+describe('personal store', () => {
+  it('keeps prompts and final messages exactly, encrypted: neither text nor its words are in the file', async () => {
+    const { store: s, file } = await store();
+    const prompt = 'Deploy with token sk-test-PLAINTEXT-7781\nand ünïcödé ✓';
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(10), text: prompt, truncated: false });
+    s.addResponse({ provider: 'claude-code', sessionRef: REF_A, at: ago(5), text: 'Deployed the billing service.', truncated: false });
+    const found = s.conversation(REF_A);
+    assert.equal(found?.turns[0]?.prompt, prompt);
+    assert.equal(found?.turns[0]?.response, 'Deployed the billing service.');
+    assert.equal(found?.conversation.title, 'Deploy with token sk-test-PLAINTEXT-7781');
+    s.close();
+    const bytes = readFileSync(file);
+    for (const word of ['PLAINTEXT', 'Deploy', 'billing', 'service', 'ünïcödé']) assert.ok(!bytes.includes(Buffer.from(word)), word);
+  });
+
+  it('refuses a store written with another key and changes nothing', async () => {
+    const { store: s, file } = await store();
+    s.addPrompt({ provider: 'codex', sessionRef: REF_A, at: ago(1), text: 'x', truncated: false });
+    s.close();
+    const before = readFileSync(file);
+    assert.equal(await openPersonalStore(file, randomBytes(32), LIMITS), undefined);
+    assert.ok(readFileSync(file).equals(before));
+  });
+
+  it('pairs turns: in order, by provider turn key when a response arrives first, and without keys', async () => {
+    const { store: s } = await store();
+    // Codex, response before prompt, same turn key.
+    assert.equal(s.addResponse({ provider: 'codex', sessionRef: REF_A, turnKey: 't-1', at: ago(2), text: 'answer one', truncated: false }), 'stored');
+    assert.equal(s.addPrompt({ provider: 'codex', sessionRef: REF_A, turnKey: 't-1', at: ago(3), text: 'question one', truncated: false }), 'stored');
+    assert.equal(s.addPrompt({ provider: 'codex', sessionRef: REF_A, turnKey: 't-1', at: ago(3), text: 'question one', truncated: false }), 'duplicate');
+    assert.equal(s.addResponse({ provider: 'codex', sessionRef: REF_A, turnKey: 't-2', at: ago(1), text: null, truncated: false }), 'stored');
+    const a = s.conversation(REF_A)?.turns ?? [];
+    assert.deepEqual(a.map((t) => [t.prompt, t.response, t.response_status]), [['question one', 'answer one', 'final'], [null, null, 'none']]);
+    // Without keys: a response before its prompt waits in a turn that the prompt then fills.
+    s.addResponse({ provider: 'claude-code', sessionRef: REF_B, at: ago(5), text: 'early answer', truncated: false });
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_B, at: ago(6), text: 'late prompt', truncated: false });
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_B, at: ago(4), text: 'second', truncated: false });
+    assert.equal(s.addResponse({ provider: 'claude-code', sessionRef: REF_B, at: ago(3), text: 'second answer', truncated: false }), 'stored');
+    assert.equal(s.addResponse({ provider: 'claude-code', sessionRef: REF_B, at: ago(3), text: 'second answer', truncated: false }), 'duplicate');
+    const b = s.conversation(REF_B)?.turns ?? [];
+    assert.deepEqual(b.map((t) => [t.prompt, t.response]), [['late prompt', 'early answer'], ['second', 'second answer']]);
+  });
+
+  it('counts activity categories on the open turn only', async () => {
+    const { store: s } = await store();
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(3), text: 'go', truncated: false });
+    s.addActivity(REF_A, 'edit');
+    s.addActivity(REF_A, 'edit');
+    s.addActivity(REF_A, 'command');
+    s.addResponse({ provider: 'claude-code', sessionRef: REF_A, at: ago(2), text: 'done', truncated: false });
+    s.addActivity(REF_A, 'read'); // after the turn ended: not counted
+    assert.deepEqual(s.conversation(REF_A)?.turns[0]?.activity, { edit: 2, command: 1 });
+  });
+
+  it('searches whole words, case- and accent-form-insensitively, and returns snippets', async () => {
+    const { store: s } = await store();
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(3), text: 'Fix the Billing rounding', truncated: false });
+    s.addResponse({ provider: 'claude-code', sessionRef: REF_A, at: ago(2), text: 'Rounded half up.', truncated: false });
+    assert.deepEqual(s.search('billing').map((h) => [h.kind, h.snippet]), [['prompt', 'Fix the Billing rounding']]);
+    assert.equal(s.search('rounded half').length, 1);
+    assert.equal(s.search('bill').length, 0); // whole words only
+    assert.equal(s.search('"; DROP TABLE turns; --').length, 0);
+  });
+
+  it('deletes a conversation completely, including its search entries, and everything on request', async () => {
+    const { store: s, file } = await store();
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(3), text: 'alpha keepme', truncated: false });
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_B, at: ago(3), text: 'beta removeme', truncated: false });
+    assert.equal(s.deleteConversation(REF_B), true);
+    assert.equal(s.search('removeme').length, 0);
+    assert.equal(s.search('keepme').length, 1);
+    assert.equal(s.conversation(REF_B), undefined);
+    s.deleteAll();
+    assert.deepEqual([s.stats().conversations, s.stats().turns, s.search('keepme').length], [0, 0, 0]);
+    s.close();
+    assert.ok(statSync(file).size < 64 * 1024);
+  });
+
+  it('applies retention by last activity and the size cap, oldest first, keeping the newest', async () => {
+    const { store: s } = await store(undefined, undefined, { retentionDays: 30, maxBytes: 300 * 1024 });
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: new Date(Date.now() - 31 * 86_400_000).toISOString(), text: 'old', truncated: false });
+    s.addPrompt({ provider: 'claude-code', sessionRef: REF_B, at: ago(1), text: 'new', truncated: false });
+    assert.equal(s.purge(), 1);
+    assert.deepEqual(s.conversations().map((c) => c.session_ref), [REF_B]);
+    for (let i = 0; i < 6; i += 1) {
+      s.addPrompt({ provider: 'codex', sessionRef: `${i}`.repeat(64), at: ago(100 - i), text: randomBytes(60 * 1024).toString('base64'), truncated: false });
+    }
+    s.purge();
+    assert.ok(s.stats().bytes <= 300 * 1024, String(s.stats().bytes));
+    assert.ok(s.conversations().length >= 1);
+    assert.equal(s.conversations().some((c) => c.session_ref === REF_B), true, 'newest kept');
+  });
+});
+
+describe('personal settings', () => {
+  it('is off by default and accepts only a complete, valid settings file', () => {
+    const root = fresh();
+    assert.deepEqual(readPersonalSettings(root), DEFAULT_SETTINGS);
+    spawnSync(process.execPath, ['-e', `require('fs').mkdirSync(${JSON.stringify(join(root, 'personal'))}, { recursive: true })`]);
+    const write = (text: string) => writeAtomically(join(root, 'personal'), 'settings.json', text);
+    write(serializeSettings({ enabled: true, retentionDays: 7, maxMegabytes: 50 }));
+    assert.deepEqual(readPersonalSettings(root), { enabled: true, retentionDays: 7, maxMegabytes: 50 });
+    write('{"settings_version":1,"enabled":"yes","retention_days":7,"max_megabytes":50}');
+    assert.equal(readPersonalSettings(root), undefined);
+    write('{"settings_version":1,"enabled":true,"retention_days":7,"max_megabytes":50,"extra":1}');
+    assert.equal(readPersonalSettings(root), undefined);
+  });
+
+  it('cuts text on a character boundary', () => {
+    const text = `${'a'.repeat(MAX_TEXT_BYTES - 1)}é and more`;
+    const cut = truncateUtf8(text);
+    assert.equal(cut.truncated, true);
+    assert.equal(cut.text, 'a'.repeat(MAX_TEXT_BYTES - 1));
+    assert.deepEqual(truncateUtf8('short'), { text: 'short', truncated: false });
+  });
+});
+
+/** Runs the real hook as the agent would. */
+function hook(root: string, input: Record<string, unknown>, codex = false): Promise<{ code: number | null; out: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(process.execPath, [HOOK, '--root', root, ...(codex ? ['--provider', 'codex'] : [])], { stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
+    let out = '';
+    child.stdout.on('data', (chunk: Buffer) => (out += chunk.toString()));
+    child.stderr.on('data', (chunk: Buffer) => (out += chunk.toString()));
+    child.on('close', (code) => resolve({ code, out }));
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
+const say: string[] = [];
+const io = { env: process.env, say: (line: string) => say.push(line), version: () => undefined, ask: async () => false };
+
+async function reporterWithPersonal(enabled: boolean): Promise<{ root: string; reporter: Reporter }> {
+  const root = fresh();
+  if (enabled) assert.equal(await run(['personal', 'on', '--yes', '--root', root], io), 0);
+  const started = await startReporter({ root, personalKeyProtector: fakeProtector });
+  assert.ok(started.ok);
+  reporters.push(started.reporter);
+  for (let i = 0; i < 40 && enabled; i += 1) {
+    const answer = await requestPersonal('status', { root });
+    if (answer.ok && answer.status['open'] === true) break;
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  return { root, reporter: started.reporter };
+}
+
+function queued(root: string) {
+  const opened = openEventQueue({ root });
+  assert.ok(opened.ok);
+  const read = opened.queue.readBatch(1000);
+  assert.ok(read.ok);
+  return read.events;
+}
+
+function get(link: string, path: string, headers: Record<string, string> = {}, method = 'GET'): Promise<{ status: number; body: string; headers: Record<string, unknown> }> {
+  const url = new URL(link);
+  return new Promise((resolve, reject) => {
+    const req = request({ host: '127.0.0.1', port: url.port, path, method, headers }, (res) => {
+      let body = '';
+      res.on('data', (chunk: Buffer) => (body += chunk.toString()));
+      res.on('end', () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+}
+
+describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
+  const SECRET_PROMPT = 'Rotate key ghp_PERSONALSECRET123 for the payments service';
+  const ANSWER = 'Rotated; the payments service restarted.';
+
+  it('off by default: hooks hand over no text, Level 1 events arrive as before', async () => {
+    const { root } = await reporterWithPersonal(false);
+    const session = randomUUID();
+    assert.deepEqual(await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: SECRET_PROMPT }), { code: 0, out: '' });
+    assert.equal(queued(root).length, 1);
+    assertExcludes(queued(root), [SECRET_PROMPT, 'PERSONALSECRET']);
+    assert.equal(existsSync(join(root, 'personal')), false);
+    const refused = await sendContent({ hookEventName: 'UserPromptSubmit', sessionId: session, at: new Date().toISOString(), text: 'x', truncated: false }, { root });
+    assert.deepEqual(refused, { ok: false, code: 'unavailable' });
+  });
+
+  it('on: the exact prompt and final message are stored locally; the queue, counters and diagnostics never hold them', async () => {
+    const { root } = await reporterWithPersonal(true);
+    const session = randomUUID();
+    assert.deepEqual(await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt_id: 'p-1', prompt: SECRET_PROMPT }), { code: 0, out: '' });
+    assert.deepEqual(await hook(root, { hook_event_name: 'PreToolUse', session_id: session, tool_name: 'Edit', tool_input: { file_path: 'x' } }), { code: 0, out: '' });
+    assert.deepEqual(await hook(root, { hook_event_name: 'Stop', session_id: session, prompt_id: 'p-1', last_assistant_message: ANSWER }), { code: 0, out: '' });
+    const codexSession = randomUUID();
+    assert.deepEqual(await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: codexSession, turn_id: 't-9', prompt: 'codex prompt' }, true), { code: 0, out: '' });
+    assert.deepEqual(await hook(root, { hook_event_name: 'Stop', session_id: codexSession, turn_id: 't-9', last_assistant_message: null }, true), { code: 0, out: '' });
+
+    const events = queued(root);
+    assert.equal(events.length, 5);
+    assertExcludes(events, [SECRET_PROMPT, 'PERSONALSECRET', ANSWER, 'codex prompt', 'p-1', 't-9']);
+    for (const name of readdirSync(join(root, 'reporter'))) {
+      assertExcludes(readFileSync(join(root, 'reporter', name), 'latin1'), ['PERSONALSECRET', 'payments']);
+    }
+    const history = readFileSync(join(root, 'personal', 'history.db'));
+    assert.ok(!history.includes(Buffer.from('PERSONALSECRET')) && !history.includes(Buffer.from('payments')));
+
+    const link = (JSON.parse(readFileSync(join(root, 'personal', 'viewer.json'), 'utf8')) as { link: string }).link;
+    const token = link.split('#')[1] as string;
+    const auth = { Authorization: `Bearer ${token}` };
+    const list = JSON.parse((await get(link, '/api/conversations', auth)).body) as { conversations: { session_ref: string; provider: string }[] };
+    assert.equal(list.conversations.length, 2);
+    const claude = list.conversations.find((c) => c.provider === 'claude-code');
+    const detail = JSON.parse((await get(link, `/api/conversations/${claude?.session_ref}`, auth)).body) as { turns: { prompt: string; response: string; turn_key: string; activity: Record<string, number> }[] };
+    assert.deepEqual(detail.turns.map((t) => [t.prompt, t.response, t.turn_key, t.activity]), [[SECRET_PROMPT, ANSWER, 'p-1', { edit: 1 }]]);
+    assert.equal(claude?.session_ref, events[0]?.session_ref, 'same pseudonym as the Level 1 timeline');
+  });
+
+  it('the viewer refuses requests without the token, from another host or origin, and sends no CORS headers', async () => {
+    const { root } = await reporterWithPersonal(true);
+    const link = (JSON.parse(readFileSync(join(root, 'personal', 'viewer.json'), 'utf8')) as { link: string }).link;
+    const token = link.split('#')[1] as string;
+    const host = new URL(link).host;
+    assert.equal((await get(link, '/api/conversations')).status, 401);
+    assert.equal((await get(link, '/api/conversations', { Authorization: `Bearer ${'0'.repeat(64)}` })).status, 401);
+    assert.equal((await get(link, '/api/conversations', { Authorization: `Bearer ${token}`, Host: 'evil.example:80' })).status, 421);
+    assert.equal((await get(link, '/api/conversations', { Authorization: `Bearer ${token}`, 'X-Confirm': 'delete-all' }, 'DELETE')).status, 403);
+    assert.equal((await get(link, '/api/conversations', { Authorization: `Bearer ${token}`, 'X-Confirm': 'delete-all', Origin: 'http://evil.example' }, 'DELETE')).status, 403);
+    assert.equal((await get(link, '/api/conversations', { Authorization: `Bearer ${token}`, 'X-Confirm': 'delete-all', Origin: `http://${host}` }, 'DELETE')).status, 200);
+    const page = await get(link, '/');
+    assert.equal(page.status, 200);
+    assert.match(String(page.headers['content-security-policy']), /default-src 'none'; script-src 'self'/);
+    assert.equal(page.headers['access-control-allow-origin'], undefined);
+    assert.ok(!page.body.includes(token));
+  });
+
+  it('turning it off stops collection at once; delete --all removes the history and its key', async () => {
+    const { root } = await reporterWithPersonal(true);
+    await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: randomUUID(), prompt: 'before off' });
+    assert.equal(await run(['personal', 'off', '--root', root], io), 0);
+    assert.equal((await requestPersonal('status', { root })).ok, true);
+    const session = randomUUID();
+    await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: 'after off' });
+    assert.equal(existsSync(join(root, 'personal', 'viewer.json')), false);
+    say.length = 0;
+    assert.equal(await run(['personal', 'delete', '--all', '--root', root], io), 0);
+    assert.ok(existsSync(join(root, 'personal', 'history.db')), 'nothing deleted without --yes');
+    assert.equal(await run(['personal', 'delete', '--all', '--yes', '--root', root], io), 0);
+    assert.deepEqual(['history.db', 'key.dpapi'].filter((name) => existsSync(join(root, 'personal', name))), []);
+  });
+
+  it('"personal on" without --yes discloses and changes nothing', async () => {
+    const root = fresh();
+    say.length = 0;
+    assert.equal(await run(['personal', 'on', '--root', root], io), 0);
+    assert.equal(existsSync(join(root, 'personal')), false);
+    assert.ok(say.some((line) => line.includes('exact text of every prompt')));
+    assert.equal(await run(['personal', 'on', '--retention-days', '0', '--yes', '--root', root], io), 2);
+  });
+
+  it('protects the key with Windows DPAPI for this user', async () => {
+    const directory = fresh();
+    spawnSync(process.execPath, ['-e', `require('fs').mkdirSync(${JSON.stringify(directory)}, { recursive: true })`]);
+    const write = (name: string, content: string) => writeAtomically(directory, name, content);
+    const key = await loadOrCreatePersonalKey(directory, dpapiProtector, write);
+    assert.equal(key?.length, 32);
+    const file = readFileSync(join(directory, 'key.dpapi'), 'utf8');
+    assert.ok(!file.includes((key as Buffer).toString('base64')));
+    assert.ok((await loadOrCreatePersonalKey(directory, dpapiProtector, write))?.equals(key as Buffer));
+  });
+});

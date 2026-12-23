@@ -7,6 +7,7 @@
  *   node reporter/dist/src/a2a.js start | stop | status [--project <folder>]
  *   node reporter/dist/src/a2a.js label  <folder> (--name <label> [--branch] | --remove) [--yes]
  *   node reporter/dist/src/a2a.js remove [--project <folder>] [--delete-data] [--yes]
+ *   node reporter/dist/src/a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open | delete --all [--yes]
  *
  * - `setup`, `hooks`, `label` and `remove` change nothing without `--yes`: they say what they would do. The scope is always
  *   named: `--user` (every session of this user) or `--project` (sessions working in that folder).
@@ -17,6 +18,8 @@
  * - `remove` takes away the hooks (user settings, and the named project's), the start-up script and the running
  *   reporter. The session key, queue and credential stay unless `--delete-data` is given. The server keeps the device
  *   until it is revoked in the dashboard.
+ * - `personal` turns personal history on or off (Level 2, D-053): exact prompts and final messages, encrypted on this
+ *   computer, never sent to the server. `open` prints the link to the local viewer.
  * Every command takes `--root <absolute path>` (default `%USERPROFILE%\.a2a`). Never prints secrets or file contents.
  */
 
@@ -34,7 +37,19 @@ import { REPORTER_DIRECTORY_NAME, SECRET_FILE_NAME } from './ipc.js';
 import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME, protectionFor } from './key-store.js';
 import { isNetworkPath, LABELS_FILE_NAME, MAX_LABELS, normalizeFolder, readLabels, samePath, serializeLabels } from './labels.js';
 import { loadOrCreateReporterId, openReporterDirectory, REPORTER_ID_FILE_NAME, writeAtomically } from './reporter.js';
-import { requestStatus, requestStop } from './reporter-client.js';
+import { requestPersonal, requestStatus, requestStop } from './reporter-client.js';
+import {
+  DEFAULT_SETTINGS,
+  HISTORY_FILE_NAME,
+  isMaxMegabytes,
+  isRetentionDays,
+  PERSONAL_DIRECTORY_NAME,
+  PERSONAL_KEY_FILE_NAME,
+  readPersonalSettings,
+  serializeSettings,
+  SETTINGS_FILE_NAME,
+  VIEWER_FILE_NAME,
+} from './personal-settings.js';
 import { isRepositoryLabel } from './validate.js';
 
 const HOOK = fileURLToPath(new URL('./hook.js', import.meta.url));
@@ -49,7 +64,8 @@ const USAGE = `usage:
   a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
   a2a.js start | stop | status [--project <folder>]
   a2a.js label <folder> (--name <label> [--branch] | --remove) [--yes]
-  a2a.js remove [--project <folder>] [--delete-data] [--yes]`;
+  a2a.js remove [--project <folder>] [--delete-data] [--yes]
+  a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open | delete --all [--yes]`;
 
 export interface Io {
   readonly env: NodeJS.ProcessEnv;
@@ -61,7 +77,7 @@ export interface Io {
 
 class UsageError extends Error {}
 
-const VALUES: readonly string[] = ['--project', '--label', '--ca', '--root', '--name'];
+const VALUES: readonly string[] = ['--project', '--label', '--ca', '--root', '--name', '--retention-days', '--max-mb'];
 /** Each command's flags, besides `--root`. */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   setup: ['--claude', '--codex', '--user', '--project', '--label', '--ca', '--keep-queued', '--discard-queued', '--autostart', '--yes'],
@@ -71,6 +87,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   status: ['--project'],
   label: ['--name', '--branch', '--remove', '--yes'],
   remove: ['--project', '--delete-data', '--yes'],
+  personal: ['--retention-days', '--max-mb', '--all', '--yes'],
 };
 type Flags = ReadonlyMap<string, string>;
 
@@ -376,7 +393,7 @@ async function remove(io: Io, root: string, flags: Flags): Promise<number> {
   if (write) io.say(`Reporter: ${await stopReporterProcess(root)}`);
   else if (await isRunning(root)) io.say('Would stop the reporter');
   // Exactly the folders the reporter creates: the data folder can hold others (the local development stack's).
-  const data = [KEY_DIRECTORY_NAME, QUEUE_DIRECTORY, REPORTER_DIRECTORY_NAME].map((name) => join(root, name)).filter((path) => existsSync(path));
+  const data = [KEY_DIRECTORY_NAME, QUEUE_DIRECTORY, REPORTER_DIRECTORY_NAME, PERSONAL_DIRECTORY_NAME].map((name) => join(root, name)).filter((path) => existsSync(path));
   if (data.length > 0) {
     if (!flags.has('--delete-data')) io.say(`Kept in ${root}: session key, credential, folder labels and events not sent yet. Delete them with --delete-data.`);
     else if (failed) io.say('Data was not deleted because some hooks could not be removed.');
@@ -405,6 +422,117 @@ function hooks(io: Io, root: string, words: readonly string[], flags: Flags): nu
   return 0;
 }
 
+const DISCLOSURE = [
+  'Personal history keeps, on this computer only:',
+  '  - the exact text of every prompt you send to Claude Code or Codex (hooks installed by A2A),',
+  "  - each turn's final agent message (not tool output, not intermediate messages),",
+  '  - when they happened, and which Level 1 activity categories the turn used.',
+  'Prompts can contain secrets you paste: they are kept exactly as written, encrypted with a key only this Windows',
+  'account can unlock, and never sent to the A2A server or your team. A2A does not mask secrets.',
+];
+
+const PROBLEM: Readonly<Record<string, string>> = {
+  settings_invalid: 'the settings file is unreadable; turn it on again',
+  folder_insecure: 'the personal folder is accessible to others; nothing was opened',
+  key_unavailable: 'the encryption key could not be created or unlocked (Windows DPAPI)',
+  store_unavailable: 'the history file could not be opened (another key, or damaged)',
+  viewer_unavailable: 'the local viewer could not start',
+};
+
+async function personal(io: Io, root: string, words: readonly string[], flags: Flags): Promise<number> {
+  const [action, ...extra] = words;
+  if (action === undefined || extra.length > 0) throw new UsageError(USAGE);
+  const directory = join(root, PERSONAL_DIRECTORY_NAME);
+  const settings = readPersonalSettings(root) ?? DEFAULT_SETTINGS;
+  const reload = async (): Promise<Readonly<Record<string, unknown>> | undefined> => {
+    if (!(await requestPersonal('reload', { root, timeoutMs: 5_000 })).ok) return undefined;
+    // Opening unlocks the key through Windows, which can take a few seconds.
+    for (const deadline = Date.now() + 20_000; Date.now() < deadline; await sleep(250)) {
+      const answer = await requestPersonal('status', { root });
+      if (!answer.ok) return undefined;
+      const { enabled, open, problem } = answer.status;
+      if (problem !== undefined || open === enabled) return answer.status;
+    }
+    return undefined;
+  };
+  const sayStatus = (status: Readonly<Record<string, unknown>> | undefined) => {
+    if (status === undefined) {
+      io.say('Reporter: not running. The setting applies when it starts ("a2a.js start").');
+      return;
+    }
+    const problem = typeof status['problem'] === 'string' ? PROBLEM[status['problem']] : undefined;
+    if (problem !== undefined) io.say(`Personal history is on but not recording: ${problem}.`);
+    else if (status['open'] === true) io.say(`Recording. ${String(status['conversations'])} conversations, ${String(status['turns'])} turns, ${(Number(status['bytes']) / 1048576).toFixed(1)} MB.`);
+    else io.say('Not recording.');
+  };
+
+  if (action === 'on' || action === 'off') {
+    const days = flags.get('--retention-days');
+    const megabytes = flags.get('--max-mb');
+    const next = {
+      enabled: action === 'on',
+      retentionDays: days === undefined ? settings.retentionDays : Number(days),
+      maxMegabytes: megabytes === undefined ? settings.maxMegabytes : Number(megabytes),
+    };
+    if (!isRetentionDays(next.retentionDays)) throw new UsageError('--retention-days must be a whole number from 1 to 3650');
+    if (!isMaxMegabytes(next.maxMegabytes)) throw new UsageError('--max-mb must be a whole number from 10 to 10000');
+    if (action === 'on' && !flags.has('--yes')) {
+      for (const line of DISCLOSURE) io.say(line);
+      io.say(`Would keep it for ${next.retentionDays} days, at most ${next.maxMegabytes} MB, in ${directory}`);
+      io.say(NOTHING_CHANGED);
+      return 0;
+    }
+    if (action === 'off' && !existsSync(directory)) {
+      io.say('Personal history is off.');
+      return 0;
+    }
+    const protection = protectionFor(process.platform);
+    if (protection === undefined) throw new Error('personal history needs Windows');
+    if (!openReporterDirectory(root, directory, protection)) throw new Error('the personal folder could not be created for this user only');
+    if (!writeAtomically(directory, SETTINGS_FILE_NAME, serializeSettings(next))) throw new Error('the settings could not be saved');
+    io.say(action === 'on' ? `Personal history is on: kept ${next.retentionDays} days, at most ${next.maxMegabytes} MB, on this computer only.` : 'Personal history is off. What was recorded stays until you delete it ("a2a.js personal delete --all").');
+    sayStatus(await reload());
+    return 0;
+  }
+  if (action === 'status') {
+    io.say(`Personal history: ${settings.enabled ? 'on' : 'off'} (kept ${settings.retentionDays} days, at most ${settings.maxMegabytes} MB)`);
+    const answer = await requestPersonal('status', { root });
+    sayStatus(answer.ok ? answer.status : undefined);
+    return 0;
+  }
+  if (action === 'open') {
+    let link: unknown;
+    try {
+      link = (JSON.parse(readFileSync(join(directory, VIEWER_FILE_NAME), 'utf8')) as Record<string, unknown>)['link'];
+    } catch {
+      link = undefined;
+    }
+    if (typeof link !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/#[0-9a-f]{64}$/.test(link) || !(await isRunning(root))) {
+      io.say('The viewer is not running: personal history must be on and the reporter running ("a2a.js personal status").');
+      return 1;
+    }
+    io.say(`Open this link in your browser (it works only on this computer, until the reporter restarts):\n  ${link}`);
+    return 0;
+  }
+  if (action === 'delete') {
+    if (!flags.has('--all')) throw new UsageError(USAGE);
+    const files = [HISTORY_FILE_NAME, `${HISTORY_FILE_NAME}-journal`, PERSONAL_KEY_FILE_NAME].map((name) => join(directory, name)).filter((path) => existsSync(path));
+    if (!flags.has('--yes')) {
+      io.say(`Would delete all personal history on this computer for good${files.length === 0 ? ' (there is none)' : ''}.`);
+      io.say(NOTHING_CHANGED);
+      return 0;
+    }
+    const answer = await requestPersonal('delete_all', { root, timeoutMs: 30_000 });
+    if (answer.ok) io.say('Deleted all personal history on this computer.');
+    else if (answer.code === 'unavailable') {
+      for (const path of files) rmSync(path, { force: true });
+      io.say('Deleted all personal history on this computer, and its key.');
+    } else throw new Error(`the reporter could not delete it (${answer.code})`);
+    return 0;
+  }
+  throw new UsageError(USAGE);
+}
+
 export async function run(args: readonly string[], io: Io): Promise<number> {
   try {
     const [command, ...rest] = args;
@@ -417,6 +545,7 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
     if (command === 'setup') return await setup(io, root, words, flags);
     if (command === 'hooks') return hooks(io, root, words, flags);
     if (command === 'label') return label(io, root, words, flags);
+    if (command === 'personal') return await personal(io, root, words, flags);
     if (words.length > 0) throw new UsageError(USAGE);
     if (command === 'status') return await status(io, root, flags.get('--project'));
     if (command === 'remove') return await remove(io, root, flags);
