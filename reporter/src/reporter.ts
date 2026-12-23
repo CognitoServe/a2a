@@ -74,6 +74,8 @@ import {
 import { scanAgents, startDiscovery } from './discovery.js';
 import { createExitTracker, readClaudeRegistry } from './process-exit.js';
 import { createIntegrationWatch } from './integrations.js';
+import { createNotifier, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, type HistoryEntry, type Notifier } from './notify.js';
+import { VIEWER_PORT } from './personal-viewer.js';
 import { deriveSessionRef } from './session-ref.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 import { ACTIVITY_EVENT_TYPES } from './event.js';
@@ -252,6 +254,28 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     let sender: Sender | undefined;
     // Sessions whose agent process exits without reporting an end (D-051); with discovery only.
     const exits = options.discoverAgents === true ? createExitTracker() : undefined;
+    // Desktop notifications (D-062): off until the person turns them on; settings re-read at each notification.
+    const notifier = createNotifier({
+      settings: () => readNotifySettings(root),
+      linkFor: (sessionRef) => (personal.isOpen() && sessionRef !== null ? `http://127.0.0.1:${VIEWER_PORT}/#session=${sessionRef}` : personal.isOpen() ? `http://127.0.0.1:${VIEWER_PORT}/` : undefined),
+      history: {
+        read: () => {
+          try {
+            const parsed: unknown = JSON.parse(readFileSync(join(root, NOTIFY_HISTORY_FILE), 'utf8'));
+            return Array.isArray(parsed) ? (parsed as HistoryEntry[]) : [];
+          } catch {
+            return [];
+          }
+        },
+        write: (entries) => void writeAtomically(root, NOTIFY_HISTORY_FILE, `${JSON.stringify(entries)}\n`),
+      },
+    });
+    const notifyTimer = setInterval(() => {
+      notifier.tick();
+      const stats = sender?.stats();
+      if (stats !== undefined) notifier.delivery(stats.consecutive_failures, true);
+    }, 60_000);
+    notifyTimer.unref();
     // Personal history (Level 2): opened below only if the person turned it on.
     const lastEvents: Partial<Record<'claude-code' | 'codex', number>> = readLastEvents(directory);
     const personal = createPersonalController({
@@ -260,6 +284,14 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       protector: options.personalKeyProtector ?? dpapiProtector,
       write: writeAtomically,
       lastEvents: () => readLastEvents(directory),
+      notifications: {
+        read: () => readNotifySettings(root),
+        save: (value) => {
+          const parsed = parseNotifySettings(value);
+          return parsed !== undefined && writeAtomically(root, NOTIFY_FILE, `${JSON.stringify(parsed, null, 2)}\n`);
+        },
+        history: () => notifier.history(),
+      },
       // Usage telemetry names provider session IDs; the same key as the hooks gives the same conversation (D-061).
       sessionRef: (provider, sessionId) => {
         const derived = deriveSessionRef(keyResult.key, provider, sessionId);
@@ -279,6 +311,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     });
     service = createService({
       personal,
+      notifier,
       key: keyResult.key,
       queue: queueResult.queue,
       secret,
@@ -410,6 +443,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     let closing: Promise<void> | undefined;
     const close = () => {
       closing ??= (async () => {
+        clearInterval(notifyTimer);
         discovery?.stop();
         integrations?.stop();
         await credentials?.stop();
@@ -529,6 +563,8 @@ interface ServiceOptions {
   readonly onStop?: (() => void) | undefined;
   /** Personal history (Level 2); content requests are refused while it is not open. */
   readonly personal?: PersonalController | undefined;
+  /** Desktop notifications (D-062); fed each stored event after the hook has its answer. */
+  readonly notifier?: Notifier | undefined;
 }
 
 function createService(options: ServiceOptions) {
@@ -754,6 +790,10 @@ function createService(options: ServiceOptions) {
         options.onEnqueued();
       }
       // After the hook has its answer (review F-2): the timeline write never delays it.
+      if (!stored.duplicate) {
+        const { session_ref: sessionRef, event_type: type, repository: project } = event.event;
+        options.notifier?.event({ provider: request['provider'] === 'codex' ? 'codex' : 'claude-code', sessionRef, type, project });
+      }
       if (!stored.duplicate && options.personal?.isOpen() === true) {
         const { session_ref: sessionRef, observed_at: at, event_type: type, repository: project } = event.event;
         options.personal.event({ provider: request['provider'] === 'codex' ? 'codex' : 'claude-code', sessionRef, at, type, ...(activity === undefined ? {} : { activity }), ...(project === undefined ? {} : { project }) });

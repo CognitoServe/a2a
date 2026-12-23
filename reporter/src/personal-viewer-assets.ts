@@ -15,7 +15,7 @@ const INDEX = `<!doctype html>
 <body>
 <header>
   <div><span class="dot"></span><strong>A2A</strong> <span class="muted">Personal history</span> <a id="dash" class="back small" hidden>← Team dashboard</a></div>
-  <div class="right"><button id="usage" type="button">Usage</button><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button><span id="status" class="muted small"></span></div>
+  <div class="right"><button id="usage" type="button">Usage</button><button id="notify" type="button">Notifications</button><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button><span id="status" class="muted small"></span></div>
 </header>
 <div class="notice"><span>Only on this computer. Your exact prompts, each turn's final agent message and the activity A2A observed; encrypted at rest, never sent to the A2A server or your team.</span> <span id="arrivals"></span></div>
 <main>
@@ -39,7 +39,8 @@ const USAGE_CSS = `.usage .cards{display:grid;grid-template-columns:repeat(auto-
 .chart{width:100%;height:auto;max-height:200px}.chart .axis{fill:var(--muted);font-size:10px}
 .utable{width:100%;border-collapse:collapse;font-size:12px}.utable th{color:var(--muted);text-align:left;font-weight:500;border-bottom:1px solid var(--line);padding:4px 6px}
 .utable td{border-bottom:1px solid var(--line);padding:5px 6px}.utable tr.click{cursor:pointer}.utable tr.click:hover{background:rgba(34,211,238,.06)}
-#usage{margin-right:10px}`;
+#usage,#notify{margin-right:10px}.opts{display:grid;gap:4px;margin-bottom:8px}.opt{display:flex;gap:8px;align-items:center;margin:4px 0}
+.opt input[type=checkbox]{margin:0}.num{margin:0;width:90px;padding:4px 6px}`;
 
 const CSS = `:root{color-scheme:dark;--bg:#070b16;--panel:#0d1424;--line:#1c2740;--text:#d6deeb;--muted:#7d8aa5;--cyan:#22d3ee;--amber:#fbbf24;--red:#f87171;--green:#34d399}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,Segoe UI,sans-serif}
@@ -400,6 +401,41 @@ const JS = `'use strict';
     sec('Plan limits', el('p', null, 'Unavailable. Neither agent reports subscription limits in its telemetry, and A2A does not guess them from token counts. Claude Code shows its 5-hour and weekly limits only to its own status line.'));
   }
   $('usage').onclick = () => usageView().catch(fail);
+  // ---------- notifications (D-062)
+  const KIND_LABEL = { approval: 'Waiting for approval (observed)', finished: 'Finished its turn, waiting for you (observed)', failure: 'Turn failed, or 3 tool failures in a row (observed)', stalled: 'No activity for a while (inferred)', server_lost: 'Cannot reach the A2A server (inferred after 3 failed tries)', server_back: 'Server reachable again (observed)' };
+  async function notificationsView() {
+    selected = null; mark();
+    const d = $('detail'); const data = await api('/api/notifications'); const s = data.settings;
+    const box = el('div', 'usage'); d.replaceChildren(box);
+    const head = el('div', 'bar'); head.append(el('h1', null, 'Notifications')); box.append(head);
+    box.append(el('p', 'muted small', 'Windows notifications about your agents. They never show conversation text: only the agent, what happened and the repository label you chose. Clicking one opens this history when it is unlocked in your browser.'));
+    const form = el('section', 'task');
+    const check = (label, value) => { const l = el('label', 'opt'); const c = el('input'); c.type = 'checkbox'; c.checked = value; l.append(c, el('span', null, label)); return [l, c]; };
+    const [onL, onC] = check('Notifications on', s.enabled);
+    form.append(el('h2', null, 'Settings'), onL);
+    const kinds = {}; const kb = el('div', 'opts'); for (const k of Object.keys(KIND_LABEL)) { const [l, c] = check(KIND_LABEL[k], s.kinds[k]); kinds[k] = c; kb.append(l); }
+    const provs = {}; const pb = el('div', 'opts'); for (const p of ['claude-code', 'codex']) { const [l, c] = check(NAME[p], s.providers[p]); provs[p] = c; pb.append(l); }
+    const num = (label, value, min, max) => { const l = el('label', 'opt'); const i = el('input'); i.type = 'number'; i.min = String(min); i.max = String(max); i.value = String(value); i.className = 'num'; l.append(el('span', null, label), i); return [l, i]; };
+    const [cdL, cd] = num('Same notification for a session at most every (minutes)', s.cooldown_minutes, 0, 1440);
+    const [stL, st] = num('"No activity" after (minutes)', s.stall_minutes, 2, 1440);
+    const time = (value) => { const i = el('input'); i.type = 'time'; i.value = value || ''; i.className = 'num'; return i; };
+    const qf = time(s.quiet && s.quiet.from); const qt = time(s.quiet && s.quiet.to);
+    const ql = el('label', 'opt'); ql.append(el('span', null, 'Quiet hours (kept in the history, not shown), from'), qf, el('span', null, 'to'), qt);
+    const save = el('button', null, 'Save'); save.type = 'button'; const note = el('span', 'muted small');
+    save.onclick = async () => {
+      const body = { enabled: onC.checked, kinds: Object.fromEntries(Object.entries(kinds).map(([k, c]) => [k, c.checked])), providers: Object.fromEntries(Object.entries(provs).map(([k, c]) => [k, c.checked])), cooldown_minutes: Number(cd.value), stall_minutes: Number(st.value), quiet: qf.value && qt.value ? { from: qf.value, to: qt.value } : null };
+      const r = await fetch('/api/notifications', { method: 'PUT', headers: { Authorization: 'Bearer ' + token() }, body: JSON.stringify(body) });
+      note.textContent = r.ok ? 'Saved. The reporter uses it at once.' : 'Not saved: check the numbers (cooldown 0–1440, no activity 2–1440).';
+    };
+    form.append(el('h2', null, 'What to notify'), kb, el('h2', null, 'Agents'), pb, el('h2', null, 'Timing'), cdL, stL, ql, save, note);
+    box.append(form);
+    const hist = el('section', 'task'); hist.append(el('h2', null, 'Recent notifications'));
+    if (!data.history.length) hist.append(el('p', 'muted', 'None yet.'));
+    else hist.append(table(['When', 'Basis', 'Notification', 'Result'], data.history.slice().reverse().map((e) => ({ cells: [when(e.at), e.basis, e.title, e.outcome === 'shown' ? 'shown' : e.outcome === 'quiet_hours' ? 'quiet hours' : 'not shown'], onclick: e.session_ref ? () => { location.hash = 'session=' + e.session_ref; } : undefined }))));
+    box.append(hist);
+  }
+  $('notify').onclick = () => notificationsView().catch(fail);
+
   async function refresh() { await Promise.all([status(), $('search').value.trim() ? Promise.resolve() : list()]); }
   const missing = () => $('detail').replaceChildren(el('p', 'muted', 'This session has no personal history on this computer: it ran on another computer, before recording was on, or it was deleted.'));
   refresh().then(() => (wanted ? open(wanted).catch((e) => (e instanceof Missing ? missing() : fail(e))) : undefined)).catch(fail);

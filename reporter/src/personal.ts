@@ -67,6 +67,8 @@ export interface PersonalOptions {
   readonly dashboardUrl?: () => string | undefined;
   /** The viewer's port; `VIEWER_PORT` by default, 0 for any free port. */
   readonly viewerPort?: number;
+  /** Desktop notification settings and history for the viewer (D-062). */
+  readonly notifications?: import('./personal-viewer.js').NotificationAccess;
   /** The usage receiver's port (D-061); `USAGE_PORT` by default, 0 for any free port, null for none. */
   readonly usagePort?: number | null;
   /** The opaque session reference for a provider session ID, with the same key the hooks use. */
@@ -151,6 +153,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         return current !== undefined && current.enabled && options.write(directory, SETTINGS_FILE_NAME, serializeSettings({ ...current, paused }));
       },
       options.viewerPort,
+      options.notifications,
     );
     if (viewer === undefined || !options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link: viewer.link })}\n`)) {
       await shut();

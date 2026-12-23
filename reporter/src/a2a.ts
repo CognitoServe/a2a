@@ -23,6 +23,7 @@
  * Every command takes `--root <absolute path>` (default `%USERPROFILE%\.a2a`). Never prints secrets or file contents.
  */
 
+import { KINDS, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, showToast, toastXml, type HistoryEntry, type Kind, type NotifySettings } from './notify.js';
 import { claudeUsage, codexUsage } from './usage-config.js';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -66,6 +67,7 @@ const USAGE = `usage:
   a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--user | --project <folder>] [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
     (setup without --claude/--codex connects every agent found here, for this user)
   a2a.js connect [--yes]   (this computer is enrolled: connect every agent found here)
+  a2a.js notify [status | on | off | test | history | set <setting> <value>]   (desktop notifications; settings: quiet HH:MM-HH:MM|none, cooldown <minutes>, stall <minutes>, approval|finished|failure|stalled|server on|off, claude|codex on|off)
   a2a.js usage [status | enable | disable] [--claude] [--codex] [--yes]   (token usage from the agents' own telemetry, kept in personal history)
   a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
   a2a.js hooks <install|uninstall> --codex --managed [--yes]   (administrator; every user of this computer, no /hooks review)
@@ -101,6 +103,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   connect: ['--yes'],
   personal: ['--retention-days', '--max-mb', '--all', '--yes', '--print'],
   usage: ['--claude', '--codex', '--yes'],
+  notify: [],
 };
 type Flags = ReadonlyMap<string, string>;
 
@@ -535,6 +538,68 @@ const PROBLEM: Readonly<Record<string, string>> = {
   viewer_unavailable: 'the local viewer could not start',
 };
 
+/** `notify`: desktop notifications (D-062). Settings live in `<root>/notifications.json`; the reporter re-reads them. */
+async function notify(io: Io, root: string, words: readonly string[]): Promise<number> {
+  const [action = 'status', key, value, ...extra] = words;
+  if (extra.length > 0) throw new UsageError(USAGE);
+  const current = readNotifySettings(root);
+  const save = (next: NotifySettings) => {
+    if (!writeAtomically(root, NOTIFY_FILE, `${JSON.stringify(next, null, 2)}\n`)) throw new Error('could not save the notification settings');
+  };
+  const onOff = (v: string | undefined) => {
+    if (v !== 'on' && v !== 'off') throw new UsageError(USAGE);
+    return v === 'on';
+  };
+  if (action === 'on' || action === 'off') {
+    if (key !== undefined) throw new UsageError(USAGE);
+    save({ ...current, enabled: action === 'on' });
+  } else if (action === 'set') {
+    if (key === undefined || value === undefined) throw new UsageError(USAGE);
+    const kind = key === 'server' ? undefined : (KINDS as readonly string[]).includes(key) ? (key as Kind) : undefined;
+    if (key === 'quiet') {
+      const m = /^(\d\d:\d\d)-(\d\d:\d\d)$/.exec(value);
+      const next = parseNotifySettings({ ...current, quiet: value === 'none' ? null : m === null ? 'bad' : { from: m[1], to: m[2] } });
+      if (next === undefined) throw new UsageError('quiet hours: HH:MM-HH:MM (24-hour, local time) or none');
+      save(next);
+    } else if (key === 'cooldown' || key === 'stall') {
+      const n = Number(value);
+      const next = parseNotifySettings({ ...current, [key === 'cooldown' ? 'cooldown_minutes' : 'stall_minutes']: n });
+      if (next === undefined || next[key === 'cooldown' ? 'cooldown_minutes' : 'stall_minutes'] !== n) throw new UsageError(key === 'cooldown' ? 'cooldown: 0 to 1440 minutes' : 'stall: 2 to 1440 minutes');
+      save(next);
+    } else if (key === 'server') {
+      save({ ...current, kinds: { ...current.kinds, server_lost: onOff(value), server_back: onOff(value) } });
+    } else if (kind !== undefined) {
+      save({ ...current, kinds: { ...current.kinds, [kind]: onOff(value) } });
+    } else if (key === 'claude' || key === 'codex') {
+      save({ ...current, providers: { ...current.providers, [key === 'claude' ? 'claude-code' : 'codex']: onOff(value) } });
+    } else {
+      throw new UsageError(USAGE);
+    }
+  } else if (action === 'test') {
+    io.say((await showToast(toastXml('A2A notifications work', 'This is a test. Notifications never show your conversation text.', undefined))) ? 'A test notification was shown.' : 'Windows did not show the notification (Focus Assist, or notifications for Windows PowerShell may be off).');
+    return 0;
+  } else if (action === 'history') {
+    let entries: HistoryEntry[] = [];
+    try {
+      entries = JSON.parse(readFileSync(join(root, NOTIFY_HISTORY_FILE), 'utf8')) as HistoryEntry[];
+    } catch {
+      entries = [];
+    }
+    if (entries.length === 0) io.say('No notifications yet.');
+    for (const e of entries.slice(-20)) io.say(`${e.at}  ${e.outcome.padEnd(11)} ${e.basis.padEnd(8)} ${e.title}`);
+    return 0;
+  } else if (action !== 'status' || key !== undefined) {
+    throw new UsageError(USAGE);
+  }
+  const s = readNotifySettings(root);
+  const list = (o: Readonly<Record<string, boolean>>) => Object.entries(o).filter(([, v]) => v).map(([k]) => k).join(', ') || 'none';
+  io.say(`Notifications: ${s.enabled ? 'on' : 'off'}`);
+  io.say(`  Agents: ${list(s.providers)}; kinds: ${list(s.kinds)}`);
+  io.say(`  Quiet hours: ${s.quiet === null ? 'none' : `${s.quiet.from}-${s.quiet.to}`}; cooldown ${s.cooldown_minutes} min; "no activity" after ${s.stall_minutes} min`);
+  io.say('  They never show conversation text. The reporter applies changes at once.');
+  return 0;
+}
+
 /** `usage`: shows, or with --yes changes, where Claude Code and Codex send their token usage (D-061). */
 function usage(io: Io, words: readonly string[], flags: Flags): number {
   const action = words[0] ?? 'status';
@@ -675,6 +740,7 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
     if (command === 'label') return label(io, root, words, flags);
     if (command === 'personal') return await personal(io, root, words, flags);
     if (command === 'usage') return usage(io, words, flags);
+    if (command === 'notify') return await notify(io, root, words);
     if (command === 'connect') {
       if (words.length > 0) throw new UsageError(USAGE);
       return await connectAll(io, root, flags);

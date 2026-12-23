@@ -668,6 +668,18 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-062 — Desktop notifications (2026-12-24)
+- **Decision:** the reporter raises Windows toasts from events it already stores (permission request, turn end, turn
+  failure, 3 tool failures in a row) and two inferred conditions (no event for N minutes while a tool runs; 3 failed
+  deliveries to the server), labelled observed or inferred. Off by default; global, per-kind and per-agent switches,
+  quiet hours (kept in the history only), cooldown per kind and session, burst cap, history of 200 entries in
+  `<root>/notifications-history.json`. Text names only the agent, the kind and the repository label (D-040), never
+  conversation content. A click opens the personal viewer's session (no token in the link) or nothing. Settings:
+  `a2a notify …` and the viewer's Notifications panel, in `<root>/notifications.json`.
+- **Not possible:** "reporter disconnected" cannot be announced by a stopped reporter; the dashboard already shows
+  lost contact. "Waiting for input" is the same observation as "finished its turn" (`agent_stop`).
+- **Status:** Accepted (EXP-4.42).
+
 ## D-061 — Token usage from the agents' own telemetry, kept locally (2026-12-24)
 - **Decision:**
   - **Source:** token usage comes from Claude Code's and Codex's documented OpenTelemetry log export to a reporter

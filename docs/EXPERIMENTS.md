@@ -1912,3 +1912,13 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   conflicts) and 1 end-to-end test through the reporter (hook and telemetry join one conversation; re-sent batch kept
   once; nothing while paused).
 - **Store:** schema 3 → 4 in place on the real history (backup first; 7 conversations kept).
+
+## EXP-4.42 — Desktop notifications (2026-12-24)
+- Windows toast through built-in Windows PowerShell 5.1 WinRT (`ToastNotificationManager`, PowerShell's own AppUserModelID; no
+  registration, no dependency); XML passed in an environment variable, never on the command line. `a2a notify test`:
+  PowerShell exited 0 ("shown"); visual confirmation on screen still to be done by the owner (no screen access tonight).
+- 7 tests: strict settings, quiet hours across midnight, cooldown per kind and session, kind and agent switches, stall
+  inferred only while a tool runs without a turn end (once), 3 consecutive tool failures, server lost after 3 failed
+  deliveries and back, burst cap (≤ 4 toasts for 250 events), history cap 200, XML escaping, link allow-list
+  (127.0.0.1 viewer, https dashboard origin). Reporter, personal and notification suites: 65/65.
+- Off by default; not turned on for the owner tonight (it would notify on the owner's own sessions).

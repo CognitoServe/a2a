@@ -44,12 +44,45 @@ export interface Viewer {
   close(): Promise<void>;
 }
 
+/** Desktop notification settings and history (D-062): no conversation content. */
+export interface NotificationAccess {
+  read(): object;
+  /** Validates and saves; false when invalid. */
+  save(value: unknown): boolean;
+  history(): readonly object[];
+}
+
+/** A small JSON request body, or undefined (too large or not JSON). */
+function readJson(request: IncomingMessage, max: number, done: (value: unknown) => void): void {
+  let body = '';
+  let failed = false;
+  request.setEncoding('utf8');
+  request.on('data', (chunk: string) => {
+    body += chunk;
+    if (body.length > max && !failed) {
+      failed = true;
+      done(undefined);
+      request.destroy();
+    }
+  });
+  request.on('end', () => {
+    if (failed) return;
+    try {
+      done(JSON.parse(body) as unknown);
+    } catch {
+      done(undefined);
+    }
+  });
+  request.on('error', () => undefined);
+}
+
 export async function startViewer(
   store: () => PersonalStore | undefined,
   token: string,
   status: () => object,
   setPaused: (paused: boolean) => boolean,
   port = VIEWER_PORT,
+  notifications?: NotificationAccess,
 ): Promise<Viewer | undefined> {
   const expected = Buffer.from(`Bearer ${token}`);
   let origin = '';
@@ -141,6 +174,13 @@ export async function startViewer(
       });
       request.on('error', () => send(response, 400, { error: 'invalid_body' }));
       return;
+    }
+    if (url.pathname === '/api/notifications' && notifications !== undefined) {
+      if (request.method === 'GET') return send(response, 200, { settings: notifications.read(), history: notifications.history().slice(-50) });
+      if (request.method === 'PUT') {
+        readJson(request, 4096, (value) => (value !== undefined && notifications.save(value) ? send(response, 200, { settings: notifications.read() }) : send(response, 400, { error: 'invalid_settings' })));
+        return;
+      }
     }
     if (request.method === 'GET' && url.pathname === '/api/usage') {
       // Recomputed only when usage changed or the minute (and so "today") moved on.

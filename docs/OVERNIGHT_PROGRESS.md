@@ -6,8 +6,8 @@ Resume from **Next action**. Detailed evidence lives in EXPERIMENTS.md and DECIS
 
 | Block | State | Commit | Notes |
 |---|---|---|---|
-| 4 Usage intelligence | implemented; enabling blocked | – | Needs `a2a usage enable --yes` (global agent settings) → owner decision |
-| 5 Notifications | pending | | |
+| 4 Usage intelligence | implemented; enabling blocked | 493cc4e | Needs `a2a usage enable --yes` (global agent settings) → owner decision |
+| 5 Notifications | done (visual check by owner) | see git log | Off by default; `a2a notify on` |
 | 6 Search | pending | | |
 | 7 Activity analytics | pending | | |
 | 8 UX review | pending | | |
@@ -30,4 +30,4 @@ Resume from **Next action**. Detailed evidence lives in EXPERIMENTS.md and DECIS
 
 ## Next action
 
-Block 4: confirm the full reporter suite, then commit.
+Block 6: search, filters, bookmarks.
