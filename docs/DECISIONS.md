@@ -668,6 +668,13 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-055 — Managed Codex hooks for teams (2026-12-23)
+- **Decision:** besides per-user Codex hooks (each person trusts them once), an administrator can install them once per
+  computer as Codex managed hooks, which Codex trusts by policy. Because they run for every user, everything they execute
+  must be administrators-only: the hook program is copied to Program Files, the Codex folder is created locked, and the
+  install refuses otherwise. A2A never writes Codex's own trust state (undocumented).
+- **Status:** Accepted; live behaviour with Codex pending an administrator run (EXP-4.35).
+
 ## D-054 — Personal history in the dashboard by local handoff (2026-12-23)
 - **Decision:** the dashboard gets a Personal history page that explains the feature, which agents it covers and the local
   commands; it never reads the history. The local viewer gains a recording indicator and pause/resume (`paused` in the

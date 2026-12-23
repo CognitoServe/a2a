@@ -1779,3 +1779,19 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
 - **Viewer [Verified in browser, real data]:** recording indicator, pause and resume (new; D-054), search. Dashboard
   Personal history page verified in the browser on a throwaway stack (the deployment's self-signed certificate is refused
   by the browser pane, EXP-4.32).
+
+## EXP-4.35 — Simpler hook setup for other people (2026-12-23)
+- **Claude Code [Verified earlier]:** installed user hooks run without review; `a2a.js setup ... --claude --user --yes` is the
+  whole setup.
+- **Codex [Documented, learn.chatgpt.com/codex/hooks]:** user hooks (`%USERPROFILE%\.codex\hooks.json`) are skipped until
+  each person trusts them (`/hooks`, or Settings > Hooks in the app); trust is per hook hash and has no documented
+  command or setting. Managed hooks in `%ProgramData%\OpenAI\Codex\hooks.json` are "trusted by policy".
+- **Built:** `a2a.js hooks install --codex --managed --yes` (administrator): copies the hook program to
+  `%ProgramFiles%\A2A\reporter`, writes the managed hooks without a data folder (each user's own reporter), creates the
+  Codex folders administrators-only. Refuses when not elevated, when Node.js, the program copy or an existing Codex
+  folder can be changed by ordinary users. On this computer `D:\A2A` and `C:\ProgramData` are user-modifiable (icacls,
+  verified), which is why the program is copied and the folder is locked. Uninstall removes both. 3 tests.
+- **Guidance:** setup prints the Codex trust step for the app and the CLI; the dashboard's "not monitored" Codex card
+  and enrollment panel say how to trust the hooks; `a2a.js status` reports Codex hooks that never delivered (EXP-4.34).
+- **Not verified:** that Codex 0.179.0 and the Codex app load and run managed hooks from `%ProgramData%` (needs an
+  administrator run on this computer).

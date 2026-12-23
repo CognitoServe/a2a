@@ -11,3 +11,6 @@ dist/
 # The deployment's certificate and private key
 deploy/tls/*
 !deploy/tls/README.md
+
+# Local test login (never commit)
+.a2a-test-login.txt

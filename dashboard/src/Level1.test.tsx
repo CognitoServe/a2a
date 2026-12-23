@@ -89,6 +89,20 @@ describe('grouping and counters', () => {
   });
 });
 
+describe('codex hooks not trusted (EXP-4.35)', () => {
+  it('a running Codex without sessions says how to trust the hooks', async () => {
+    const fixture = api();
+    const codexOnly: StatusApi = {
+      ...fixture,
+      listDevices: async () => ({ ok: true, data: { devices: [{ reporter_id: 'r', device: 'laptop', last_seen_at: at(5), claude_code_processes: 0, codex_processes: 1, processes_at: at(20), claude_code_monitored: 0, codex_monitored: 0 }] } }),
+    };
+    show({ api: codexOnly, view: 'live' });
+    const region = await screen.findByRole('region', { name: 'Detected but unmonitored' });
+    await waitFor(() => expect(within(region).getByText('1 Codex process not monitored')).toBeTruthy());
+    expect(within(region).getByText(/Settings > Hooks/)).toBeTruthy();
+  });
+});
+
 describe('devices view (EXP-4.32)', () => {
   it('says when monitored sessions outnumber running processes, and explains both numbers once', async () => {
     const fixture = api();

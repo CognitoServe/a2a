@@ -343,7 +343,8 @@ function Devices({ auth, account, origin }: { auth: AuthApi; account: Account; o
       </div>
       {code !== undefined && (
         <div role="note" className="mt-2">
-          Single-use code, valid 15 minutes. In the A2A folder on the device, run this. It shows what it will do; add --yes to do it.
+          Single-use code, valid 15 minutes. In the A2A folder on the device, run this. It shows what it will do; add --yes to do it. Claude Code
+          reports from the next session; Codex after you trust the A2A hooks once (Settings &gt; Hooks in the Codex app, or /hooks in the CLI).
           <input aria-label="Enrollment command" readOnly className="mt-1 w-full bg-transparent font-mono text-zinc-100" value={`node reporter/dist/src/a2a.js setup ${origin} ${code} --label "<device name>" --claude --codex --user`} onFocus={(e) => e.target.select()} />
         </div>
       )}

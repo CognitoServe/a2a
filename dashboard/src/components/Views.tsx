@@ -59,6 +59,13 @@ function UnmonitoredCards({ items }: { items: readonly Unmonitored[] }) {
               More agent processes run here than A2A has open sessions for: sessions started before the hooks were installed, in a folder
               without them, or that have not sent an event yet. A2A cannot tell which process this is or what it does.
             </div>
+            {u.provider === 'codex' && (
+              <div className="mt-1.5 text-xs text-amber-200/80">
+                Codex runs A2A's hooks only after they are trusted: in the Codex app open Settings &gt; Hooks, or type /hooks in the Codex CLI, trust
+                the A2A entries and start a new session. An administrator can install them for everyone without this step:{' '}
+                <span className="font-mono">a2a.js hooks install --codex --managed --yes</span>.
+              </div>
+            )}
           </div>
         </li>
       ))}

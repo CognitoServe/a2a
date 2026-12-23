@@ -54,10 +54,13 @@ const SHORT: readonly string[] = ['Interrupt', 'SessionEnd'];
  * `hookFile` is the reporter's compiled `hook.js`. On Windows Codex runs hook commands with PowerShell (EXP-4.11): the
  * call operator `&` is required, and paths with `$`, a backtick or an apostrophe are refused because they would change.
  */
-export function hookSet(provider: Provider, dataDir: string, hookFile: string): HookSet {
+export function hookSet(provider: Provider, dataDir: string | undefined, hookFile: string): HookSet {
   const codex = provider === 'codex';
-  const marker = `hook.js" --root "${fwd(dataDir)}"${codex ? ' --provider codex' : ''}`;
-  const command = `${codex ? '& ' : ''}"${fwd(process.execPath)}" "${fwd(hookFile)}" --root "${fwd(dataDir)}"${codex ? ' --provider codex' : ''}`;
+  // Without a data folder (managed Codex hooks, one file for every user of the computer) each user's hook uses that
+  // user's own default folder, `%USERPROFILE%\.a2a`, and so that user's own reporter.
+  const root = dataDir === undefined ? '' : ` --root "${fwd(dataDir)}"`;
+  const marker = `hook.js"${root}${codex ? ' --provider codex' : ''}`;
+  const command = `${codex ? '& ' : ''}"${fwd(process.execPath)}" "${fwd(hookFile)}"${root}${codex ? ' --provider codex' : ''}`;
   if (codex && /[$`']/.test(command)) throw new Error('paths containing $, ` or \' cannot be used in a Codex hook command');
   const events = codex ? CODEX_HOOK_EVENTS : CLAUDE_CODE_HOOK_EVENTS;
   return {
@@ -158,13 +161,27 @@ export function codexConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return configured !== undefined && configured !== '' && isAbsolute(configured) ? resolve(configured) : join(homedir(), '.codex');
 }
 
-export type Target = { readonly kind: 'user' } | { readonly kind: 'project'; readonly project: string };
+/**
+ * `managed`: Codex only, the computer-wide `%ProgramData%\OpenAI\Codex\hooks.json`. Codex trusts managed hooks by
+ * policy, so nobody has to review them with /hooks (EXP-4.35); writing it needs an administrator.
+ */
+export type Target = { readonly kind: 'user' } | { readonly kind: 'managed' } | { readonly kind: 'project'; readonly project: string };
+
+/** The folder of Codex's computer-wide (managed) hooks file. */
+export function codexManagedDir(env: NodeJS.ProcessEnv = process.env): string {
+  const programData = env['ProgramData'];
+  return join(programData !== undefined && isAbsolute(programData) ? programData : 'C:\\ProgramData', 'OpenAI', 'Codex');
+}
 
 const samePath = (a: string, b: string) => resolve(a).toLowerCase() === resolve(b).toLowerCase();
 const real = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(path));
 
 /** The settings file a target's install writes. */
 export function targetFile(target: Target, configDir: string, provider: Provider = 'claude-code'): string {
+  if (target.kind === 'managed') {
+    if (provider !== 'codex') throw new Error('--managed is for Codex only: Claude Code runs installed hooks without a review');
+    return join(configDir, 'hooks.json');
+  }
   if (target.kind === 'user') return join(configDir, provider === 'codex' ? 'hooks.json' : 'settings.json');
   const folder = resolve(target.project);
   if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error('the project folder does not exist');
@@ -177,9 +194,9 @@ export function targetFile(target: Target, configDir: string, provider: Provider
 
 /** The other settings files the provider reads for a target (where duplicates could come from). */
 function relatedFiles(target: Target, configDir: string, provider: Provider): string[] {
-  if (provider === 'codex') return target.kind === 'user' ? [] : [join(configDir, 'hooks.json')];
+  if (provider === 'codex') return target.kind === 'project' ? [join(configDir, 'hooks.json')] : [];
   const user = [join(configDir, 'settings.json'), join(configDir, 'settings.local.json')];
-  if (target.kind === 'user') return user.slice(1);
+  if (target.kind !== 'project') return user.slice(1);
   const claude = join(resolve(target.project), '.claude');
   return [...user, join(claude, 'settings.json')];
 }
@@ -259,6 +276,10 @@ export function changeHooks(action: 'install' | 'uninstall', target: Target, opt
       notes.push(`${other} already has the same A2A hooks; Claude Code runs identical hooks once.`);
     }
     if (set.provider === 'codex' && target.kind === 'user') notes.push('If a project has its own A2A hooks for Codex, remove them there first: Codex would report its events twice.');
+    if (target.kind === 'managed') {
+      notes.push('Every user of this computer is monitored by their own reporter once they set A2A up; Codex trusts these hooks without /hooks.');
+      notes.push('Users who also have A2A hooks in their own .codex\\hooks.json should remove them (a2a.js hooks uninstall --codex --user), or Codex reports their events twice.');
+    }
   }
   const next = action === 'install' ? addHooks(settings, set) : removeHooks(settings, set);
   const changed = JSON.stringify(next) !== JSON.stringify(settings);

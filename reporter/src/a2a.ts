@@ -26,13 +26,14 @@
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { askAtTerminal, enroll } from './enroll-main.js';
 import type { Provider } from './event.js';
 import { QUEUE_DIRECTORY } from './event-queue.js';
-import { changeHooks, claudeConfigDir, codexConfigDir, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
+import { installManagedProgram, managedProgramDir, prepareManagedHooksDir, windowsMachine, type Machine } from './codex-managed.js';
+import { changeHooks, claudeConfigDir, codexConfigDir, codexManagedDir, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
 import { REPORTER_DIRECTORY_NAME, SECRET_FILE_NAME } from './ipc.js';
 import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME, protectionFor } from './key-store.js';
 import { isNetworkPath, LABELS_FILE_NAME, MAX_LABELS, normalizeFolder, readLabels, samePath, serializeLabels } from './labels.js';
@@ -62,6 +63,7 @@ const STOP_TIMEOUT_MS = 15_000;
 const USAGE = `usage:
   a2a.js setup <https://server> <enrollment code> [--claude] [--codex] (--user | --project <folder>) [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
   a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
+  a2a.js hooks <install|uninstall> --codex --managed [--yes]   (administrator; every user of this computer, no /hooks review)
   a2a.js start | stop | status [--project <folder>]
   a2a.js label <folder> (--name <label> [--branch] | --remove) [--yes]
   a2a.js remove [--project <folder>] [--delete-data] [--yes]
@@ -73,6 +75,8 @@ export interface Io {
   /** Installed provider versions; replaced in tests. */
   readonly version: (provider: Provider) => string | undefined;
   readonly ask: () => Promise<boolean>;
+  /** Windows checks for --managed; replaced in tests. */
+  readonly machine?: Machine;
   /** Opens a link in the default browser; absent in tests. */
   readonly open?: (link: string) => void;
 }
@@ -83,7 +87,7 @@ const VALUES: readonly string[] = ['--project', '--label', '--ca', '--root', '--
 /** Each command's flags, besides `--root`. */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   setup: ['--claude', '--codex', '--user', '--project', '--label', '--ca', '--keep-queued', '--discard-queued', '--autostart', '--yes'],
-  hooks: ['--claude', '--codex', '--user', '--project', '--yes'],
+  hooks: ['--claude', '--codex', '--user', '--project', '--managed', '--yes'],
   start: [],
   stop: [],
   status: ['--project'],
@@ -111,7 +115,12 @@ function parse(args: readonly string[], allowed: readonly string[]): { words: st
 
 function targetOf(flags: Flags): Target {
   const project = flags.get('--project');
-  if (flags.has('--user') === (project !== undefined)) throw new UsageError(`choose --user or --project <folder>\n${USAGE}`);
+  const chosen = [flags.has('--user'), project !== undefined, flags.has('--managed')].filter(Boolean).length;
+  if (chosen !== 1) throw new UsageError(`choose --user, --project <folder> or (Codex, administrator) --managed\n${USAGE}`);
+  if (flags.has('--managed')) {
+    if (flags.has('--claude')) throw new UsageError('--managed is for Codex only: Claude Code runs installed hooks without a review; use --user for Claude Code');
+    return { kind: 'managed' };
+  }
   return project === undefined ? { kind: 'user' } : { kind: 'project', project };
 }
 
@@ -123,7 +132,10 @@ function providersOf(flags: Flags): Provider[] {
   return chosen;
 }
 
-const configDirOf = (provider: Provider, env: NodeJS.ProcessEnv) => (provider === 'codex' ? codexConfigDir(env) : claudeConfigDir(env));
+const configDirOf = (provider: Provider, env: NodeJS.ProcessEnv, target?: Target) =>
+  target?.kind === 'managed' ? codexManagedDir(env) : provider === 'codex' ? codexConfigDir(env) : claudeConfigDir(env);
+/** The managed hook program's `hook.js` (copied there by `hooks install --codex --managed`). */
+const managedHook = (env: NodeJS.ProcessEnv) => join(managedProgramDir(env), 'dist', 'src', 'hook.js');
 
 /** The script that starts the reporter at sign-in, in the user's own Startup folder. */
 export function autostartFile(env: NodeJS.ProcessEnv): string | undefined {
@@ -179,8 +191,14 @@ function sayHooks(io: Io, provider: Provider, action: 'install' | 'uninstall', t
     const verb = action === 'install' ? (report.written ? 'Added' : 'Would add') : report.written ? 'Removed' : 'Would remove';
     io.say(`${verb} the ${name} hooks (${report.events.length} events) in ${report.file}`);
     if (action === 'install') {
-      io.say(`  Monitored: ${target.kind === 'user' ? `every ${name} session of this user` : 'sessions working in this project'}, from the next session on.`);
-      if (provider === 'codex') io.say('  Codex runs new hooks only after you review them: start codex, enter /hooks and trust the A2A entries.');
+      io.say(`  Monitored: ${target.kind === 'user' ? `every ${name} session of this user` : target.kind === 'managed' ? 'every Codex session of every user of this computer who set A2A up' : 'sessions working in this project'}, from the next session on.`);
+      if (provider === 'codex' && target.kind === 'managed') io.say('  Codex trusts managed hooks by policy: nobody needs to review them with /hooks.');
+      else if (provider === 'codex') {
+        io.say('  One more step: Codex runs new hooks only after you trust them.');
+        io.say('    Codex CLI: run codex, type /hooks, trust the A2A entries, then start a new session.');
+        io.say('    Codex app: Settings > Hooks, trust the A2A entries, then start a new thread.');
+        io.say('  (An administrator can skip this step for everyone: a2a.js hooks install --codex --managed --yes)');
+      }
     }
   }
   for (const note of report.notes) io.say(`  Note: ${note}`);
@@ -189,7 +207,8 @@ function sayHooks(io: Io, provider: Provider, action: 'install' | 'uninstall', t
 function changeFor(io: Io, root: string, provider: Provider, action: 'install' | 'uninstall', target: Target, write: boolean): ChangeReport {
   // A hook command that cannot start would show an error in every session.
   if (action === 'install' && ![HOOK, REPORTER_MAIN].every((file) => existsSync(file))) throw new Error('the reporter build is incomplete; run "npm run build" in the reporter folder');
-  return changeHooks(action, target, { set: hookSet(provider, root, HOOK), configDir: configDirOf(provider, io.env), write, version: action === 'install' ? io.version(provider) : undefined });
+  const set = target.kind === 'managed' ? hookSet(provider, undefined, managedHook(io.env)) : hookSet(provider, root, HOOK);
+  return changeHooks(action, target, { set, configDir: configDirOf(provider, io.env, target), write, version: action === 'install' ? io.version(provider) : undefined });
 }
 
 const NOTHING_CHANGED = 'Nothing was changed. Run the same command with --yes to do it.';
@@ -242,6 +261,10 @@ async function status(io: Io, root: string, project: string | undefined): Promis
       const settings = targetFile(target, configDirOf(provider, io.env), provider);
       io.say(`  ${settings}: ${describeFile(settings, set)}`);
     }
+    if (provider === 'codex') {
+      const managed = targetFile({ kind: 'managed' }, codexManagedDir(io.env), 'codex');
+      if (existsSync(managed)) io.say(`  ${managed} (every user, no review needed): ${describeFile(managed, hookSet('codex', undefined, managedHook(io.env)))}`);
+    }
   }
   sayCoverage(io, root);
   sayLostEvents(io, root, Date.now());
@@ -274,7 +297,9 @@ function sayCoverage(io: Io, root: string): void {
   for (const provider of ['claude-code', 'codex'] as const) {
     const name = PROVIDER_NAME[provider];
     const user = describeFile(targetFile({ kind: 'user' }, configDirOf(provider, io.env), provider), hookSet(provider, root, HOOK));
-    if (user.startsWith('installed')) {
+    const managed = provider === 'codex' && describeFile(targetFile({ kind: 'managed' }, codexManagedDir(io.env), 'codex'), hookSet('codex', undefined, managedHook(io.env))).startsWith('installed');
+    if (managed) io.say('Codex: every new session of every user of this computer reports (managed hooks, no review needed).');
+    else if (user.startsWith('installed')) {
       io.say(`${name}: every new session of this user reports${provider === 'codex' ? ', once you trusted the hooks in Codex' : ''}.`);
       const last = readLastEvents(join(root, REPORTER_DIRECTORY_NAME))[provider];
       if (provider === 'codex' && last === undefined) {
@@ -426,7 +451,21 @@ function hooks(io: Io, root: string, words: readonly string[], flags: Flags): nu
   const providers = providersOf(flags);
   // All are checked before any is written.
   for (const provider of providers) changeFor(io, root, provider, action, target, false);
+  if (target.kind === 'managed' && flags.has('--yes')) {
+    const machine = io.machine ?? windowsMachine;
+    if (!machine.elevated()) throw new Error('--managed changes this computer for every user: run it in a PowerShell opened with "Run as administrator"');
+    if (action === 'install') {
+      installManagedProgram(dirname(HOOK), managedProgramDir(io.env), machine);
+      io.say(`Installed the hook program for every user: ${managedProgramDir(io.env)} (administrators only)`);
+      prepareManagedHooksDir(codexManagedDir(io.env), machine);
+    }
+  }
   for (const provider of providers) sayHooks(io, provider, action, target, changeFor(io, root, provider, action, target, flags.has('--yes')));
+  if (target.kind === 'managed' && action === 'uninstall' && flags.has('--yes')) {
+    rmSync(managedProgramDir(io.env), { recursive: true, force: true, maxRetries: 3 });
+    io.say(`Removed the hook program: ${managedProgramDir(io.env)}`);
+  }
+  if (target.kind === 'managed' && action === 'install' && !flags.has('--yes')) io.say(`Would copy the hook program to ${managedProgramDir(io.env)} (administrators only).`);
   if (!flags.has('--yes')) io.say(NOTHING_CHANGED);
   return 0;
 }
