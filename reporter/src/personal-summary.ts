@@ -8,7 +8,7 @@
  * never sent. Text work is bounded (`SCAN_CHARS` per text, linear patterns) and never runs in a hook's path.
  */
 
-import type { ConversationPage, TimelineEvent, Turn } from './personal-store.js';
+import type { ConversationPage, TimelineEvent, Turn, UsageRow } from './personal-store.js';
 
 /** Characters of each prompt or message that summaries look at. */
 const SCAN_CHARS = 8000;
@@ -29,8 +29,42 @@ export interface Observed {
   readonly events: number;
 }
 
+/** Token usage summed over requests (D-061); `null` when the agent exported none for this span. */
+export interface TokenUse {
+  readonly requests: number;
+  readonly input: number;
+  readonly cache_read: number;
+  readonly cache_write: number;
+  readonly output: number;
+  readonly total: number;
+  /** Requests that lacked one of the numbers (counted as unknown, not zero). */
+  readonly incomplete: number;
+  readonly cost_usd: number | null;
+  readonly models: readonly string[];
+}
+
+export function sumUsage(rows: readonly UsageRow[]): TokenUse | null {
+  if (rows.length === 0) return null;
+  let input = 0, cacheRead = 0, cacheWrite = 0, output = 0, incomplete = 0, cost = 0, costed = 0;
+  const models = new Set<string>();
+  for (const r of rows) {
+    if (r.input === null || r.output === null || r.cache_read === null || r.cache_write === null) incomplete += 1;
+    input += r.input ?? 0;
+    cacheRead += r.cache_read ?? 0;
+    cacheWrite += r.cache_write ?? 0;
+    output += r.output ?? 0;
+    if (r.cost_usd !== null) {
+      cost += r.cost_usd;
+      costed += 1;
+    }
+    if (r.model !== null) models.add(r.model);
+  }
+  return { requests: rows.length, input, cache_read: cacheRead, cache_write: cacheWrite, output, total: input + cacheRead + cacheWrite + output, incomplete, cost_usd: costed === 0 ? null : Math.round(cost * 1e6) / 1e6, models: [...models] };
+}
+
 export interface TurnSummary {
   readonly seq: number;
+  readonly tokens: TokenUse | null;
   /** The person's request: the first sentence of the prompt (their words), or null when no prompt was recorded. */
   readonly asked: string | null;
   readonly observed: Observed;
@@ -65,6 +99,7 @@ export interface SessionSummary extends StatusView {
   /** Problems the agent mentioned in its latest final message. */
   readonly problems: readonly string[];
   readonly last_activity: { readonly at: string; readonly text: string } | null;
+  readonly tokens: TokenUse | null;
   readonly started_at: string;
   readonly last_at: string;
   readonly duration_ms: number;
@@ -233,7 +268,7 @@ export function deriveStatus(input: {
 
 // ------------------------------------------------------------------------------------------------ summaries
 
-export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLast: boolean, ended: boolean): TurnSummary {
+export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLast: boolean, ended: boolean, usage: readonly UsageRow[] = []): TurnSummary {
   const outcome: TurnOutcome =
     turn.response_status === 'final'
       ? 'completed'
@@ -247,6 +282,7 @@ export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLa
   const lastEvent = events.at(-1);
   return {
     seq: turn.seq,
+    tokens: sumUsage(usage),
     asked: lead(turn.prompt, ASKED_CHARS),
     observed: withTurnCounts(observe(events), turn),
     agent_says: lead(turn.response, SAYS_CHARS),
@@ -265,7 +301,8 @@ export function summarizeConversation(page: ConversationPage, now = Date.now()):
     const from = i === 0 ? '' : startOf(turn);
     const until = next === undefined ? '\uffff' : startOf(next);
     const events = timeline.filter((e) => e.at >= from && e.at < until && e.type !== 'prompt_submit');
-    return summarizeTurn(turn, events, next === undefined, ended);
+    const usage = (page.usage ?? []).filter((u) => u.at >= from && u.at < until);
+    return summarizeTurn(turn, events, next === undefined, ended, usage);
   });
   const asked = perTurn.filter((t) => t.asked !== null);
   const objective = asked[0]?.asked ?? null;
@@ -285,6 +322,7 @@ export function summarizeConversation(page: ConversationPage, now = Date.now()):
     reported: perTurn.filter((t) => t.agent_says !== null).slice(-3).map((t) => ({ seq: t.seq, text: t.agent_says as string })),
     problems,
     last_activity: lastEvent === null ? null : { at: lastEvent.at, text: describeEvent(lastEvent) },
+    tokens: sumUsage(page.usage ?? []),
     started_at: conversation.first_at,
     last_at: conversation.last_at,
     duration_ms: Math.max(0, Date.parse(conversation.last_at) - Date.parse(conversation.first_at)),

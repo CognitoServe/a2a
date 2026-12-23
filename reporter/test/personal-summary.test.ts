@@ -41,6 +41,7 @@ const page = (turns: Turn[], timeline: TimelineEvent[], ended = false): Conversa
   has_earlier: false,
   ended,
   timeline_capped: false,
+  usage: [],
 });
 
 describe('turn and session summaries', () => {

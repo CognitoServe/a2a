@@ -27,6 +27,8 @@ export interface PersonalStatus {
   readonly conversations?: number;
   readonly turns?: number;
   readonly bytes?: number;
+  /** The port the token-usage receiver listens on (D-061); null when it could not start. */
+  readonly usage_port?: number | null;
   /** Why it is on but not open; a fixed code. */
   readonly problem?: 'settings_invalid' | 'folder_insecure' | 'key_unavailable' | 'store_unavailable' | 'viewer_unavailable';
 }
@@ -65,12 +67,17 @@ export interface PersonalOptions {
   readonly dashboardUrl?: () => string | undefined;
   /** The viewer's port; `VIEWER_PORT` by default, 0 for any free port. */
   readonly viewerPort?: number;
+  /** The usage receiver's port (D-061); `USAGE_PORT` by default, 0 for any free port, null for none. */
+  readonly usagePort?: number | null;
+  /** The opaque session reference for a provider session ID, with the same key the hooks use. */
+  readonly sessionRef?: (provider: Provider, sessionId: string) => string | undefined;
 }
 
 export function createPersonalController(options: PersonalOptions): PersonalController {
   const directory = join(options.root, PERSONAL_DIRECTORY_NAME);
   let store: PersonalStore | undefined;
   let viewer: Viewer | undefined;
+  let usage: import('./personal-usage.js').UsageReceiver | undefined;
   let purgeTimer: NodeJS.Timeout | undefined;
   let problem: PersonalStatus['problem'];
   let pending: Promise<PersonalStatus> | undefined;
@@ -80,6 +87,8 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     purgeTimer = undefined;
     await viewer?.close();
     viewer = undefined;
+    await usage?.close();
+    usage = undefined;
     store?.close();
     store = undefined;
     rmSync(join(directory, VIEWER_FILE_NAME), { force: true });
@@ -88,7 +97,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
   const status = (): PersonalStatus => {
     const settings = readPersonalSettings(options.root);
     if (settings === undefined) return { enabled: false, open: false, problem: 'settings_invalid' };
-    const base = { enabled: settings.enabled, open: store !== undefined, recording: store !== undefined && isRecording(settings), retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes };
+    const base = { enabled: settings.enabled, open: store !== undefined, recording: store !== undefined && isRecording(settings), retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes, ...(store === undefined ? {} : { usage_port: usage?.port ?? null }) };
     if (store === undefined) return problem === undefined ? base : { ...base, problem };
     return { ...base, ...store.stats() };
   };
@@ -147,6 +156,23 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       await shut();
       problem = 'viewer_unavailable';
       return status();
+    }
+    // Token usage from the agents' own telemetry export (D-061): kept only while recording, like everything else here.
+    if (options.usagePort !== null && options.sessionRef !== undefined) {
+      const refOf = options.sessionRef;
+      const { startUsageReceiver, USAGE_PORT } = await import('./personal-usage.js');
+      usage = await startUsageReceiver((records) => {
+        if (store === undefined || !isRecording(readPersonalSettings(options.root))) return;
+        for (const record of records) {
+          const sessionRef = refOf(record.provider, record.sessionId);
+          if (sessionRef === undefined) continue;
+          try {
+            store.addUsage({ ...record, sessionRef });
+          } catch {
+            // One bad record never stops the rest.
+          }
+        }
+      }, options.usagePort ?? USAGE_PORT);
     }
     purgeTimer = setInterval(() => {
       try {

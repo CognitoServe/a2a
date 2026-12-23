@@ -55,6 +55,7 @@ export async function startViewer(
   let origin = '';
   // Summaries (D-059) are derived from content, so they live only here, in memory: recomputed when the conversation
   // changes (or each minute, for time-based states), dropped on any deletion, never written or sent.
+  let usageCache: { readonly key: string; readonly value: unknown } | undefined;
   const summaries = new Map<string, { readonly key: string; readonly value: SessionSummary }>();
   const summaryOf = (history: PersonalStore, ref: string): SessionSummary | undefined => {
     const found = history.conversation(ref);
@@ -62,7 +63,7 @@ export async function startViewer(
       summaries.delete(ref);
       return undefined;
     }
-    const key = `${found.conversation.last_at}|${found.turns.length}|${found.timeline.length}|${found.ended}|${Math.floor(Date.now() / 60_000)}`;
+    const key = `${found.conversation.last_at}|${found.turns.length}|${found.timeline.length}|${found.usage.length}|${found.ended}|${Math.floor(Date.now() / 60_000)}`;
     const cached = summaries.get(ref);
     if (cached?.key === key) return cached.value;
     const value = summarizeConversation(found);
@@ -140,6 +141,13 @@ export async function startViewer(
       });
       request.on('error', () => send(response, 400, { error: 'invalid_body' }));
       return;
+    }
+    if (request.method === 'GET' && url.pathname === '/api/usage') {
+      // Recomputed only when usage changed or the minute (and so "today") moved on.
+      const stats = history.stats();
+      const key = `${history.usageStamp()}|${stats.conversations}|${Math.floor(Date.now() / 60_000)}`;
+      if (usageCache?.key !== key) usageCache = { key, value: history.usageReport() };
+      return send(response, 200, usageCache.value);
     }
     if (parts.length > 4) return send(response, 404, { error: 'not_found' });
     if (request.method === 'GET' && url.pathname === '/api/search') return send(response, 200, { hits: history.search((url.searchParams.get('q') ?? '').slice(0, 500)) });

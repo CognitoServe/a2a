@@ -647,6 +647,18 @@ Startup instructions in `dashboard/README.md`.
   error with its fixed code; the details panel has its own loading and error states.
 - Only API fields are shown; person, repository, branch and task are not collected and not displayed.
 
+## Token usage receiver (Level 2 Block 4, D-061)
+`reporter/src/personal-usage.ts`:
+- **Receiver:** an HTTP server on 127.0.0.1:8797 (`/v1/logs`, OTLP/JSON, at most 8 MB, no browsers). It starts and
+  stops with the personal store and answers at once, so an exporter is never slowed.
+- **Parser:** `parseOtlpLogs` keeps an allow-list of fields from two event types and drops everything else unread.
+- **Storage:** records go to the `usage` table (personal store schema 4, cascading with `conversations`), deduplicated
+  by request key and only while recording.
+- **Reading:** reports (`usageReport`) run in SQL on request; the viewer caches them by a usage stamp and the minute.
+  Per-turn sums come from `summarizeConversation`, using the turn's time span.
+- **Settings:** `reporter/src/usage-config.ts` writes the agents' telemetry settings, only on `a2a usage enable --yes`.
+- **Failure isolation:** the agents export asynchronously; an unreachable receiver does not affect them (EXP-4.41).
+
 ## Failure isolation principles
 - The agent must behave identically whether A2A is healthy, broken, slow or absent.
 - Hook adapters do minimal work and hand off; network I/O never happens inside the agent's hook path.

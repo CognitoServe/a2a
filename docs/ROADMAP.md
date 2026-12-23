@@ -10,7 +10,7 @@ prompts, agent control, permission management and session termination are never 
 - **Level 0 — basic monitoring** (Stages 0–9 below, V1 and personal V1; `docs/PERSONAL_V1.md`).
 - **Level 1 — command center** (`docs/LEVEL_1.md`): agent process discovery, Idle and uncertain states,
   human-readable activity categories, recognizable named sessions, filters, and the command-center dashboard.
-- **Level 2 — individual detailed transparency** (not started; needs its own privacy and architecture review first):
+- **Level 2 — individual detailed transparency** (in progress: history, summaries, names, token usage; D-053–D-061):
   opt-in, for the individual only, prompts, responses, task context and searchable history, kept on infrastructure
   the individual controls, never visible to teammates by default.
 - **Team expansion** (after individual mode is complete): SSO, shared workspaces, and authorized read-only

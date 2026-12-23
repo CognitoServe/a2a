@@ -15,7 +15,7 @@ const INDEX = `<!doctype html>
 <body>
 <header>
   <div><span class="dot"></span><strong>A2A</strong> <span class="muted">Personal history</span> <a id="dash" class="back small" hidden>← Team dashboard</a></div>
-  <div class="right"><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button><span id="status" class="muted small"></span></div>
+  <div class="right"><button id="usage" type="button">Usage</button><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button><span id="status" class="muted small"></span></div>
 </header>
 <div class="notice"><span>Only on this computer. Your exact prompts, each turn's final agent message and the activity A2A observed; encrypted at rest, never sent to the A2A server or your team.</span> <span id="arrivals"></span></div>
 <main>
@@ -31,6 +31,15 @@ const INDEX = `<!doctype html>
 </body>
 </html>
 `;
+
+const USAGE_CSS = `.usage .cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;margin:12px 0 16px}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--panel);padding:10px 12px}.big{font-size:22px;font-weight:700;margin:2px 0}
+.splitbar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--line);margin:6px 0}.splitbar span{display:block;height:100%}
+.legend{display:flex;flex-wrap:wrap;gap:4px 14px}.legend span::before{content:'';display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;background:var(--c)}
+.chart{width:100%;height:auto;max-height:200px}.chart .axis{fill:var(--muted);font-size:10px}
+.utable{width:100%;border-collapse:collapse;font-size:12px}.utable th{color:var(--muted);text-align:left;font-weight:500;border-bottom:1px solid var(--line);padding:4px 6px}
+.utable td{border-bottom:1px solid var(--line);padding:5px 6px}.utable tr.click{cursor:pointer}.utable tr.click:hover{background:rgba(34,211,238,.06)}
+#usage{margin-right:10px}`;
 
 const CSS = `:root{color-scheme:dark;--bg:#070b16;--panel:#0d1424;--line:#1c2740;--text:#d6deeb;--muted:#7d8aa5;--cyan:#22d3ee;--amber:#fbbf24;--red:#f87171;--green:#34d399}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,Segoe UI,sans-serif}
@@ -200,6 +209,7 @@ const JS = `'use strict';
     if (s.instruction_changed) { row('You first asked', s.objective); row('Latest instruction', s.latest_instruction); }
     else row('You asked', s.latest_instruction || 'No prompt was recorded for this session.');
     row('Last observed', s.last_activity ? s.last_activity.text + ' · ' + when(s.last_activity.at) : 'No activity observed.');
+    row('Tokens (exported by the agent)', tokText(s.tokens) + (s.tokens && s.tokens.cost_usd !== null ? ' · API-equivalent estimate ' + usd(s.tokens.cost_usd) : ''));
     row('Observed in total', toolText(s.observed) + ' · ' + s.turns.length + (s.turns.length === 1 ? ' turn' : ' turns') + ' · ' + span(s.duration_ms));
     if (s.reported.length) { const ul = el('ul'); for (const r of s.reported) ul.append(el('li', null, r.text)); const v = el('div'); v.append(ul, el('div', 'claim', "The agent's own words from its final messages; A2A did not verify them.")); row('Agent reports', v); }
     if (s.problems.length) { const ul = el('ul'); for (const p of s.problems) ul.append(el('li', null, p)); row('Problems it mentions', ul); }
@@ -212,6 +222,7 @@ const JS = `'use strict';
     strip.append(el('span', cls, label + (ts.started_at && ts.ended_at ? ' · ' + span(Date.parse(ts.ended_at) - Date.parse(ts.started_at)) : '')), el('span', null, 'Observed: ' + toolText(ts.observed)));
     if (ts.claims_tests_passed) strip.append(el('span', 'warn', 'Says tests passed (not verified by A2A)'));
     if (ts.problems.length) strip.append(el('span', 'bad', 'Mentions a problem'));
+    if (ts.tokens) strip.append(el('span', null, 'Tokens: ' + fmt(ts.tokens.total) + (ts.tokens.cost_usd !== null ? ' · est. ' + usd(ts.tokens.cost_usd) : '')));
     return strip;
   }
   function timelineFor(t, next, events) {
@@ -314,6 +325,81 @@ const JS = `'use strict';
   $('delete-all').onclick = async () => {
     if (confirm('Delete all personal history on this computer? This cannot be undone.')) { await api('/api/conversations', { method: 'DELETE', headers: { 'X-Confirm': 'delete-all' } }).catch(fail); selected = null; $('detail').replaceChildren(el('p', 'muted', 'All history deleted.')); await refresh(); }
   };
+
+  // ---------- usage (D-061)
+  const fmt = (n) => n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : String(n);
+  const usd = (v) => v === null || v === undefined ? 'not reported' : '$' + v.toFixed(v < 1 ? 4 : 2);
+  const tokText = (t) => !t ? 'no usage exported' : fmt(t.total) + ' tokens (input ' + fmt(t.input) + ' · cache read ' + fmt(t.cache_read) + ' · cache write ' + fmt(t.cache_write) + ' · output ' + fmt(t.output) + ')' + (t.incomplete ? ' · ' + t.incomplete + ' with missing numbers' : '');
+  const PARTS = [['input', 'Input', 'var(--cyan)'], ['cache_read', 'Cache read', 'var(--green)'], ['cache_write', 'Cache write', 'var(--amber)'], ['output', 'Output', '#a78bfa']];
+  const SVG = 'http://www.w3.org/2000/svg';
+  const svgEl = (tag, attrs) => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
+  function split(s) {
+    const box = el('div', 'split'); const bar = el('div', 'splitbar'); const legend = el('div', 'legend small');
+    for (const [k, label, color] of PARTS) {
+      const share = s.total ? s[k] / s.total : 0;
+      const seg = el('span'); seg.style.width = (share * 100).toFixed(2) + '%'; seg.style.background = color; seg.title = label + ': ' + fmt(s[k]); bar.append(seg);
+      const item = el('span', null, label + ' ' + fmt(s[k]) + ' (' + Math.round(share * 100) + '%)'); item.style.setProperty('--c', color); legend.append(item);
+    }
+    box.append(bar, legend); return box;
+  }
+  function bars(rows, keyName, labelOf) {
+    const max = Math.max(1, ...rows.map((r) => r.total)); const w = 640, h = 140, gap = 2; const bw = rows.length ? (w / rows.length) - gap : 0;
+    const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': 'Tokens per ' + keyName });
+    rows.forEach((r, i) => {
+      let y = h;
+      for (const [k, label, color] of PARTS) {
+        const bh = (r[k] / max) * h; if (bh <= 0) continue; y -= bh;
+        const rect = svgEl('rect', { x: i * (bw + gap), y, width: Math.max(1, bw), height: bh, fill: color.startsWith('var') ? getComputedStyle(document.documentElement).getPropertyValue(color.slice(4, -1)).trim() : color });
+        const tip = svgEl('title', {}); tip.textContent = labelOf(r) + ': ' + fmt(r.total) + ' tokens (' + label + ' ' + fmt(r[k]) + ')'; rect.append(tip); svg.append(rect);
+      }
+    });
+    if (rows.length) { for (const [i, anchor] of [[0, 'start'], [rows.length - 1, 'end']]) { const t = svgEl('text', { x: anchor === 'start' ? 0 : w, y: h + 14, 'text-anchor': anchor, class: 'axis' }); t.textContent = labelOf(rows[i]); svg.append(t); } }
+    return svg;
+  }
+  function table(headers, rows) {
+    const t = el('table', 'utable'); const head = el('tr'); for (const h of headers) head.append(el('th', null, h)); t.append(head);
+    for (const r of rows) { const tr = el('tr'); for (const c of r.cells) { const td = el('td'); if (typeof c === 'string') td.textContent = c; else td.append(c); tr.append(td); } if (r.onclick) { tr.className = 'click'; tr.onclick = r.onclick; } t.append(tr); }
+    return t;
+  }
+  const sumCells = (s) => [fmt(s.total), fmt(s.input), fmt(s.cache_read), fmt(s.cache_write), fmt(s.output), String(s.requests)];
+  const SUM_HEAD = ['Total', 'Input', 'Cache read', 'Cache write', 'Output', 'Requests'];
+  function fillDays(daily) {
+    const byDay = new Map(daily.map((d) => [d.day, d])); const out = []; const today = new Date();
+    for (let i = 29; i >= 0; i--) { const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i); const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); out.push(byDay.get(key) || { day: key, total: 0, input: 0, cache_read: 0, cache_write: 0, output: 0, requests: 0 }); }
+    return out;
+  }
+  async function usageView(projectFilter) {
+    selected = null; mark();
+    const d = $('detail'); const u = await api('/api/usage'); const st = await api('/api/status');
+    const box = el('div', 'usage'); d.replaceChildren(box);
+    const head = el('div', 'bar'); head.append(el('h1', null, 'Usage intelligence')); box.append(head);
+    box.append(el('p', 'muted small', 'Token counts the agents themselves export (OpenTelemetry), kept only on this computer and deleted with their conversations. Input excludes cache reads and writes; Codex input is calculated as its reported input minus cached tokens.'));
+    if (!u.providers.length) {
+      const empty = el('div', 'task'); empty.append(el('h2', null, 'No usage recorded yet'), el('p', null, st.usage_port ? 'A2A is listening for usage on 127.0.0.1:' + st.usage_port + '. Claude Code and Codex only send it once their telemetry export points here: run "a2a usage enable" in a terminal to see the change, then add --yes to apply it.' : 'The usage receiver is not running (its port may be in use).')); box.append(empty); return;
+    }
+    const p = u.periods; const days = fillDays(u.daily); const active = days.filter((x) => x.total > 0); const high = active.reduce((a, b) => (b.total > (a ? a.total : -1) ? b : a), null);
+    const cards = el('div', 'cards');
+    for (const [label, s, extra] of [['Today', p.today], ['Yesterday', p.yesterday], ['Last 7 days', p.last_7_days], ['Last 30 days', p.last_30_days], ['Daily average (30 days)', { total: Math.round(p.last_30_days.total / 30), requests: null }, active.length + (active.length === 1 ? ' active day' : ' active days')], ['Highest day', high || { total: 0 }, high ? high.day : 'none']]) {
+      const c = el('div', 'card'); c.append(el('div', 'muted small', label), el('div', 'big', fmt(s.total)), el('div', 'muted small', extra || (s.requests + (s.requests === 1 ? ' request' : ' requests')))); cards.append(c);
+    }
+    box.append(cards);
+    const sec = (title, ...children) => { const s = el('section', 'task'); s.append(el('h2', null, title), ...children); box.append(s); };
+    sec('Last 30 days: where the tokens went', split(p.last_30_days), el('p', 'muted small', p.last_30_days.total ? 'Cache read is input served from the prompt cache. ' + (p.last_30_days.missing_input + p.last_30_days.missing_output ? (p.last_30_days.missing_input + p.last_30_days.missing_output) + ' request numbers were not reported and are not counted as zero.' : 'Every request reported all numbers.') : 'No usage in the last 30 days.'));
+    sec('Daily (last 30 days)', bars(days, 'day', (r) => r.day));
+    sec('Weekly (weeks starting Monday)', bars(u.weekly, 'week', (r) => 'week of ' + r.week));
+    sec('By agent', table(['Agent', ...SUM_HEAD, 'API-equivalent estimate'], u.providers.map((r) => ({ cells: [NAME[r.provider], ...sumCells(r), r.provider === 'claude-code' ? usd(r.cost_usd) : 'not reported'] }))),
+      el('p', 'muted small', "Cost is Claude Code's own estimate at API list prices for " + (u.providers.find((x) => x.provider === 'claude-code') || { cost_requests: 0 }).cost_requests + ' requests. It is not what a Pro, Max or ChatGPT subscription charges you. Codex reports no cost, and A2A has no verified price for its models, so none is shown.'));
+    sec('By model', table(['Agent', 'Model', ...SUM_HEAD], u.models.map((r) => ({ cells: [NAME[r.provider], r.model || 'not reported', ...sumCells(r)] }))));
+    sec('By project', table(['Project', 'Sessions', ...SUM_HEAD], u.projects.map((r) => ({ cells: [r.project || 'No project', String(r.sessions), ...sumCells(r)], onclick: () => usageView(r.project === null ? '' : r.project).catch(fail) }))), el('p', 'muted small', 'Choose a project to list only its sessions.'));
+    const sessions = u.sessions.filter((s) => projectFilter === undefined || (s.project || '') === projectFilter);
+    const totals = u.sessions.map((s) => s.total).sort((a, b) => a - b); const median = totals.length ? totals[Math.floor(totals.length / 2)] : 0;
+    const flag = (s) => totals.length >= 5 && median > 0 && s.total > 3 * median ? ' · over 3× your median session' : '';
+    const title = projectFilter === undefined ? 'Sessions by usage' : 'Sessions in ' + (projectFilter || 'no project');
+    const clear = el('button', null, 'Show all sessions'); clear.type = 'button'; clear.onclick = () => usageView().catch(fail);
+    sec(title, ...(projectFilter === undefined ? [] : [clear]), table(['Session', 'Agent', 'Project', 'Turns', 'Avg per turn', ...SUM_HEAD], sessions.map((s) => ({ cells: [(s.title || 'Untitled') + flag(s), NAME[s.provider], s.project || '', String(s.turns), s.turns ? fmt(Math.round(s.total / s.turns)) : '', ...sumCells(s)], onclick: () => { location.hash = 'session=' + s.session_ref; } }))), el('p', 'muted small', 'Open a session to see usage per turn.'));
+    sec('Plan limits', el('p', null, 'Unavailable. Neither agent reports subscription limits in its telemetry, and A2A does not guess them from token counts. Claude Code shows its 5-hour and weekly limits only to its own status line.'));
+  }
+  $('usage').onclick = () => usageView().catch(fail);
   async function refresh() { await Promise.all([status(), $('search').value.trim() ? Promise.resolve() : list()]); }
   const missing = () => $('detail').replaceChildren(el('p', 'muted', 'This session has no personal history on this computer: it ran on another computer, before recording was on, or it was deleted.'));
   refresh().then(() => (wanted ? open(wanted).catch((e) => (e instanceof Missing ? missing() : fail(e))) : undefined)).catch(fail);
@@ -323,6 +409,6 @@ const JS = `'use strict';
 
 export const VIEWER_ASSETS: Readonly<Record<string, { readonly type: string; readonly body: string }>> = {
   '/': { type: 'text/html; charset=utf-8', body: INDEX },
-  '/app.css': { type: 'text/css; charset=utf-8', body: CSS },
+  '/app.css': { type: 'text/css; charset=utf-8', body: CSS + USAGE_CSS },
   '/app.js': { type: 'text/javascript; charset=utf-8', body: JS },
 };

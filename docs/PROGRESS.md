@@ -659,6 +659,10 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   reason, per-turn outcome and observed activity, the agent's claims labelled as unverified; local and deterministic.
 - Level 2 Block 3: session names (D-060, EXP-4.40): tidied automatic titles, rename and reset, per-session project
   label, all local to the personal viewer; store schema 3.
+- Level 2 Block 4: token usage (D-061, EXP-4.41, `docs/USAGE.md`): local OTLP receiver, allow-listed usage from
+  Claude Code and Codex telemetry, Usage view (periods, daily/weekly, agent, model, project, session, per turn),
+  Claude Code's own cost estimate labelled API-equivalent; plan limits unavailable. Telemetry export not yet enabled
+  in the person's settings (needs `a2a usage enable --yes`).
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

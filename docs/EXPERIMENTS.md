@@ -1890,3 +1890,25 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   as a problem and raised attention; now skipped unless negated ("not fixed yet" still counts). Older turns whose tool
   counts predate the timeline showed "no tool activity" in the session totals; totals now use those counts when the
   timeline has none for a turn. Verified on the real conversation in the browser; 2 regression assertions added.
+
+## EXP-4.41 — Token usage from the agents' telemetry (2026-12-23/24)
+- **Research:** Claude Code documents `claude_code.api_request` (per-request tokens, cost estimate) and status-line
+  `rate_limits`; hooks carry no token counts. Codex's telemetry docs could not be fetched, so its export was observed
+  directly. Capability matrix: `docs/USAGE.md`.
+- **Observation (throwaway local collector, one-off env and `-c` overrides; no settings changed):** Claude Code's
+  export includes `user.email`, account and organization IDs on every record; Codex's includes `host.name`. A2A keeps
+  none of them (test asserts). Codex `input_token_count` includes cached tokens: 15,623 − 11,520 + 7 = 4,110, the
+  figure Codex printed. One early Claude Code run was refused by the account's usage limit (429).
+- **Real sessions through the reporter (same settings `usage enable` writes, set per command):**
+  - Two concurrent Claude Code sessions (Sonnet, Haiku), one resumed, and one Codex session with a tool call.
+  - Every number matched the agent's own report: turn 1 4/138 and resumed turn 3/6, placed on turn 2; cache 36,714
+    and 38,407; cost $0.157221; Haiku 10/64/15,414/6,615; Codex 4,176 + 38 = 4,214.
+  - Deleting the conversations removed their usage.
+  - History database: 0 matches for the email or account IDs. Server `pg_dump`: 0 matches for model names, test
+    text or token values.
+- **Agent safety:** Claude Code with an unreachable endpoint answered normally (5 s, exit 0).
+- **Tests:** 7 accounting tests (independent sums, duplicates, missing numbers counted not zeroed, malformed numbers,
+  bounds, turn placement, deletion, retention, delete-all, receiver refusals and a storage fault, config edits and
+  conflicts) and 1 end-to-end test through the reporter (hook and telemetry join one conversation; re-sent batch kept
+  once; nothing while paused).
+- **Store:** schema 3 → 4 in place on the real history (backup first; 7 conversations kept).

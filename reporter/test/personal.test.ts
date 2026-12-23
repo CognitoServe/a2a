@@ -171,7 +171,7 @@ describe('personal store', () => {
     s.close();
     const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE timeline; ALTER TABLE conversations DROP COLUMN project; ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; UPDATE meta SET v = CAST('1' AS BLOB) WHERE k = 'schema';");
+    db.exec("DROP TABLE timeline; ALTER TABLE conversations DROP COLUMN project; ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; DROP TABLE usage; UPDATE meta SET v = CAST('1' AS BLOB) WHERE k = 'schema';");
     db.close();
     const reopened = await openPersonalStore(file, key, LIMITS);
     assert.ok(reopened !== undefined);
@@ -202,7 +202,8 @@ describe('personal store', () => {
     s.deleteAll();
     assert.deepEqual([s.stats().conversations, s.stats().turns, s.search('keepme').length], [0, 0, 0]);
     s.close();
-    assert.ok(statSync(file).size < 64 * 1024);
+    // An empty store is about 76 KB of fixed table and index pages (schema 4); content would add far more.
+    assert.ok(statSync(file).size < 96 * 1024);
   });
 
   it('applies retention by last activity and the size cap, oldest first, keeping the newest', async () => {
@@ -264,7 +265,7 @@ const io = { env: process.env, say: (line: string) => say.push(line), version: (
 async function reporterWithPersonal(enabled: boolean): Promise<{ root: string; reporter: Reporter }> {
   const root = fresh();
   if (enabled) assert.equal(await run(['personal', 'on', '--yes', '--root', root], io), 0);
-  const started = await startReporter({ root, personalKeyProtector: fakeProtector, personalViewerPort: 0 });
+  const started = await startReporter({ root, personalKeyProtector: fakeProtector, personalViewerPort: 0, personalUsagePort: 0 });
   assert.ok(started.ok);
   reporters.push(started.reporter);
   for (let i = 0; i < 40 && enabled; i += 1) {
@@ -309,6 +310,54 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     assert.equal(existsSync(join(root, 'personal')), false);
     const refused = await sendContent({ hookEventName: 'UserPromptSubmit', sessionId: session, at: new Date().toISOString(), text: 'x', truncated: false }, { root });
     assert.deepEqual(refused, { ok: false, code: 'unavailable' });
+  });
+
+  it('usage: the agent\'s telemetry lands on the same conversation as its hooks, and nothing is kept while paused (D-061)', async () => {
+    const { root } = await reporterWithPersonal(true);
+    const status = await requestPersonal('status', { root });
+    assert.ok(status.ok);
+    const port = status.status['usage_port'] as number;
+    assert.ok(typeof port === 'number' && port > 0);
+    const session = randomUUID();
+    assert.deepEqual(await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: 'count tokens' }), { code: 0, out: '' });
+    const telemetry = (requestId: string, sessionId: string) =>
+      JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords: [{ attributes: [
+        { key: 'event.name', value: { stringValue: 'api_request' } },
+        { key: 'session.id', value: { stringValue: sessionId.toUpperCase() } },
+        { key: 'event.timestamp', value: { stringValue: new Date().toISOString() } },
+        { key: 'request_id', value: { stringValue: requestId } },
+        { key: 'model', value: { stringValue: 'claude-sonnet-4-6' } },
+        { key: 'input_tokens', value: { stringValue: '12' } },
+        { key: 'output_tokens', value: { stringValue: '34' } },
+        { key: 'cache_read_tokens', value: { stringValue: '0' } },
+        { key: 'cache_creation_tokens', value: { stringValue: '0' } },
+        { key: 'user.email', value: { stringValue: 'person@example.com' } },
+      ] }] }] }] });
+    const send = (body: string) =>
+      new Promise<number>((resolve, reject) => {
+        const r = request({ host: '127.0.0.1', port, path: '/v1/logs', method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => {
+          res.resume();
+          resolve(res.statusCode ?? 0);
+        });
+        r.on('error', reject);
+        r.end(body);
+      });
+    assert.equal(await send(telemetry('req_a', session)), 200);
+    assert.equal(await send(telemetry('req_a', session)), 200, 'a re-sent batch');
+    const link = (JSON.parse(readFileSync(join(root, 'personal', 'viewer.json'), 'utf8')) as { link: string }).link;
+    const auth = { Authorization: `Bearer ${link.split('#')[1] as string}` };
+    const list = JSON.parse((await get(link, '/api/conversations', auth)).body) as { conversations: { session_ref: string }[] };
+    assert.equal(list.conversations.length, 1, 'usage joined the conversation the hook created');
+    const summary = JSON.parse((await get(link, `/api/conversations/${list.conversations[0]?.session_ref}/summary`, auth)).body) as { tokens: { requests: number; input: number; output: number } };
+    assert.deepEqual([summary.tokens.requests, summary.tokens.input, summary.tokens.output], [1, 12, 34]);
+    const report = JSON.parse((await get(link, '/api/usage', auth)).body) as { providers: { requests: number }[] };
+    assert.equal(report.providers[0]?.requests, 1);
+    assert.ok(!readFileSync(join(root, 'personal', 'history.db')).includes(Buffer.from('person@example.com')));
+    const host = new URL(link).host;
+    assert.equal((await get(link, '/api/recording/pause', { ...auth, Origin: `http://${host}` }, 'POST')).status, 200);
+    assert.equal(await send(telemetry('req_b', session)), 200);
+    const after = JSON.parse((await get(link, '/api/usage', auth)).body) as { providers: { requests: number }[] };
+    assert.equal(after.providers[0]?.requests, 1, 'nothing kept while paused');
   });
 
   it('on: the exact prompt and final message are stored locally; the queue, counters and diagnostics never hold them', async () => {

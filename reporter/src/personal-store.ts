@@ -68,6 +68,49 @@ export interface TimelineEvent {
   readonly activity: string | null;
 }
 
+/** One API request's token usage (D-061). `null` means the provider did not report it, never zero. */
+export interface UsageRow {
+  readonly at: string;
+  readonly model: string | null;
+  readonly input: number | null;
+  /** True when `input` was calculated (Codex: input − cached), not reported. */
+  readonly input_calculated: boolean;
+  readonly cache_read: number | null;
+  readonly cache_write: number | null;
+  readonly output: number | null;
+  readonly reasoning: number | null;
+  readonly cost_usd: number | null;
+}
+
+/** Token sums over a set of requests; `missing_*` count requests where the provider did not report that number. */
+export interface UsageSums {
+  readonly requests: number;
+  readonly input: number;
+  readonly cache_read: number;
+  readonly cache_write: number;
+  readonly output: number;
+  readonly reasoning: number;
+  /** input + cache read + cache write + output. */
+  readonly total: number;
+  readonly cost_usd: number | null;
+  readonly cost_requests: number;
+  readonly missing_input: number;
+  readonly missing_output: number;
+  readonly missing_cache: number;
+}
+
+export interface UsageReport {
+  readonly generated_at: string;
+  readonly last_usage_at: string | null;
+  readonly providers: readonly (UsageSums & { readonly provider: Provider })[];
+  readonly periods: { readonly today: UsageSums; readonly yesterday: UsageSums; readonly last_7_days: UsageSums; readonly last_30_days: UsageSums };
+  readonly daily: readonly (UsageSums & { readonly day: string })[];
+  readonly weekly: readonly (UsageSums & { readonly week: string })[];
+  readonly models: readonly (UsageSums & { readonly provider: Provider; readonly model: string | null })[];
+  readonly projects: readonly (UsageSums & { readonly project: string | null; readonly sessions: number })[];
+  readonly sessions: readonly (UsageSums & { readonly session_ref: string; readonly provider: Provider; readonly title: string | null; readonly project: string | null; readonly turns: number; readonly first_at: string; readonly last_at: string })[];
+}
+
 export interface ConversationPage {
   readonly conversation: Conversation;
   /** Turns in order; with paging, the latest `limit` turns before `before`. */
@@ -80,6 +123,8 @@ export interface ConversationPage {
   readonly ended: boolean;
   /** The timeline reached its per-conversation cap; later events were not kept. */
   readonly timeline_capped: boolean;
+  /** Token usage the agent exported for the same span (D-061), oldest first. */
+  readonly usage: UsageRow[];
 }
 
 export interface SearchHit {
@@ -101,6 +146,12 @@ export interface PersonalStore {
   addResponse(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string | null; truncated: boolean }): 'stored' | 'duplicate';
   /** A Level 1 event of a session (D-057): kept in the conversation's timeline; a failure marks its turn. */
   addEvent(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string }): void;
+  /** One request's token usage; a repeated `requestKey` is ignored. */
+  addUsage(input: { provider: Provider; sessionRef: string; at: string; requestKey: string; model: string | null; promptId: string | null; input: number | null; inputCalculated: boolean; cacheRead: number | null; cacheWrite: number | null; output: number | null; reasoning: number | null; costUsd: number | null }): 'stored' | 'duplicate';
+  /** Changes whenever usage is added or deleted: for caching reports. */
+  usageStamp(): string;
+  /** Usage totals by period, day, week, provider, model, project and session; local dates. */
+  usageReport(now?: Date): UsageReport;
   /** The person's own name for a conversation; null resets it to the automatic title. False if unknown or invalid. */
   rename(sessionRef: string, title: string | null): boolean;
   /** The person's project label for a conversation; null returns to the repository label. Local only. */
@@ -124,7 +175,7 @@ export interface StoreLimits {
   readonly maxBytes: number;
 }
 
-const SCHEMA_VERSION = '3';
+const SCHEMA_VERSION = '4';
 /** Per-conversation columns for lists: turn count, last turn status, last observed event, observed end. */
 const LIST_COLUMNS = `(SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns,
   (SELECT response_status FROM turns t WHERE t.session_ref = c.session_ref ORDER BY seq DESC LIMIT 1) AS last_turn_status,
@@ -153,13 +204,14 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
       const version = db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: Uint8Array } | undefined;
       const check = db.prepare("SELECT v FROM meta WHERE k = 'check'").get() as { v: Uint8Array } | undefined;
       const found = version === undefined ? undefined : Buffer.from(version.v).toString();
-      if ((found !== '1' && found !== '2' && found !== SCHEMA_VERSION) || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
+      if ((found !== '1' && found !== '2' && found !== '3' && found !== SCHEMA_VERSION) || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
         db.close();
         return undefined;
       }
       // Version 1 (D-053) gains the timeline and the project label; its conversations are kept as they are.
       if (found === '1') migrateToV2(db);
       if (found === '1' || found === '2') migrateToV3(db);
+      if (found !== SCHEMA_VERSION) migrateToV4(db);
     } else {
       db.exec('PRAGMA journal_mode = DELETE; PRAGMA auto_vacuum = INCREMENTAL;');
       db.exec(`
@@ -177,6 +229,7 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
       db.prepare("INSERT INTO meta (k, v) VALUES ('schema', '1'), ('check', ?)").run(seal(key, CHECK_TEXT, 'check'));
       migrateToV2(db);
       migrateToV3(db);
+      migrateToV4(db);
     }
     const store = createStore(db, key, limits);
     store.purge();
@@ -191,12 +244,33 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
   }
 }
 
+/** Schema 3 → 4 (D-061): token usage per API request, deleted with its conversation. */
+function migrateToV4(db: DatabaseSync): void {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`
+      CREATE TABLE usage (
+        id INTEGER PRIMARY KEY, session_ref TEXT NOT NULL REFERENCES conversations ON DELETE CASCADE,
+        provider TEXT NOT NULL, at TEXT NOT NULL, request_key TEXT NOT NULL UNIQUE, model TEXT, prompt_id TEXT,
+        input INTEGER, input_calculated INTEGER NOT NULL DEFAULT 0, cache_read INTEGER, cache_write INTEGER,
+        output INTEGER, reasoning INTEGER, cost_usd REAL);
+      CREATE INDEX usage_session ON usage (session_ref, at);
+      CREATE INDEX usage_at ON usage (at);
+    `);
+    db.prepare("UPDATE meta SET v = CAST('4' AS BLOB) WHERE k = 'schema'").run();
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 /** Schema 2 → 3 (D-060): the person's own name (encrypted, like titles) and project label for a conversation. */
 function migrateToV3(db: DatabaseSync): void {
   db.exec('BEGIN IMMEDIATE');
   try {
     db.exec('ALTER TABLE conversations ADD COLUMN custom_title BLOB; ALTER TABLE conversations ADD COLUMN custom_project TEXT;');
-    db.prepare("UPDATE meta SET v = '3' WHERE k = 'schema'").run();
+    db.prepare("UPDATE meta SET v = CAST('3' AS BLOB) WHERE k = 'schema'").run();
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -456,6 +530,70 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       afterWrite();
     },
 
+    addUsage(u) {
+      const stored = transaction(() => {
+        if (q('SELECT 1 FROM usage WHERE request_key = ?').get(u.requestKey) !== undefined) return false;
+        touch(u.provider, u.sessionRef, u.at);
+        q(
+          'INSERT INTO usage (session_ref, provider, at, request_key, model, prompt_id, input, input_calculated, cache_read, cache_write, output, reasoning, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        ).run(u.sessionRef, u.provider, u.at, u.requestKey, u.model, u.promptId, u.input, u.inputCalculated ? 1 : 0, u.cacheRead, u.cacheWrite, u.output, u.reasoning, u.costUsd);
+        return true;
+      });
+      if (stored) afterWrite();
+      return stored ? 'stored' : 'duplicate';
+    },
+
+    usageStamp() {
+      const r = q('SELECT count(*) AS n, max(id) AS m FROM usage').get() as Row;
+      return `${Number(r['n'])}:${Number(r['m'] ?? 0)}`;
+    },
+
+    usageReport(now = new Date()) {
+      const local = (offsetDays: number) => {
+        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offsetDays);
+        return d.toISOString();
+      };
+      const sums = (where: string, ...params: (string | number)[]) => toSums(q(`SELECT ${SUM_COLUMNS} FROM usage u ${where}`).get(...params) as Row);
+      const providers = (q(`SELECT u.provider, ${SUM_COLUMNS} FROM usage u GROUP BY u.provider ORDER BY u.provider`).all() as Row[]).map((r) => ({ provider: r['provider'] as Provider, ...toSums(r) }));
+      const daily = (q(`SELECT date(u.at, 'localtime') AS day, ${SUM_COLUMNS} FROM usage u WHERE u.at >= ? GROUP BY day ORDER BY day`).all(local(29)) as Row[]).map((r) => ({ day: r['day'] as string, ...toSums(r) }));
+      // Weeks start on Monday (local).
+      const weekly = (
+        q(`SELECT date(u.at, 'localtime', 'weekday 0', '-6 days') AS week, ${SUM_COLUMNS} FROM usage u WHERE u.at >= ? GROUP BY week ORDER BY week`).all(local(7 * 12)) as Row[]
+      ).map((r) => ({ week: r['week'] as string, ...toSums(r) }));
+      const models = (q(`SELECT u.provider, u.model, ${SUM_COLUMNS} FROM usage u GROUP BY u.provider, u.model ORDER BY total DESC`).all() as Row[]).map((r) => ({
+        provider: r['provider'] as Provider,
+        model: (r['model'] as string | null) ?? null,
+        ...toSums(r),
+      }));
+      const projects = (
+        q(
+          `SELECT COALESCE(c.custom_project, c.project) AS label, count(DISTINCT u.session_ref) AS sessions, ${SUM_COLUMNS} FROM usage u JOIN conversations c USING (session_ref) GROUP BY label ORDER BY total DESC`,
+        ).all() as Row[]
+      ).map((r) => ({ project: (r['label'] as string | null) ?? null, sessions: Number(r['sessions']), ...toSums(r) }));
+      const sessionRows = q(`SELECT u.session_ref, ${SUM_COLUMNS} FROM usage u GROUP BY u.session_ref ORDER BY total DESC LIMIT 200`).all() as Row[];
+      const sessions = sessionRows.flatMap((r) => {
+        const c = store.conversationInfo(r['session_ref'] as string);
+        return c === undefined ? [] : [{ session_ref: c.session_ref, provider: c.provider, title: c.title, project: c.project, turns: c.turns, first_at: c.first_at, last_at: c.last_at, ...toSums(r) }];
+      });
+      const last = q('SELECT max(at) AS at FROM usage').get() as Row;
+      return {
+        generated_at: now.toISOString(),
+        last_usage_at: (last['at'] as string | null) ?? null,
+        providers,
+        periods: {
+          today: sums('WHERE u.at >= ?', local(0)),
+          yesterday: sums('WHERE u.at >= ? AND u.at < ?', local(1), local(0)),
+          last_7_days: sums('WHERE u.at >= ?', local(6)),
+          last_30_days: sums('WHERE u.at >= ?', local(29)),
+        },
+        daily,
+        weekly,
+        models,
+        projects,
+        sessions,
+      };
+    },
+
     conversations(limit = 200, offset = 0) {
       const rows = q(
         `SELECT c.*, ${LIST_COLUMNS} FROM conversations c ORDER BY last_at DESC LIMIT ? OFFSET ?`,
@@ -486,7 +624,8 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       );
       const count = (q('SELECT count(*) AS n FROM timeline WHERE session_ref = ?').get(sessionRef) as { n: number }).n;
       const ended = q("SELECT 1 FROM timeline WHERE session_ref = ? AND type = 'session_end' LIMIT 1").get(sessionRef) !== undefined;
-      return { conversation: toConversation(row), turns, timeline, has_earlier, ended, timeline_capped: count >= TIMELINE_CAP };
+      const usage = (q('SELECT * FROM usage WHERE session_ref = ? AND at >= ? AND at < ? ORDER BY at, id LIMIT 20000').all(sessionRef, from, until) as Row[]).map(toUsageRow);
+      return { conversation: toConversation(row), turns, timeline, has_earlier, ended, timeline_capped: count >= TIMELINE_CAP, usage };
     },
 
     search(query, limit = 50) {
@@ -521,6 +660,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
         q('DELETE FROM search').run();
         q('DELETE FROM turns').run();
         q('DELETE FROM timeline').run();
+        q('DELETE FROM usage').run();
         q('DELETE FROM conversations').run();
       });
       db.exec('VACUUM');
@@ -556,6 +696,48 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
 }
 
 const PROJECT_CHARS = 60;
+
+/** Sums that keep missing numbers visible: SUM skips NULL, and each `missing_*` counts the requests without it. */
+const SUM_COLUMNS = `count(*) AS requests,
+  COALESCE(sum(u.input), 0) AS input, COALESCE(sum(u.cache_read), 0) AS cache_read, COALESCE(sum(u.cache_write), 0) AS cache_write,
+  COALESCE(sum(u.output), 0) AS output, COALESCE(sum(u.reasoning), 0) AS reasoning,
+  COALESCE(sum(u.input), 0) + COALESCE(sum(u.cache_read), 0) + COALESCE(sum(u.cache_write), 0) + COALESCE(sum(u.output), 0) AS total,
+  sum(u.cost_usd) AS cost_usd, count(u.cost_usd) AS cost_requests,
+  sum(u.input IS NULL) AS missing_input, sum(u.output IS NULL) AS missing_output,
+  sum(u.cache_read IS NULL OR u.cache_write IS NULL) AS missing_cache`;
+
+function toSums(r: Record<string, unknown>): UsageSums {
+  const n = (k: string) => Number(r[k] ?? 0);
+  return {
+    requests: n('requests'),
+    input: n('input'),
+    cache_read: n('cache_read'),
+    cache_write: n('cache_write'),
+    output: n('output'),
+    reasoning: n('reasoning'),
+    total: n('total'),
+    cost_usd: r['cost_usd'] === null || r['cost_usd'] === undefined ? null : Math.round(Number(r['cost_usd']) * 1e6) / 1e6,
+    cost_requests: n('cost_requests'),
+    missing_input: n('missing_input'),
+    missing_output: n('missing_output'),
+    missing_cache: n('missing_cache'),
+  };
+}
+
+function toUsageRow(r: Record<string, unknown>): UsageRow {
+  const v = (k: string) => (r[k] === null || r[k] === undefined ? null : Number(r[k]));
+  return {
+    at: r['at'] as string,
+    model: (r['model'] as string | null) ?? null,
+    input: v('input'),
+    input_calculated: Number(r['input_calculated']) === 1,
+    cache_read: v('cache_read'),
+    cache_write: v('cache_write'),
+    output: v('output'),
+    reasoning: v('reasoning'),
+    cost_usd: v('cost_usd'),
+  };
+}
 
 /** A name the person typed: one line, no control characters, trimmed; undefined when empty or too long. */
 function cleanLabel(text: string, max: number): string | undefined {

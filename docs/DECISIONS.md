@@ -668,6 +668,26 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-061 — Token usage from the agents' own telemetry, kept locally (2026-12-24)
+- **Decision:**
+  - **Source:** token usage comes from Claude Code's and Codex's documented OpenTelemetry log export to a reporter
+    receiver on 127.0.0.1:8797. Hooks carry no counts, and transcripts stay off-limits (D-053).
+  - **Fields kept:** only an allow-list from `claude_code.api_request` and `codex.sse_event/response.completed`:
+    numbers, model, session ID mapped to the existing `session_ref` with the hook key, and a request key.
+  - **Storage:** in the personal store (schema 4), cascading with its conversation, only while recording.
+  - **Missing numbers:** stay NULL, and sums report them.
+  - **Cost:** only Claude Code's own estimate, labelled API-equivalent; no price table, since no verified Codex price
+    exists for the observed model.
+  - **Plan limits:** shown as unavailable.
+  - **Enabling:** `a2a usage enable --yes` edits the user's Claude Code `settings.json` env and Codex `config.toml`
+    (marked block) and refuses when telemetry already goes elsewhere. It changes global agent settings, so it is run
+    only on the person's request.
+- **Rejected:**
+  - Reading transcripts' `usage` fields (collection boundary).
+  - Status-line `rate_limits` now: it would take over the person's `statusLine` setting.
+  - A maintained price table: unverifiable for Codex models.
+- **Status:** Accepted (EXP-4.41, `docs/USAGE.md`).
+
 ## D-060 — Session names stay local (2026-12-23)
 - **Decision:** the automatic title is the person's own first typed sentence, tidied (no rephrasing, no model). The
   person can rename a session and set a project label in the personal viewer; the name is encrypted like other personal

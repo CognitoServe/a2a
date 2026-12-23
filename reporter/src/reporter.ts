@@ -123,6 +123,8 @@ export interface ReporterOptions {
   readonly personalKeyProtector?: KeyProtector;
   /** The personal history viewer's port (default `VIEWER_PORT`; 0: any free port, for tests). */
   readonly personalViewerPort?: number;
+  /** The token-usage receiver's port (D-061); null for none (tests). */
+  readonly personalUsagePort?: number | null;
 }
 
 export interface DeliveryOptions {
@@ -258,6 +260,12 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       protector: options.personalKeyProtector ?? dpapiProtector,
       write: writeAtomically,
       lastEvents: () => readLastEvents(directory),
+      // Usage telemetry names provider session IDs; the same key as the hooks gives the same conversation (D-061).
+      sessionRef: (provider, sessionId) => {
+        const derived = deriveSessionRef(keyResult.key, provider, sessionId);
+        return derived.ok ? derived.sessionRef : undefined;
+      },
+      ...(options.personalUsagePort === undefined ? {} : { usagePort: options.personalUsagePort }),
       // The team dashboard's address for the viewer's link back: the configured server, or the enrolled one.
       dashboardUrl: () => {
         const url = delivery?.serverUrl ?? (team === undefined ? undefined : readCredentials(directory).current?.server_url);

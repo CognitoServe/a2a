@@ -88,7 +88,7 @@ describe('names and project labels', () => {
     store.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: now(), text: 'Keep me', truncated: false });
     store.close();
     const db = new DatabaseSync(join(BASE, 'v2.db'));
-    db.exec("ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; UPDATE meta SET v = CAST('2' AS BLOB) WHERE k = 'schema'");
+    db.exec("ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; DROP TABLE usage; UPDATE meta SET v = CAST('2' AS BLOB) WHERE k = 'schema'");
     db.close();
     const again = await openStore('v2.db');
     assert.equal(again.conversationInfo(REF_A)?.title, 'Keep me');

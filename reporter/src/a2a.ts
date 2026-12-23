@@ -23,6 +23,7 @@
  * Every command takes `--root <absolute path>` (default `%USERPROFILE%\.a2a`). Never prints secrets or file contents.
  */
 
+import { claudeUsage, codexUsage } from './usage-config.js';
 import { spawn } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -65,6 +66,7 @@ const USAGE = `usage:
   a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--user | --project <folder>] [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
     (setup without --claude/--codex connects every agent found here, for this user)
   a2a.js connect [--yes]   (this computer is enrolled: connect every agent found here)
+  a2a.js usage [status | enable | disable] [--claude] [--codex] [--yes]   (token usage from the agents' own telemetry, kept in personal history)
   a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
   a2a.js hooks <install|uninstall> --codex --managed [--yes]   (administrator; every user of this computer, no /hooks review)
   a2a.js start | stop | status [--project <folder>]
@@ -98,6 +100,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   remove: ['--project', '--delete-data', '--yes'],
   connect: ['--yes'],
   personal: ['--retention-days', '--max-mb', '--all', '--yes', '--print'],
+  usage: ['--claude', '--codex', '--yes'],
 };
 type Flags = ReadonlyMap<string, string>;
 
@@ -532,6 +535,29 @@ const PROBLEM: Readonly<Record<string, string>> = {
   viewer_unavailable: 'the local viewer could not start',
 };
 
+/** `usage`: shows, or with --yes changes, where Claude Code and Codex send their token usage (D-061). */
+function usage(io: Io, words: readonly string[], flags: Flags): number {
+  const action = words[0] ?? 'status';
+  if (words.length > 1 || (action !== 'status' && action !== 'enable' && action !== 'disable')) throw new UsageError(USAGE);
+  const apply = action !== 'status' && flags.has('--yes');
+  const only = flags.has('--claude') || flags.has('--codex');
+  const reports = [
+    ...(!only || flags.has('--claude') ? [['Claude Code', claudeUsage(action, apply, io.env)] as const] : []),
+    ...(!only || flags.has('--codex') ? [['Codex', codexUsage(action, apply, io.env)] as const] : []),
+  ];
+  for (const [name, r] of reports) {
+    const state = r.state === 'enabled' ? 'sends token usage to A2A' : r.state === 'disabled' ? 'does not send token usage to A2A' : r.state === 'conflict' ? `left alone: ${r.detail}` : `cannot read the file (${r.detail})`;
+    io.say(`${name}: ${state} (${r.file})`);
+  }
+  if (action !== 'status' && !apply) {
+    io.say(action === 'enable'
+      ? 'Nothing changed. With --yes, A2A adds to these files: for Claude Code an "env" block (CLAUDE_CODE_ENABLE_TELEMETRY=1, logs over http/json to 127.0.0.1:8797, metrics off); for Codex an [otel] table (logs to 127.0.0.1:8797, log_user_prompt = false). Only token numbers, model and session are kept; prompts and tool details stay off. New sessions pick it up; restart open ones.'
+      : 'Nothing changed. With --yes, A2A removes exactly what "usage enable" added.');
+  }
+  io.say('Usage is kept only while personal history is recording, on this computer, and is deleted with its conversation.');
+  return reports.some(([, r]) => r.state === 'unreadable') ? 1 : 0;
+}
+
 async function personal(io: Io, root: string, words: readonly string[], flags: Flags): Promise<number> {
   const [action, ...extra] = words;
   if (action === undefined || extra.length > 0) throw new UsageError(USAGE);
@@ -648,6 +674,7 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
     if (command === 'hooks') return hooks(io, root, words, flags);
     if (command === 'label') return label(io, root, words, flags);
     if (command === 'personal') return await personal(io, root, words, flags);
+    if (command === 'usage') return usage(io, words, flags);
     if (command === 'connect') {
       if (words.length > 0) throw new UsageError(USAGE);
       return await connectAll(io, root, flags);
