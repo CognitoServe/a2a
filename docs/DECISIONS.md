@@ -668,6 +668,18 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-059 — Deterministic, local-only task and turn summaries (2026-12-23)
+- **Decision:** summaries are derived in the reporter, on request, from the recorded prompts, final messages and observed
+  events: the person's first sentences as "You asked", the agent's first sentences as "Agent reports" (labelled as its
+  own words, test claims marked "not verified"), problem sentences by a bounded keyword match, outcome and state from
+  turn status and the last observed event. No model, no network; nothing stored (an in-memory cache keyed on the
+  conversation's change marks, cleared on deletion), so retention and deletion apply automatically. Shown only in the
+  local viewer: the team dashboard gets nothing new (its existing link leads to the viewer).
+- **Rejected for now:** model summarization. It would read better on long final messages, but needs either a local
+  model (new dependency) or sending private content out. If wanted later: an opt-in local model run by the reporter
+  off the hook path, output held in the encrypted store, deleted with its conversation.
+- **Status:** Accepted (EXP-4.39).
+
 ## D-058 — Graphify as an optional development tool (2026-12-23)
 - **Decision:** keep Graphify (`graphifyy` 0.9.132) project-local and development-only, driven through one script that
   feeds it an allowlisted mirror, keeps it offline and checks freshness by file content. No Graphify installers,

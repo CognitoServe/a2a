@@ -18,6 +18,7 @@ import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
 import type { PersonalStore } from './personal-store.js';
+import { deriveStatus, summarizeConversation, type SessionSummary } from './personal-summary.js';
 import { VIEWER_ASSETS } from './personal-viewer-assets.js';
 
 const SESSION_REF = /^[0-9a-f]{64}$/;
@@ -52,6 +53,24 @@ export async function startViewer(
 ): Promise<Viewer | undefined> {
   const expected = Buffer.from(`Bearer ${token}`);
   let origin = '';
+  // Summaries (D-059) are derived from content, so they live only here, in memory: recomputed when the conversation
+  // changes (or each minute, for time-based states), dropped on any deletion, never written or sent.
+  const summaries = new Map<string, { readonly key: string; readonly value: SessionSummary }>();
+  const summaryOf = (history: PersonalStore, ref: string): SessionSummary | undefined => {
+    const found = history.conversation(ref);
+    if (found === undefined) {
+      summaries.delete(ref);
+      return undefined;
+    }
+    const key = `${found.conversation.last_at}|${found.turns.length}|${found.timeline.length}|${found.ended}|${Math.floor(Date.now() / 60_000)}`;
+    const cached = summaries.get(ref);
+    if (cached?.key === key) return cached.value;
+    const value = summarizeConversation(found);
+    summaries.delete(ref);
+    summaries.set(ref, { key, value });
+    if (summaries.size > 64) summaries.delete(summaries.keys().next().value as string);
+    return value;
+  };
   const server: Server = createServer((request, response) => {
     try {
       handle(request, response);
@@ -82,8 +101,18 @@ export async function startViewer(
       return send(response, setPaused(url.pathname.endsWith('pause')) ? 200 : 409, status());
     }
     if (request.method === 'GET' && url.pathname === '/api/conversations') {
-      return send(response, 200, { conversations: history.conversations(integer(url.searchParams.get('limit'), 1, 500) ?? 100, integer(url.searchParams.get('offset'), 0, 1_000_000) ?? 0) });
+      const now = Date.now();
+      const conversations = history.conversations(integer(url.searchParams.get('limit'), 1, 500) ?? 100, integer(url.searchParams.get('offset'), 0, 1_000_000) ?? 0);
+      return send(response, 200, {
+        conversations: conversations.map((c) => ({ ...c, state: deriveStatus({ lastTurnStatus: c.last_turn_status, lastEvent: c.last_event, lastAt: c.last_at, ended: c.ended, now }) })),
+      });
     }
+    const parts = url.pathname.split('/');
+    if (request.method === 'GET' && parts.length === 5 && parts[2] === 'conversations' && SESSION_REF.test(parts[3] ?? '') && parts[4] === 'summary') {
+      const summary = summaryOf(history, parts[3] as string);
+      return summary === undefined ? send(response, 404, { error: 'not_found' }) : send(response, 200, summary);
+    }
+    if (parts.length > 4) return send(response, 404, { error: 'not_found' });
     if (request.method === 'GET' && url.pathname === '/api/search') return send(response, 200, { hits: history.search((url.searchParams.get('q') ?? '').slice(0, 500)) });
     if (resource === 'conversations' && ref !== undefined && SESSION_REF.test(ref)) {
       if (request.method === 'GET') {
@@ -91,10 +120,14 @@ export async function startViewer(
         const found = history.conversation(ref, { ...(before === undefined ? {} : { before }), limit: integer(url.searchParams.get('limit'), 1, 200) ?? 30 });
         return found === undefined ? send(response, 404, { error: 'not_found' }) : send(response, 200, found);
       }
-      if (request.method === 'DELETE') return send(response, history.deleteConversation(ref) ? 200 : 404, {});
+      if (request.method === 'DELETE') {
+        summaries.delete(ref);
+        return send(response, history.deleteConversation(ref) ? 200 : 404, {});
+      }
     }
     if (request.method === 'DELETE' && url.pathname === '/api/conversations' && request.headers['x-confirm'] === 'delete-all') {
       history.deleteAll();
+      summaries.clear();
       return send(response, 200, {});
     }
     if (request.method === 'GET' && url.pathname === '/api/export') {

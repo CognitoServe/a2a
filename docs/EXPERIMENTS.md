@@ -1853,3 +1853,22 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   type and folder instead.
 - **Benchmark:** see `docs/GRAPHIFY.md`: −18.8% and −16.2% agent tokens (−17.5% total), equal accuracy, about twice the
   wall time before the query fix; 3 of 5 tasks not run to save tokens.
+
+## EXP-4.39 — Task and turn summaries, real sessions (2026-12-23)
+- **Setup:** reporter rebuilt and restarted; harmless `A2A-TEST2` prompts; Claude Code CLI (2 sessions started together,
+  one resumed with a new goal), Codex CLI 1 turn (`--dangerously-bypass-hook-trust` on that invocation only).
+- **Results (viewer API and browser):** each session kept its own request; the resumed one showed "You first asked" and
+  "Latest instruction" separately; "Then say the tests passed" produced "Says tests passed (not verified by A2A)";
+  the agent's report of a missing file appeared under "Problems it mentions" with "1 read, 1 failed" observed; Codex
+  turn: `command × 1`, completed; every session "Ended" after `session_end`; the live session showed "Working".
+- **Not reproduced live:** an interrupted turn. The attempt (`sleep 45`, process killed) was refused by Claude Code itself
+  and finished normally; interruption, missing prompts and messages, failures and quiet sessions are covered by tests.
+- **Privacy:** server `pg_dump`, server logs and the reporter folder outside `personal/`: 0 matches for the test text.
+  Deleting each conversation made its summary return 404. Summaries are imported only by the viewer (graph `importers`,
+  confirmed by grep); the page renders them with `textContent` only.
+- **Bounds:** 150 KB hostile prompt (unclosed tags, 60k sentences, 50k `*`) summarized in < 300 ms (test).
+- **Viewer token (F-3 of Block 1):** binding 127.0.0.1:8796 while A2A holds it fails (10048, and 13 with
+  `SO_REUSEADDR`); the token is new on every reporter start (verified), so a page served on the port while A2A is
+  stopped can at most read an expired token. Accepted residual risk, unchanged.
+- **Bug found:** `a2a status | head -1` crashed with an unhandled EPIPE; fixed, regression test fails without the fix.
+- **Tests:** reporter 655/655 after the change (654 + the EPIPE test).

@@ -48,6 +48,10 @@ export interface Conversation {
   readonly turns: number;
   /** The repository label the person chose for the folder (D-040), if any; not content. */
   readonly project: string | null;
+  /** For the list's state (D-059): the last turn's response status, the last observed event, an observed end. */
+  readonly last_turn_status: string | null;
+  readonly last_event: { readonly type: string; readonly at: string } | null;
+  readonly ended: boolean;
 }
 
 /** One Level 1 event of the conversation (metadata the reporter already receives; never content). */
@@ -108,6 +112,12 @@ export interface StoreLimits {
 }
 
 const SCHEMA_VERSION = '2';
+/** Per-conversation columns for lists: turn count, last turn status, last observed event, observed end. */
+const LIST_COLUMNS = `(SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns,
+  (SELECT response_status FROM turns t WHERE t.session_ref = c.session_ref ORDER BY seq DESC LIMIT 1) AS last_turn_status,
+  (SELECT type FROM timeline x WHERE x.session_ref = c.session_ref ORDER BY at DESC, id DESC LIMIT 1) AS last_event_type,
+  (SELECT at FROM timeline x WHERE x.session_ref = c.session_ref ORDER BY at DESC, id DESC LIMIT 1) AS last_event_at,
+  EXISTS (SELECT 1 FROM timeline x WHERE x.session_ref = c.session_ref AND type = 'session_end') AS ended`;
 /** Timeline events kept per conversation; later ones are dropped (the page says so). */
 export const TIMELINE_CAP = 5000;
 const CHECK_TEXT = 'a2a personal history';
@@ -313,6 +323,9 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     title: titleFor(row),
     turns: Number(row['turns'] ?? 0),
     project: (row['project'] as string | null) ?? null,
+    last_turn_status: (row['last_turn_status'] as string | null) ?? null,
+    last_event: typeof row['last_event_type'] === 'string' ? { type: row['last_event_type'], at: row['last_event_at'] as string } : null,
+    ended: Number(row['ended'] ?? 0) === 1,
   });
   const toTurn = (turn: Row): Turn => ({
     seq: turn['seq'] as number,
@@ -394,13 +407,13 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
 
     conversations(limit = 200, offset = 0) {
       const rows = q(
-        'SELECT c.*, (SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns FROM conversations c ORDER BY last_at DESC LIMIT ? OFFSET ?',
+        `SELECT c.*, ${LIST_COLUMNS} FROM conversations c ORDER BY last_at DESC LIMIT ? OFFSET ?`,
       ).all(Math.min(Math.max(1, limit), 1000), Math.max(0, Math.floor(offset))) as Row[];
       return rows.map(toConversation);
     },
 
     conversation(sessionRef, page = {}) {
-      const row = q('SELECT c.*, (SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns FROM conversations c WHERE session_ref = ?').get(sessionRef) as Row | undefined;
+      const row = q(`SELECT c.*, ${LIST_COLUMNS} FROM conversations c WHERE session_ref = ?`).get(sessionRef) as Row | undefined;
       if (row === undefined) return undefined;
       const before = page.before ?? Number.MAX_SAFE_INTEGER;
       const limit = Math.min(Math.max(1, page.limit ?? 1_000_000), 1_000_000);

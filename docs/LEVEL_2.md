@@ -85,6 +85,15 @@ Exact provider text and derived values are separate columns and labelled differe
 first line, locally, without any model call. Duplicates are ignored by `(session_ref, turn_key, kind)`; late events
 fill gaps without reordering by arrival time.
 
+## Summaries (D-059)
+
+The viewer's "Current task" panel and each turn's line are derived on request from the stored prompts, final messages
+and timeline (`reporter/src/personal-summary.ts`): what you asked (your words), what A2A observed (tool categories,
+failures, permission requests), what the agent reports (its words, marked unverified), problems it mentions, the turn
+outcome and the session state with its reason. Nothing is guessed: a missing prompt or message shows as missing. They
+are as private as the conversation: never stored, never sent, gone when the conversation is deleted, and not shown on
+the team dashboard.
+
 ## Privacy risks and controls
 
 | Risk | Control |

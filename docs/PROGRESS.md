@@ -655,6 +655,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   verified; Codex desktop app blocked by untrusted hooks.
 - Graphify integrated as a development-only code graph (D-058, EXP-4.38, `docs/GRAPHIFY.md`): `/a2a-graph`, offline,
   allowlisted; −17.5% agent tokens on two benchmark tasks with equal accuracy.
+- Level 2 Block 2: task and turn summaries in the personal viewer (D-059, EXP-4.39): current task, state and attention
+  reason, per-turn outcome and observed activity, the agent's claims labelled as unverified; local and deterministic.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

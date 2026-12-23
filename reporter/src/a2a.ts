@@ -664,6 +664,11 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
 }
 
 if (process.argv[1] !== undefined && SELF === resolve(process.argv[1])) {
+  // A reader that stops early (`a2a status | head -1`) is not an error: stop writing quietly.
+  process.stdout.on('error', (error: NodeJS.ErrnoException) => {
+    if (error.code === 'EPIPE') process.exit(process.exitCode ?? 0);
+    throw error;
+  });
   process.exitCode = await run(process.argv.slice(2), {
     env: process.env,
     say: (line) => process.stdout.write(`${line}\n`),

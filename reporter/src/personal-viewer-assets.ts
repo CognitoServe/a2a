@@ -72,7 +72,15 @@ details{margin-top:8px;font-size:12px}summary{cursor:pointer;color:var(--muted)}
 ol.tl{list-style:none;margin:6px 0 0;padding:0 0 0 10px;border-left:1px solid var(--line)}
 ol.tl li{display:flex;gap:10px;padding:1px 0}ol.tl time{color:var(--muted);font-variant-numeric:tabular-nums;min-width:70px}
 ol.tl .fail{color:var(--red)}ol.tl .perm{color:var(--amber)}
-main.locked{display:block;height:auto}.center{max-width:560px;margin:60px auto;text-align:center}.center code{display:block;margin:12px 0;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:6px;font:13px ui-monospace,Consolas,monospace;color:var(--cyan)}
+main.locked{display:block;height:auto}.task{border:1px solid rgba(34,211,238,.35);border-radius:10px;background:var(--panel);padding:12px 16px;margin-bottom:16px}
+.task h2{font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:0 0 8px}
+.task dl{display:grid;grid-template-columns:150px 1fr;gap:6px 14px;margin:8px 0 0}.task dt{color:var(--muted);font-size:12px}.task dd{margin:0}
+.task ul{margin:0;padding-left:18px}.claim{color:var(--muted);font-size:11px}
+.st{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:600}.st::before{content:'';width:8px;height:8px;border-radius:50%;background:currentColor}
+.st.working{color:var(--cyan)}.st.needs_approval,.st.quiet{color:var(--amber)}.st.failed{color:var(--red)}.st.your_turn{color:var(--green)}.st.ended,.st.empty{color:var(--muted)}
+.attn{color:var(--amber);font-size:12px;margin-left:8px}.strip{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted);padding:8px 16px;border-bottom:1px solid var(--line)}
+.strip .bad{color:var(--red)}.strip .ok{color:var(--green)}.strip .warn{color:var(--amber)}
+.center{max-width:560px;margin:60px auto;text-align:center}.center code{display:block;margin:12px 0;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:6px;font:13px ui-monospace,Consolas,monospace;color:var(--cyan)}
 @media (max-width:800px){main{grid-template-columns:1fr;height:auto}aside{border-right:0;max-height:45vh}}
 `;
 
@@ -158,7 +166,8 @@ const JS = `'use strict';
   let selected = null; let shown = 0;
   function item(c) {
     const li = el('li'); li.tabIndex = 0; li.setAttribute('aria-selected', String(c.session_ref === selected)); li.dataset.ref = c.session_ref;
-    li.append(el('div', 't', c.title || (c.turns ? 'Untitled conversation' : 'Activity only, no prompt recorded')), el('div', 'muted small', NAME[c.provider] + (c.project ? ' · ' + c.project : '') + ' · ' + c.turns + (c.turns === 1 ? ' turn · ' : ' turns · ') + when(c.last_at)));
+    const st = el('div', 'small'); if (c.state) { st.append(el('span', 'st ' + c.state.state, STATE[c.state.state])); if (c.state.attention) st.append(el('span', 'attn', c.state.attention)); }
+    li.append(el('div', 't', c.title || (c.turns ? 'Untitled conversation' : 'Activity only, no prompt recorded')), st, el('div', 'muted small', NAME[c.provider] + (c.project ? ' · ' + c.project : '') + ' · ' + c.turns + (c.turns === 1 ? ' turn · ' : ' turns · ') + when(c.last_at)));
     li.onclick = () => open(c.session_ref).catch(fail); li.onkeydown = (e) => { if (e.key === 'Enter') open(c.session_ref).catch(fail); };
     return li;
   }
@@ -177,6 +186,32 @@ const JS = `'use strict';
   // ---------- one conversation
   const EVENT = { session_start: 'Session started', session_end: 'Session ended', prompt_submit: 'Prompt sent', tool_use_start: 'Tool started', tool_use_end: 'Tool finished', tool_use_failure: 'Tool failed', permission_request: 'Permission asked', agent_stop: 'Turn finished', agent_turn_failure: 'Turn failed' };
   const startOf = (t) => t.prompt_at || t.response_at || '';
+  const STATE = { working: 'Working', needs_approval: 'Needs approval', your_turn: 'Your turn', failed: 'Failed', ended: 'Ended', quiet: 'Quiet, no final message', empty: 'Nothing recorded' };
+  const OUTCOME = { completed: ['Completed', 'ok'], no_message: ['Ended, no message from the agent', 'warn'], failed: ['Failed (reported by the agent)', 'bad'], interrupted: ['Ended without a final message', 'warn'], running: ['Running, or stopped before it finished', 'warn'] };
+  const span = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h'; };
+  const toolText = (o) => { const parts = Object.entries(o.tools).map(([k, n]) => n + ' ' + k); if (o.tool_failures) parts.push(o.tool_failures + ' failed'); if (o.permissions) parts.push(o.permissions + (o.permissions === 1 ? ' permission request' : ' permission requests')); return parts.length ? parts.join(', ') : 'no tool activity'; };
+  function taskPanel(s) {
+    const box = el('section', 'task'); box.setAttribute('aria-label', 'Current task');
+    const head = el('div'); head.append(el('span', 'st ' + s.state, STATE[s.state])); if (s.attention) head.append(el('span', 'attn', '⚠ ' + s.attention));
+    box.append(el('h2', null, 'Current task'), head, el('p', 'small', s.reason));
+    const dl = el('dl'); const row = (k, v) => { if (v === null || v === undefined || v === '') return; const dd = el('dd'); if (typeof v === 'string') dd.textContent = v; else dd.append(v); dl.append(el('dt', null, k), dd); };
+    if (s.instruction_changed) { row('You first asked', s.objective); row('Latest instruction', s.latest_instruction); }
+    else row('You asked', s.latest_instruction || 'No prompt was recorded for this session.');
+    row('Last observed', s.last_activity ? s.last_activity.text + ' · ' + when(s.last_activity.at) : 'No activity observed.');
+    row('Observed in total', toolText(s.observed) + ' · ' + s.turns.length + (s.turns.length === 1 ? ' turn' : ' turns') + ' · ' + span(s.duration_ms));
+    if (s.reported.length) { const ul = el('ul'); for (const r of s.reported) ul.append(el('li', null, r.text)); const v = el('div'); v.append(ul, el('div', 'claim', "The agent's own words from its final messages; A2A did not verify them.")); row('Agent reports', v); }
+    if (s.problems.length) { const ul = el('ul'); for (const p of s.problems) ul.append(el('li', null, p)); row('Problems it mentions', ul); }
+    box.append(dl);
+    return box;
+  }
+  function turnStrip(ts) {
+    const strip = el('div', 'strip'); if (!ts) return strip;
+    const [label, cls] = OUTCOME[ts.outcome];
+    strip.append(el('span', cls, label + (ts.started_at && ts.ended_at ? ' · ' + span(Date.parse(ts.ended_at) - Date.parse(ts.started_at)) : '')), el('span', null, 'Observed: ' + toolText(ts.observed)));
+    if (ts.claims_tests_passed) strip.append(el('span', 'warn', 'Says tests passed (not verified by A2A)'));
+    if (ts.problems.length) strip.append(el('span', 'bad', 'Mentions a problem'));
+    return strip;
+  }
   function timelineFor(t, next, events) {
     const from = startOf(t); const until = next ? startOf(next) : '\\uffff';
     return events.filter((e) => e.at >= from && e.at < until && e.type !== 'prompt_submit');
@@ -190,8 +225,8 @@ const JS = `'use strict';
     }
     return ol;
   }
-  function turnView(t, isLast, ended, events) {
-    const box = el('article', 'turn');
+  function turnView(t, isLast, ended, events, ts) {
+    const box = el('article', 'turn'); box.append(turnStrip(ts));
     const p = el('div', 'part'); const pl = el('div', 'label'); pl.append(el('span', 'you', 'You wrote'), el('span', null, when(t.prompt_at)));
     p.append(pl, t.prompt === null ? el('p', 'muted', 'No prompt recorded for this turn. It may have started without a typed prompt (for example after a background task), or its prompt was not observed.') : el('div', 'prompt', t.prompt));
     if (t.prompt_truncated) p.append(el('div', 'cut', 'Cut at 256 KB.'));
@@ -232,18 +267,20 @@ const JS = `'use strict';
       const meta = el('div', 'meta');
       meta.append(el('span', 'badge', NAME[c.provider]), ...(c.project ? [el('span', null, 'Project ' + c.project)] : []), el('span', null, 'Session ' + ref.slice(0, 12)), el('span', null, 'Started ' + when(c.first_at)), el('span', null, 'Last activity ' + when(c.last_at)), el('span', null, c.turns + (c.turns === 1 ? ' turn' : ' turns')), el('span', page.ended ? null : 'ok', page.ended ? 'Session ended' : 'Session not reported ended'));
       if (page.timeline_capped) meta.append(el('span', 'warn', 'Activity list full: later events not kept'));
-      d.append(bar, meta, el('div', null), el('div', null));
+      const summary = await api('/api/conversations/' + ref + '/summary').catch(() => null);
+      current.summary = summary; current.bySeq = new Map((summary ? summary.turns : []).map((x) => [x.seq, x]));
+      d.append(bar, meta, summary ? taskPanel(summary) : el('div'), el('div', null), el('div', null));
     }
     current.turns = page.turns.concat(current.turns);
     current.timeline = page.timeline.concat(current.timeline.filter((e) => !page.timeline.some((p) => p.at === e.at && p.type === e.type)));
-    const [, , earlierBox, turnsBox] = d.children;
+    const [, , , earlierBox, turnsBox] = d.children;
     earlierBox.replaceChildren();
     if (page.has_earlier) { const b = el('button', null, 'Load earlier turns'); b.type = 'button'; b.onclick = () => open(ref, current.turns[0].seq).catch(fail); earlierBox.append(b); }
     turnsBox.replaceChildren();
     const lead = current.turns.length && !page.has_earlier ? current.timeline.filter((e) => e.at < startOf(current.turns[0])) : [];
     if (lead.length) { const pre = el('details'); pre.append(el('summary', null, 'Before the first turn: ' + lead.length + (lead.length === 1 ? ' event' : ' events')), eventList(lead)); turnsBox.append(pre); }
     if (!current.turns.length) turnsBox.append(el('p', 'muted', 'No prompt or final message was recorded for this session. Activity observed:'), eventList(current.timeline));
-    current.turns.forEach((t, i) => turnsBox.append(turnView(t, i === current.turns.length - 1, current.ended, timelineFor(t, current.turns[i + 1], current.timeline))));
+    current.turns.forEach((t, i) => turnsBox.append(turnView(t, i === current.turns.length - 1, current.ended, timelineFor(t, current.turns[i + 1], current.timeline), current.bySeq.get(t.seq))));
     if (!before && turnsBox.lastElementChild) turnsBox.lastElementChild.scrollIntoView({ block: 'end' });
   }
   async function download(ref) {
