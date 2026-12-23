@@ -906,7 +906,9 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
 
     it('serves no request before protection is verified and closes connections made during start-up (F2)', async () => {
       const root = freshRoot();
-      const outcome = await withPipeRestrictionDelayed(1_500, async () => {
+      // 4 s, not 1.5 s: under a loaded full-suite run the two connections below could arrive after protection completed
+      // (then they are ordinary connections, closed only by the 10 s request timeout), which failed this test once (EXP-4.46).
+      const outcome = await withPipeRestrictionDelayed(4_000, async () => {
         const starting = startReporter({ root, requestTimeoutMs: 10_000 });
         let reachable = 'ENOENT';
         for (const deadline = Date.now() + 30_000; reachable !== 'connected' && Date.now() < deadline; ) {
