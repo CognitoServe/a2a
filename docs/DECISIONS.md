@@ -668,6 +668,14 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-060 — Session names stay local (2026-12-23)
+- **Decision:** the automatic title is the person's own first typed sentence, tidied (no rephrasing, no model). The
+  person can rename a session and set a project label in the personal viewer; the name is encrypted like other personal
+  text, both are stored only in the local history (schema 3) and deleted with the conversation. The shared dashboard
+  keeps showing only the repository label chosen with `a2a label` (D-040), which is already shared by design; names
+  and per-conversation labels are not sent, because a teammate-visible name would need its own opt-in and server field.
+- **Status:** Accepted (EXP-4.40).
+
 ## D-059 — Deterministic, local-only task and turn summaries (2026-12-23)
 - **Decision:** summaries are derived in the reporter, on request, from the recorded prompts, final messages and observed
   events: the person's first sentences as "You asked", the agent's first sentences as "Agent reports" (labelled as its

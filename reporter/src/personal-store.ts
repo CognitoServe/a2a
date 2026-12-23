@@ -44,7 +44,14 @@ export interface Conversation {
   readonly first_at: string;
   readonly last_at: string;
   /** Derived locally from the first prompt's first line. */
+  /** The name shown: the person's own name if set, otherwise the automatic title (D-060). */
   readonly title: string | null;
+  /** Derived from the first prompt the person typed; null when none gives one. */
+  readonly auto_title: string | null;
+  /** The person's own name for the session, kept until they reset it; never overwritten by new prompts. */
+  readonly custom_title: string | null;
+  /** Where `project` comes from: the person's label for this conversation, or the repository label (D-040). */
+  readonly project_source: 'custom' | 'repository' | null;
   readonly turns: number;
   /** The repository label the person chose for the folder (D-040), if any; not content. */
   readonly project: string | null;
@@ -94,8 +101,14 @@ export interface PersonalStore {
   addResponse(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string | null; truncated: boolean }): 'stored' | 'duplicate';
   /** A Level 1 event of a session (D-057): kept in the conversation's timeline; a failure marks its turn. */
   addEvent(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string }): void;
+  /** The person's own name for a conversation; null resets it to the automatic title. False if unknown or invalid. */
+  rename(sessionRef: string, title: string | null): boolean;
+  /** The person's project label for a conversation; null returns to the repository label. Local only. */
+  setProject(sessionRef: string, project: string | null): boolean;
   conversations(limit?: number, offset?: number): Conversation[];
   /** The whole conversation, or a page of it: the latest `limit` turns with `seq` below `before`. */
+  /** One conversation's list entry. */
+  conversationInfo(sessionRef: string): Conversation | undefined;
   conversation(sessionRef: string, page?: { readonly before?: number; readonly limit?: number }): ConversationPage | undefined;
   search(query: string, limit?: number): SearchHit[];
   deleteConversation(sessionRef: string): boolean;
@@ -111,7 +124,7 @@ export interface StoreLimits {
   readonly maxBytes: number;
 }
 
-const SCHEMA_VERSION = '2';
+const SCHEMA_VERSION = '3';
 /** Per-conversation columns for lists: turn count, last turn status, last observed event, observed end. */
 const LIST_COLUMNS = `(SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns,
   (SELECT response_status FROM turns t WHERE t.session_ref = c.session_ref ORDER BY seq DESC LIMIT 1) AS last_turn_status,
@@ -140,12 +153,13 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
       const version = db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: Uint8Array } | undefined;
       const check = db.prepare("SELECT v FROM meta WHERE k = 'check'").get() as { v: Uint8Array } | undefined;
       const found = version === undefined ? undefined : Buffer.from(version.v).toString();
-      if ((found !== '1' && found !== SCHEMA_VERSION) || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
+      if ((found !== '1' && found !== '2' && found !== SCHEMA_VERSION) || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
         db.close();
         return undefined;
       }
       // Version 1 (D-053) gains the timeline and the project label; its conversations are kept as they are.
       if (found === '1') migrateToV2(db);
+      if (found === '1' || found === '2') migrateToV3(db);
     } else {
       db.exec('PRAGMA journal_mode = DELETE; PRAGMA auto_vacuum = INCREMENTAL;');
       db.exec(`
@@ -162,6 +176,7 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
       `);
       db.prepare("INSERT INTO meta (k, v) VALUES ('schema', '1'), ('check', ?)").run(seal(key, CHECK_TEXT, 'check'));
       migrateToV2(db);
+      migrateToV3(db);
     }
     const store = createStore(db, key, limits);
     store.purge();
@@ -176,6 +191,19 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
   }
 }
 
+/** Schema 2 → 3 (D-060): the person's own name (encrypted, like titles) and project label for a conversation. */
+function migrateToV3(db: DatabaseSync): void {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('ALTER TABLE conversations ADD COLUMN custom_title BLOB; ALTER TABLE conversations ADD COLUMN custom_project TEXT;');
+    db.prepare("UPDATE meta SET v = '3' WHERE k = 'schema'").run();
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
 /** Schema 1 → 2 in one transaction: the timeline table and the conversation's project label. */
 function migrateToV2(db: DatabaseSync): void {
   db.exec('BEGIN IMMEDIATE');
@@ -187,7 +215,7 @@ function migrateToV2(db: DatabaseSync): void {
         at TEXT NOT NULL, type TEXT NOT NULL, activity TEXT);
       CREATE INDEX timeline_session ON timeline (session_ref, at);
     `);
-    db.prepare("UPDATE meta SET v = ? WHERE k = 'schema'").run(Buffer.from(SCHEMA_VERSION));
+    db.prepare("UPDATE meta SET v = ? WHERE k = 'schema'").run(Buffer.from('2'));
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -315,18 +343,30 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     }
     return stored;
   };
-  const toConversation = (row: Row): Conversation => ({
+  const customOf = (row: Row): string | null =>
+    row['custom_title'] instanceof Uint8Array ? (open(key, Buffer.from(row['custom_title']), `${row['session_ref'] as string}|custom_title`) ?? null) : null;
+  const toConversation = (row: Row): Conversation => {
+    const stored = titleFor(row);
+    const auto = stored === null ? null : (tidyTitle(stored) ?? null);
+    const custom = customOf(row);
+    const customProject = (row['custom_project'] as string | null) ?? null;
+    const repository = (row['project'] as string | null) ?? null;
+    return {
     session_ref: row['session_ref'] as string,
     provider: row['provider'] as Provider,
     first_at: row['first_at'] as string,
     last_at: row['last_at'] as string,
-    title: titleFor(row),
+    title: custom ?? auto,
+    auto_title: auto,
+    custom_title: custom,
     turns: Number(row['turns'] ?? 0),
-    project: (row['project'] as string | null) ?? null,
+    project: customProject ?? repository,
+    project_source: customProject !== null ? 'custom' : repository !== null ? 'repository' : null,
     last_turn_status: (row['last_turn_status'] as string | null) ?? null,
     last_event: typeof row['last_event_type'] === 'string' ? { type: row['last_event_type'], at: row['last_event_at'] as string } : null,
     ended: Number(row['ended'] ?? 0) === 1,
-  });
+    };
+  };
   const toTurn = (turn: Row): Turn => ({
     seq: turn['seq'] as number,
     turn_key: (turn['turn_key'] as string | null) ?? null,
@@ -385,6 +425,17 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       return result;
     },
 
+    rename(sessionRef, title) {
+      const clean = title === null ? null : cleanLabel(title, TITLE_CHARS);
+      if (clean === undefined) return false;
+      const value = clean === null ? null : seal(key, clean, `${sessionRef}|custom_title`);
+      return Number(q('UPDATE conversations SET custom_title = ? WHERE session_ref = ?').run(value, sessionRef).changes) === 1;
+    },
+    setProject(sessionRef, project) {
+      const clean = project === null ? null : cleanLabel(project, PROJECT_CHARS);
+      if (clean === undefined) return false;
+      return Number(q('UPDATE conversations SET custom_project = ? WHERE session_ref = ?').run(clean, sessionRef).changes) === 1;
+    },
     addEvent({ provider, sessionRef, at, type, activity, project }) {
       transaction(() => {
         touch(provider, sessionRef, at);
@@ -412,6 +463,10 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       return rows.map(toConversation);
     },
 
+    conversationInfo(sessionRef) {
+      const row = q(`SELECT c.*, ${LIST_COLUMNS} FROM conversations c WHERE session_ref = ?`).get(sessionRef) as Row | undefined;
+      return row === undefined ? undefined : toConversation(row);
+    },
     conversation(sessionRef, page = {}) {
       const row = q(`SELECT c.*, ${LIST_COLUMNS} FROM conversations c WHERE session_ref = ?`).get(sessionRef) as Row | undefined;
       if (row === undefined) return undefined;
@@ -498,6 +553,45 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     },
   };
   return store;
+}
+
+const PROJECT_CHARS = 60;
+
+/** A name the person typed: one line, no control characters, trimmed; undefined when empty or too long. */
+function cleanLabel(text: string, max: number): string | undefined {
+  const clean = text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  return clean === '' || clean.length > max ? undefined : clean;
+}
+
+/** Polite or conversational openings that say nothing about the task. */
+const LEAD_IN = /^(?:(?:hey|hi|hello|ok(?:ay)?|so|now|alright|great|thanks|thank you)\b[\s,!.:-]*)*(?:(?:can|could|would|will) you(?: please)?|please|pls|i (?:want|need|would like) you to|i(?:'d| would) like you to|i want to|i need to|help me(?: to)?|let'?s|go ahead and)\s+/i;
+
+/**
+ * A short, readable title from the first typed line (D-060): Markdown, code and link marks removed, a polite opening
+ * dropped, the first sentence kept, at most `TITLE_CHARS`, first letter capitalized. Only the person's own words: no
+ * word is added or rephrased; undefined when nothing meaningful is left (the viewer then says so).
+ */
+export function tidyTitle(line: string): string | undefined {
+  let text = line
+    .slice(0, TITLE_SCAN_CHARS)
+    .replace(/`{3,}.*$/, '')
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*(?:#{1,6}|>|[-*+]|\d{1,3}[.)])\s+/, '')
+    .replace(/(\*\*|__)(.*?)\1/g, '$2')
+    .replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  text = text.replace(LEAD_IN, '').trim();
+  const sentence = /^(.{12,}?[.!?])(?:\s|$)/u.exec(text)?.[1] ?? text;
+  text = sentence.replace(/[\s.!:;,]+$/u, '').trim();
+  if (!/[\p{L}\p{N}]/u.test(text)) return undefined;
+  if (text.length > TITLE_CHARS) {
+    const cut = text.slice(0, TITLE_CHARS - 1);
+    const space = cut.lastIndexOf(' ');
+    text = `${(space > TITLE_CHARS / 2 ? cut.slice(0, space) : cut).replace(/[\s,;:-]+$/u, '')}…`;
+  }
+  return text.charAt(0).toLocaleUpperCase() + text.slice(1);
 }
 
 /** A title that is only a wrapper tag, from before titles skipped wrapper blocks. */

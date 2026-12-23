@@ -112,6 +112,35 @@ export async function startViewer(
       const summary = summaryOf(history, parts[3] as string);
       return summary === undefined ? send(response, 404, { error: 'not_found' }) : send(response, 200, summary);
     }
+    if (request.method === 'PUT' && parts.length === 5 && parts[2] === 'conversations' && SESSION_REF.test(parts[3] ?? '') && (parts[4] === 'name' || parts[4] === 'project')) {
+      // The person's own name or project label (D-060): a small JSON body, `{ "value": "…" }`, or `null` to reset.
+      const target = parts[3] as string;
+      const field = parts[4];
+      let body = '';
+      let tooLarge = false;
+      request.setEncoding('utf8');
+      request.on('data', (chunk: string) => {
+        body += chunk;
+        if (body.length > 2048) {
+          tooLarge = true;
+          request.destroy();
+        }
+      });
+      request.on('end', () => {
+        if (tooLarge) return;
+        let value: unknown;
+        try {
+          value = (JSON.parse(body) as { value?: unknown }).value;
+        } catch {
+          return send(response, 400, { error: 'invalid_body' });
+        }
+        if (value !== null && typeof value !== 'string') return send(response, 400, { error: 'invalid_body' });
+        const done = field === 'name' ? history.rename(target, value) : history.setProject(target, value);
+        return done ? send(response, 200, history.conversationInfo(target) ?? {}) : send(response, 400, { error: 'invalid_value' });
+      });
+      request.on('error', () => send(response, 400, { error: 'invalid_body' }));
+      return;
+    }
     if (parts.length > 4) return send(response, 404, { error: 'not_found' });
     if (request.method === 'GET' && url.pathname === '/api/search') return send(response, 200, { hits: history.search((url.searchParams.get('q') ?? '').slice(0, 500)) });
     if (resource === 'conversations' && ref !== undefined && SESSION_REF.test(ref)) {

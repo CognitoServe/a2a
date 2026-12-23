@@ -169,7 +169,7 @@ const JS = `'use strict';
   function item(c) {
     const li = el('li'); li.tabIndex = 0; li.setAttribute('aria-selected', String(c.session_ref === selected)); li.dataset.ref = c.session_ref;
     const st = el('div', 'small'); if (c.state) { st.append(el('span', 'st ' + c.state.state, STATE[c.state.state])); if (c.state.attention) st.append(el('span', 'attn', c.state.attention)); }
-    li.append(el('div', 't', c.title || (c.turns ? 'Untitled conversation' : 'Activity only, no prompt recorded')), st, el('div', 'muted small', NAME[c.provider] + (c.project ? ' · ' + c.project : '') + ' · ' + c.turns + (c.turns === 1 ? ' turn · ' : ' turns · ') + when(c.last_at)));
+    li.append(el('div', 't', (c.title || (c.turns ? 'Untitled: no prompt recorded' : 'Activity only, no prompt recorded')) + (c.custom_title ? ' ✎' : '')), st, el('div', 'muted small', NAME[c.provider] + (c.project ? ' · ' + c.project : '') + ' · ' + c.turns + (c.turns === 1 ? ' turn · ' : ' turns · ') + when(c.last_at)));
     li.onclick = () => open(c.session_ref).catch(fail); li.onkeydown = (e) => { if (e.key === 'Enter') open(c.session_ref).catch(fail); };
     return li;
   }
@@ -265,17 +265,25 @@ const JS = `'use strict';
       const exp = el('button', null, 'Export'); exp.type = 'button'; exp.onclick = () => download(ref).catch(fail);
       const del = el('button', 'danger', 'Delete conversation'); del.type = 'button';
       del.onclick = async () => { if (confirm('Delete this conversation from this computer? This cannot be undone.')) { await api('/api/conversations/' + ref, { method: 'DELETE' }).catch(fail); selected = null; d.replaceChildren(el('p', 'muted', 'Conversation deleted.')); await refresh(); } };
-      bar.append(el('h1', null, c.title || 'Untitled conversation'), exp, del);
+      const save = async (field, value) => { await api('/api/conversations/' + ref + '/' + field, { method: 'PUT', body: JSON.stringify({ value }) }).catch(fail); await list(); await open(ref); };
+      const ren = el('button', null, 'Rename'); ren.type = 'button';
+      ren.onclick = () => { const v = prompt('Name for this session (only on this computer):', c.title || ''); if (v !== null && v.trim()) save('name', v.trim().slice(0, 80)); };
+      const proj = el('button', null, c.project ? 'Edit project' : 'Set project'); proj.type = 'button';
+      proj.onclick = () => { const v = prompt('Project label for this session (only on this computer; empty to clear):', c.project_source === 'custom' ? c.project : ''); if (v !== null) save('project', v.trim() ? v.trim().slice(0, 60) : null); };
+      const extra = [];
+      if (c.custom_title) { const reset = el('button', null, 'Use automatic name'); reset.type = 'button'; reset.onclick = () => save('name', null); extra.push(reset); }
+      bar.append(el('h1', null, c.title || 'Untitled: no prompt recorded'), ren, ...extra, proj, exp, del);
+      const origin = el('div', 'muted small', c.custom_title ? 'Your name for this session' + (c.auto_title ? ' · automatic: ' + c.auto_title : '') : c.auto_title ? 'Named automatically from your first prompt' : 'No prompt recorded, so no automatic name');
       const meta = el('div', 'meta');
-      meta.append(el('span', 'badge', NAME[c.provider]), ...(c.project ? [el('span', null, 'Project ' + c.project)] : []), el('span', null, 'Session ' + ref.slice(0, 12)), el('span', null, 'Started ' + when(c.first_at)), el('span', null, 'Last activity ' + when(c.last_at)), el('span', null, c.turns + (c.turns === 1 ? ' turn' : ' turns')), el('span', page.ended ? null : 'ok', page.ended ? 'Session ended' : 'Session not reported ended'));
+      meta.append(el('span', 'badge', NAME[c.provider]), ...(c.project ? [el('span', null, 'Project ' + c.project + (c.project_source === 'custom' ? ' (your label)' : ''))] : []), el('span', null, 'Session ' + ref.slice(0, 12)), el('span', null, 'Started ' + when(c.first_at)), el('span', null, 'Last activity ' + when(c.last_at)), el('span', null, c.turns + (c.turns === 1 ? ' turn' : ' turns')), el('span', page.ended ? null : 'ok', page.ended ? 'Session ended' : 'Session not reported ended'));
       if (page.timeline_capped) meta.append(el('span', 'warn', 'Activity list full: later events not kept'));
       const summary = await api('/api/conversations/' + ref + '/summary').catch(() => null);
       current.summary = summary; current.bySeq = new Map((summary ? summary.turns : []).map((x) => [x.seq, x]));
-      d.append(bar, meta, summary ? taskPanel(summary) : el('div'), el('div', null), el('div', null));
+      d.append(bar, origin, meta, summary ? taskPanel(summary) : el('div'), el('div', null), el('div', null));
     }
     current.turns = page.turns.concat(current.turns);
     current.timeline = page.timeline.concat(current.timeline.filter((e) => !page.timeline.some((p) => p.at === e.at && p.type === e.type)));
-    const [, , , earlierBox, turnsBox] = d.children;
+    const [, , , , earlierBox, turnsBox] = d.children;
     earlierBox.replaceChildren();
     if (page.has_earlier) { const b = el('button', null, 'Load earlier turns'); b.type = 'button'; b.onclick = () => open(ref, current.turns[0].seq).catch(fail); earlierBox.append(b); }
     turnsBox.replaceChildren();

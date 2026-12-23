@@ -94,6 +94,12 @@ outcome and the session state with its reason. Nothing is guessed: a missing pro
 are as private as the conversation: never stored, never sent, gone when the conversation is deleted, and not shown on
 the team dashboard.
 
+## Session names (D-060)
+
+Each conversation is named from your first typed sentence (tidied, never rephrased). You can rename it, go back to the
+automatic name, or give it a project label; these stay in the local history, encrypted where they are text you wrote,
+and are deleted with the conversation. The team dashboard shows only the repository label set with `a2a label`.
+
 ## Privacy risks and controls
 
 | Risk | Control |

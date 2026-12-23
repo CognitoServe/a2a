@@ -1872,3 +1872,17 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   stopped can at most read an expired token. Accepted residual risk, unchanged.
 - **Bug found:** `a2a status | head -1` crashed with an unhandled EPIPE; fixed, regression test fails without the fix.
 - **Tests:** reporter 655/655 after the change (654 + the EPIPE test).
+
+## EXP-4.40 — Session names (2026-12-23)
+- **Automatic titles:** `tidyTitle` over the first typed line: lead-ins ("can you please", "I want you to", "hi!") and
+  Markdown removed, first sentence, ≤ 80 characters, capitalized; French and Japanese kept as typed; code-only, blank or
+  wrapper-only prompts give no title (viewer: "Untitled: no prompt recorded"). 100k-character hostile input < 200 ms.
+- **Custom names and project labels:** rename, reset and project label verified in the store (persist across reopen,
+  not overwritten by a later prompt, other sessions untouched, removed with the conversation), over HTTP (401 without
+  token, 403 from another origin, 400 for invalid JSON, non-string or oversized body; HTML stored as text) and in the
+  browser on the real store (list ✎ mark, "Your name for this session · automatic: …", "(your label)"; then reset).
+- **Upgrade:** the real store went from schema 2 to 3 in place (4 conversations, 42 turns kept; backup taken first).
+- **Privacy:** server `pg_dump` and reporter files outside `personal/`: 0 matches for the test name and label.
+- **Tests:** reporter suite 655 + 4 new; one store-upgrade fixture fixed for the new columns. The F2 start-up test failed
+  once in a 10-minute full run under load and passes alone (timing; not related to this change).
+- **Not run live:** new Claude Code/Codex sessions for naming; titles come from the same stored prompts as Block 2.

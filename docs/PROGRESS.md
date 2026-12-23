@@ -657,6 +657,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   allowlisted; −17.5% agent tokens on two benchmark tasks with equal accuracy.
 - Level 2 Block 2: task and turn summaries in the personal viewer (D-059, EXP-4.39): current task, state and attention
   reason, per-turn outcome and observed activity, the agent's claims labelled as unverified; local and deterministic.
+- Level 2 Block 3: session names (D-060, EXP-4.40): tidied automatic titles, rename and reset, per-session project
+  label, all local to the personal viewer; store schema 3.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.
