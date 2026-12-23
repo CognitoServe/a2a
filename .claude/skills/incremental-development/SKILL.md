@@ -20,7 +20,8 @@ Follow every step in order. Do not skip steps. Do not start a step outside the a
    List measurable criteria, including privacy and failure-isolation criteria where agents or agent data are
    involved.
 4. **Inspect relevant code.**
-   Read the code and documents affected by the change before modifying anything.
+   Read the code and documents affected by the change before modifying anything. For changes that cross
+   components, `/a2a-graph` (if fresh) can find the affected files and tests first (`q affected`, `q tests`).
 5. **Identify risks and assumptions.**
    List risks (especially agent disruption and data leakage) and assumptions. Mark each assumption as
    verified or unverified; plan how to verify unverified ones.

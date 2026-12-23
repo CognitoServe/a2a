@@ -31,3 +31,10 @@ Details live in `docs/`. This file holds only permanent working rules.
 - `/incremental-development` — workflow for implementing an approved step.
 - `/a2a-security-review` — evidence-based A2A security review (strictly read-only).
 - `/security-review` is Claude Code's built-in command and is intentionally not overridden.
+- `/a2a-graph` — local code knowledge graph (Graphify, development only; `docs/GRAPHIFY.md`).
+
+## Code graph (optional)
+- For cross-component or architecture questions, check `node .claude/skills/a2a-graph/graph.mjs status` first; if
+  fresh, use targeted `... q` lookups (`def`, `callers`, `chain`, `affected`, `tests`) to pick files, then read them.
+- Read the actual source before modifying it; verify any relationship the graph suggests. Never load `graph.json`.
+- Skip the graph for simple changes; if it is stale or missing, update it or explore normally.

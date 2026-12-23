@@ -24,7 +24,9 @@ Scope: $ARGUMENTS (if empty, review the current uncommitted changes; if there ar
 - Do not run commands that transmit data over the network or change system state.
 
 ## Checklist
-Inspect each area and record either findings or "No issue found (what was checked)".
+Inspect each area and record either findings or "No issue found (what was checked)". To find every caller of a
+sensitive function or every route into a store, the code graph can help when fresh (read-only:
+`node .claude/skills/a2a-graph/graph.mjs q callers NAME`); confirm each result in the source.
 
 1. **Secret leakage** — credentials, tokens, keys or env vars in code, logs, events, errors, fixtures.
 2. **Raw payload persistence** — any raw hook input, prompt, tool argument, transcript or file content stored or queued.

@@ -1837,3 +1837,19 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   timeline. Claude Code desktop app sessions recorded (this machine). **Blocked:** Codex desktop app (hooks untrusted).
 - **Tests:** reporter personal 24 (store, timeline, paging, upgrade, titles, Markdown safety, port fallback, end to end),
   full reporter suites, dashboard 82.
+
+## EXP-4.38 — Graphify as a development knowledge graph (2026-12-23)
+- **Install:** `graphifyy==0.9.132` (official PyPI name) in `.graphify/venv` with Python 3.12; no global install, no
+  `graphify install`, no hooks. **Graph:** 149 allowlisted files, 1,686 nodes, 4,683 edges, 20 s, offline.
+- **Privacy:** Graphify reads only an allowlisted mirror; generated files scanned for secrets, the user's identifiers
+  and the tests' fake secrets: 0; no TCP connection from 32 Graphify processes during a full build; user and project
+  Claude Code / Codex settings untouched (timestamps before the install); `.dockerignore` keeps it out of the image.
+- **Accuracy spot checks:** `def`, `importers` (including a dynamic import), `outline` matched the source; `callers`
+  misses calls through object methods but prints the rg-found lines.
+- **Freshness:** added, changed and deleted files, Graphify version change, corrupt and missing graph and a missing
+  installation were each detected; content-equal branch switch stays fresh; incremental update 3–10 s.
+- **Bug fixed:** each query started Python twice for the version and checked freshness twice (2.4 s → 0.8 s). The first
+  allowlist also excluded files named `*credential*` (authentication code); removed, secret material is excluded by
+  type and folder instead.
+- **Benchmark:** see `docs/GRAPHIFY.md`: −18.8% and −16.2% agent tokens (−17.5% total), equal accuracy, about twice the
+  wall time before the query fix; 3 of 5 tasks not run to save tokens.

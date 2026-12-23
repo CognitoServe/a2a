@@ -668,6 +668,12 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-058 — Graphify as an optional development tool (2026-12-23)
+- **Decision:** keep Graphify (`graphifyy` 0.9.132) project-local and development-only, driven through one script that
+  feeds it an allowlisted mirror, keeps it offline and checks freshness by file content. No Graphify installers,
+  hooks or settings changes; Claude Code uses it only through the manual `/a2a-graph` skill and short `CLAUDE.md` rules.
+- **Status:** Accepted; measured −17.5% agent tokens on two tasks with equal accuracy (EXP-4.38, `docs/GRAPHIFY.md`).
+
 ## D-057 — Personal history: timeline, viewer link, safe rendering (2026-12-23)
 - **Decision:** within the approved scope (hook `prompt` and `last_assistant_message`; no transcript files), the local
   store also keeps each session's Level 1 events (type, category, time, project label: metadata already sent to the

@@ -14,3 +14,7 @@ deploy/tls/*
 
 # Local test login (never commit)
 .a2a-test-login.txt
+
+# Development knowledge graph (Graphify): environment, mirror, graph and state
+.graphify/
+graphify-out/

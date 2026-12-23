@@ -653,6 +653,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Level 2 Block 1 complete personal conversation history (D-057, EXP-4.37): timeline and outcomes per turn, failed
   turns, safe Markdown, dashboard links to the local viewer; 5 bugs fixed; real Claude Code and Codex CLI sessions
   verified; Codex desktop app blocked by untrusted hooks.
+- Graphify integrated as a development-only code graph (D-058, EXP-4.38, `docs/GRAPHIFY.md`): `/a2a-graph`, offline,
+  allowlisted; −17.5% agent tokens on two benchmark tasks with equal accuracy.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

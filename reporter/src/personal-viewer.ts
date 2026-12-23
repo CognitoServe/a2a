@@ -4,7 +4,7 @@
  *
  * - A random 256-bit token per run is required on every API request (`Authorization: Bearer`). The link that
  *   `a2a.js personal open` prints carries it in the URL fragment, which browsers never send to a server; the page moves it to
- *   session storage and removes it from the address bar.
+ *   this origin's localStorage (see below) and removes it from the address bar.
  * - `Host` must be this loopback address (no DNS rebinding); requests that change something must also come from this
  *   origin. No CORS headers, so other web pages cannot read responses.
  * - It listens on `VIEWER_PORT` when that is free, so the dashboard can link to a conversation (D-057); the page keeps
