@@ -119,7 +119,7 @@ describe('no event for a long time', () => {
 describe('rendering', () => {
   it('shows the sidebar, the overview counters and every session card in API order', async () => {
     renderApp();
-    expect(screen.getByRole('navigation', { name: 'Main' })).toHaveProperty('textContent', 'OverviewLive agentsActivity historyDevices and connectionsSettings');
+    expect(screen.getByRole('navigation', { name: 'Main' })).toHaveProperty('textContent', 'OverviewLive agentsActivity historyPersonal historyDevices and connectionsSettings');
     await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
     for (const status of ['needs_approval', 'failed', 'lost_contact', 'your_turn', 'working', 'ended'] as const) {
       expect(screen.getByTestId(`count-${status}`).textContent).toBe(String(count(status)));
@@ -147,7 +147,9 @@ describe('rendering', () => {
     await waitFor(() => expect(cards()).toHaveLength(data.sessions.length));
     fireEvent.click(cards()[0] as HTMLElement);
     await screen.findByRole('list', { name: 'Event timeline' });
-    const text = (container.textContent ?? '').toLowerCase();
+    // Navigation labels ("Personal history") are not session data.
+    const navigation = container.querySelector('nav[aria-label="Main"]')?.textContent ?? '';
+    const text = (container.textContent ?? '').replace(navigation, '').toLowerCase();
     for (const term of ['person', 'repository', 'branch', 'task:', 'prompt text', 'tool name', 'user name']) {
       expect(text.includes(term), term).toBe(false);
     }

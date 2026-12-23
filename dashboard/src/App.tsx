@@ -7,7 +7,7 @@ import { Overview } from './components/Overview.tsx';
 import { SessionCard } from './components/SessionCard.tsx';
 import { SessionDetails } from './components/SessionDetails.tsx';
 import { Sidebar, VIEW_LABEL, type View } from './components/Sidebar.tsx';
-import { DevicesView, LiveView, OverviewView, SettingsView } from './components/Views.tsx';
+import { DevicesView, LiveView, OverviewView, PersonalView, SettingsView } from './components/Views.tsx';
 import { MAX_SESSIONS, REFRESH_MS, useDevices, useNow, useSessions } from './data.ts';
 import { PROVIDER_LABEL } from './format.ts';
 import { STATUS_ORDER } from './format.ts';
@@ -34,6 +34,7 @@ const VIEW_INTRO: Readonly<Record<View, string>> = {
   overview: 'What your agents are doing, from observed events only.',
   live: 'Every open agent, grouped by what it needs. Read-only.',
   history: 'All sessions, running and ended, with search and filters.',
+  personal: 'Your own prompts and agent replies, kept on your computer only.',
   devices: 'Your reporters, their contact with the server, and the agents counted on each device.',
   settings: 'Your account and what A2A records.',
 };
@@ -119,6 +120,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
               </>
             )}
             {view === 'devices' && <DevicesView devices={devices} now={time} />}
+            {view === 'personal' && <PersonalView />}
             {view === 'settings' && <SettingsView account={account} />}
             {history && (
             <>

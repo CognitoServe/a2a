@@ -36,7 +36,7 @@ import { changeHooks, claudeConfigDir, codexConfigDir, describeEnrollment, descr
 import { REPORTER_DIRECTORY_NAME, SECRET_FILE_NAME } from './ipc.js';
 import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME, protectionFor } from './key-store.js';
 import { isNetworkPath, LABELS_FILE_NAME, MAX_LABELS, normalizeFolder, readLabels, samePath, serializeLabels } from './labels.js';
-import { loadOrCreateReporterId, openReporterDirectory, REPORTER_ID_FILE_NAME, writeAtomically } from './reporter.js';
+import { loadOrCreateReporterId, openReporterDirectory, readLastEvents, REPORTER_ID_FILE_NAME, writeAtomically } from './reporter.js';
 import { requestPersonal, requestStatus, requestStop } from './reporter-client.js';
 import {
   DEFAULT_SETTINGS,
@@ -65,7 +65,7 @@ const USAGE = `usage:
   a2a.js start | stop | status [--project <folder>]
   a2a.js label <folder> (--name <label> [--branch] | --remove) [--yes]
   a2a.js remove [--project <folder>] [--delete-data] [--yes]
-  a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open | delete --all [--yes]`;
+  a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open [--print] | delete --all [--yes]`;
 
 export interface Io {
   readonly env: NodeJS.ProcessEnv;
@@ -73,6 +73,8 @@ export interface Io {
   /** Installed provider versions; replaced in tests. */
   readonly version: (provider: Provider) => string | undefined;
   readonly ask: () => Promise<boolean>;
+  /** Opens a link in the default browser; absent in tests. */
+  readonly open?: (link: string) => void;
 }
 
 class UsageError extends Error {}
@@ -87,7 +89,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   status: ['--project'],
   label: ['--name', '--branch', '--remove', '--yes'],
   remove: ['--project', '--delete-data', '--yes'],
-  personal: ['--retention-days', '--max-mb', '--all', '--yes'],
+  personal: ['--retention-days', '--max-mb', '--all', '--yes', '--print'],
 };
 type Flags = ReadonlyMap<string, string>;
 
@@ -272,7 +274,14 @@ function sayCoverage(io: Io, root: string): void {
   for (const provider of ['claude-code', 'codex'] as const) {
     const name = PROVIDER_NAME[provider];
     const user = describeFile(targetFile({ kind: 'user' }, configDirOf(provider, io.env), provider), hookSet(provider, root, HOOK));
-    if (user.startsWith('installed')) io.say(`${name}: every new session of this user reports${provider === 'codex' ? ', once you trusted the hooks with /hooks in Codex' : ''}.`);
+    if (user.startsWith('installed')) {
+      io.say(`${name}: every new session of this user reports${provider === 'codex' ? ', once you trusted the hooks in Codex' : ''}.`);
+      const last = readLastEvents(join(root, REPORTER_DIRECTORY_NAME))[provider];
+      if (provider === 'codex' && last === undefined) {
+        io.say('  No Codex event has reached this reporter yet. Codex skips hooks until you trust them: in the Codex CLI type /hooks,');
+        io.say('  or in the Codex app open Settings > Hooks, and trust the A2A hooks. Then start a new Codex session.');
+      } else if (last !== undefined) io.say(`  Last ${name} event received: ${new Date(last).toISOString().replace('T', ' ').slice(0, 16)} UTC`);
+    }
     else io.say(`${name}: only sessions in folders set up with --project report; others do not appear. Check a folder with: status --project <folder>`);
   }
   io.say('Sessions opened before the hooks were added may not report, or show "Start not observed".');
@@ -471,6 +480,7 @@ async function personal(io: Io, root: string, words: readonly string[], flags: F
     const megabytes = flags.get('--max-mb');
     const next = {
       enabled: action === 'on',
+      paused: false,
       retentionDays: days === undefined ? settings.retentionDays : Number(days),
       maxMegabytes: megabytes === undefined ? settings.maxMegabytes : Number(megabytes),
     };
@@ -511,7 +521,10 @@ async function personal(io: Io, root: string, words: readonly string[], flags: F
       io.say('The viewer is not running: personal history must be on and the reporter running ("a2a.js personal status").');
       return 1;
     }
-    io.say(`Open this link in your browser (it works only on this computer, until the reporter restarts):\n  ${link}`);
+    if (io.open !== undefined && !flags.has('--print')) {
+      io.open(link);
+      io.say('Opened your personal history in the browser (the link works only on this computer, until the reporter restarts).');
+    } else io.say(`Open this link in your browser (it works only on this computer, until the reporter restarts):\n  ${link}`);
     return 0;
   }
   if (action === 'delete') {
@@ -558,5 +571,12 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
 }
 
 if (process.argv[1] !== undefined && SELF === resolve(process.argv[1])) {
-  process.exitCode = await run(process.argv.slice(2), { env: process.env, say: (line) => process.stdout.write(`${line}\n`), version: providerVersion, ask: askAtTerminal });
+  process.exitCode = await run(process.argv.slice(2), {
+    env: process.env,
+    say: (line) => process.stdout.write(`${line}\n`),
+    version: providerVersion,
+    ask: askAtTerminal,
+    // The default browser, through Windows' URL handler; the link (with its token after #) is passed as one argument.
+    open: (link) => spawn(join(process.env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'rundll32.exe'), ['url.dll,FileProtocolHandler', link], { detached: true, stdio: 'ignore', windowsHide: true }).unref(),
+  });
 }

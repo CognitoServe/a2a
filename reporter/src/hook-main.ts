@@ -26,7 +26,7 @@ import { REPORTER_DIRECTORY_NAME } from './ipc.js';
 import { defaultKeyStoreRoot } from './key-store.js';
 import { labelsFor } from './labels.js';
 import { CLAUDE_CODE_ALLOWED_FIELDS, extractClaudeCodeMetadata } from './providers/claude-code-hook.js';
-import { readPersonalSettings, truncateUtf8 } from './personal-settings.js';
+import { isRecording, readPersonalSettings, truncateUtf8 } from './personal-settings.js';
 import { sendContent, sendEvent, type ContentMetadata } from './reporter-client.js';
 import { SYNC } from './hook-sync.js';
 
@@ -139,7 +139,7 @@ const TURN_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
 function contentOf(payload: Record<string, unknown>, metadata: { hookEventName: string; sessionId: string }): ContentMetadata | undefined {
   const { hookEventName, sessionId } = metadata;
   if (hookEventName !== 'UserPromptSubmit' && hookEventName !== 'Stop') return undefined;
-  if (readPersonalSettings(root as string)?.enabled !== true) return undefined;
+  if (!isRecording(readPersonalSettings(root as string))) return undefined;
   const raw = payload[hookEventName === 'UserPromptSubmit' ? 'prompt' : 'last_assistant_message'];
   if (raw !== null && typeof raw !== 'string') return undefined;
   if (raw === null && hookEventName === 'UserPromptSubmit') return undefined;

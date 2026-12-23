@@ -115,8 +115,11 @@ describe('views', () => {
     expect(screen.getByRole('button', { name: 'Devices and connections' }).getAttribute('aria-current')).toBe('page');
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
     expect(screen.getByText(/never receives prompts, responses, commands/)).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Personal history' }));
     expect(screen.getByRole('heading', { name: 'Personal history on your computer' })).toBeTruthy();
     expect(screen.getByText(/never sent to this server or your team/)).toBeTruthy();
+    expect(screen.getByText(/personal open/)).toBeTruthy();
+    expect(screen.getByRole('cell', { name: 'Codex desktop app' })).toBeTruthy();
   });
 
   it('groups live agents, shows the idle and codex sessions, and the unmonitored count', async () => {

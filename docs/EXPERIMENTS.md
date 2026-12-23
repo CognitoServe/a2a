@@ -1753,3 +1753,29 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   "Recording".
 - **Note:** an unrestricted-concurrency test run saturated the CPU (100 %, other programs busy too) and was stopped; the
   suites were rerun at the usual limited concurrency.
+
+## EXP-4.34 — Codex integration, deployment upgrade, personal history live (2026-12-23)
+- **Codex not detected [Verified root causes]:**
+  1. Hooks: a real `codex exec` 0.179.0 with the user's own configuration delivered 0 events (reporter counter unchanged).
+     Codex runs non-managed hooks only after the user reviews and trusts them (`/hooks` in the CLI, Settings > Hooks in the
+     app); trust is recorded against each hook's hash and nothing in `~/.codex` shows the A2A hooks trusted. Earlier passing
+     Codex tests used `--dangerously-bypass-hook-trust`. Not an A2A defect; A2A cannot trust hooks for the user (provider
+     setting). Fix: `a2a.js status` now says when installed Codex hooks have never delivered and how to trust them
+     (per-provider `last-events.json` in the reporter folder; regression test).
+  2. Discovery: the Codex desktop app (Store package `OpenAI.Codex` 26.1218.5643.0) runs `ChatGPT.exe` with its own
+     `codex.exe` app server under `WindowsApps`, which discovery skipped. Fix: the app counts as one running Codex while
+     that process runs (one process serves all app threads). Verified: app closed → 0, app open → 1.
+- **Not verified (blocked on the user trusting the hooks):** real Codex open/idle/working/tool/turn/close states through
+  the user's own configuration, Codex desktop app hooks, Codex personal history on the real install.
+- **Deployment [Verified]:** backup `a2a-before-level2.dump` (2,025 events, 16 tables, listed by `pg_restore -l`); `docker
+  compose up --build --wait`; events preserved and rising (2,041 → 2,168); the server bundle contains `agent_exit`; the
+  reporter reports "accepted by the server", delivery working. Event types are stored without a database constraint, so no
+  migration was needed. `agent_exit` events rejected before the upgrade stay in the reporter's quarantine (not resent).
+- **Personal history, user's own install [Verified]:** real Claude Code 2.1.168 sessions with harmless `A2A-TEST` prompts:
+  two concurrent sessions recorded separately; `claude -c` resumption joined the same conversation as turn 2 in order; the
+  history survived a reporter restart; with recording off a prompt was not kept; a Bash tool turn recorded `command × 1`.
+  None of the text was found in the server database dump, server logs, or the reporter's queue and files; `history.db`
+  holds no readable text. The test conversations were deleted through the viewer; search and the file then held none.
+- **Viewer [Verified in browser, real data]:** recording indicator, pause and resume (new; D-054), search. Dashboard
+  Personal history page verified in the browser on a throwaway stack (the deployment's self-signed certificate is refused
+  by the browser pane, EXP-4.32).

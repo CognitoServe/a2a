@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import type { Provider } from './event.js';
 import type { StorageProtection } from './key-store-windows.js';
 import { loadOrCreatePersonalKey, type KeyProtector } from './personal-key.js';
-import { HISTORY_FILE_NAME, PERSONAL_DIRECTORY_NAME, PERSONAL_KEY_FILE_NAME, readPersonalSettings, SETTINGS_FILE_NAME, VIEWER_FILE_NAME } from './personal-settings.js';
+import { HISTORY_FILE_NAME, isRecording, PERSONAL_DIRECTORY_NAME, PERSONAL_KEY_FILE_NAME, readPersonalSettings, serializeSettings, SETTINGS_FILE_NAME, VIEWER_FILE_NAME } from './personal-settings.js';
 import type { PersonalStore } from './personal-store.js';
 import type { Viewer } from './personal-viewer.js';
 
@@ -20,6 +20,8 @@ const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 export interface PersonalStatus {
   readonly enabled: boolean;
   readonly open: boolean;
+  /** Prompts and replies are being kept now (on and not paused). */
+  readonly recording?: boolean;
   readonly retention_days?: number;
   readonly max_megabytes?: number;
   readonly conversations?: number;
@@ -79,7 +81,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
   const status = (): PersonalStatus => {
     const settings = readPersonalSettings(options.root);
     if (settings === undefined) return { enabled: false, open: false, problem: 'settings_invalid' };
-    const base = { enabled: settings.enabled, open: store !== undefined, retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes };
+    const base = { enabled: settings.enabled, open: store !== undefined, recording: store !== undefined && isRecording(settings), retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes };
     if (store === undefined) return problem === undefined ? base : { ...base, problem };
     return { ...base, ...store.stats() };
   };
@@ -119,7 +121,10 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       return status();
     }
     const { startViewer } = await import('./personal-viewer.js');
-    viewer = await startViewer(() => store, randomBytes(32).toString('hex'), () => ({ retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes }));
+    viewer = await startViewer(() => store, randomBytes(32).toString('hex'), status, (paused) => {
+      const current = readPersonalSettings(options.root);
+      return current !== undefined && current.enabled && options.write(directory, SETTINGS_FILE_NAME, serializeSettings({ ...current, paused }));
+    });
     if (viewer === undefined || !options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link: viewer.link })}\n`)) {
       await shut();
       problem = 'viewer_unavailable';
@@ -146,7 +151,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     },
     status,
     content(input) {
-      if (store === undefined) return 'off';
+      if (store === undefined || !isRecording(readPersonalSettings(options.root))) return 'off';
       try {
         return input.kind === 'prompt'
           ? input.text === null

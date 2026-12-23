@@ -5,7 +5,9 @@
  * processes, and counts agent processes per provider:
  * - Claude Code: `claude.exe` outside the Claude desktop app's own install folder (`WindowsApps`). The desktop app
  *   runs each of its Claude Code sessions as such a process, and so does the CLI.
- * - Codex: `codex.exe` outside `WindowsApps` (the CLI, and the IDE extension's agent process).
+ * - Codex: `codex.exe` outside `WindowsApps` (the CLI, and the IDE extension's agent process), plus one for the Codex
+ *   desktop app while its own `codex.exe` runs (`WindowsApps\OpenAI.Codex_*`): one process serves all of the app's threads,
+ *   so threads cannot be counted from processes (EXP-4.34).
  * - A process whose parent is the same kind of agent process is a helper of that agent and is not counted.
  *
  * Only the two counts leave the PowerShell process; executable paths are compared inside it and never stored,
@@ -31,8 +33,9 @@ const SCRIPT = [
   "$ErrorActionPreference = 'Stop'",
   "$all = @(Get-CimInstance Win32_Process -Filter \"Name='claude.exe' or Name='codex.exe'\" -Property ProcessId,ParentProcessId,Name,ExecutablePath)",
   "$agent = @{}",
-  "foreach ($p in $all) { if ([string]$p.ExecutablePath -notlike '*\\WindowsApps\\*') { $agent[$p.ProcessId] = $p.Name.ToLowerInvariant() } }",
-  '$c = 0; $o = 0',
+  '$app = 0',
+  "foreach ($p in $all) { $path = [string]$p.ExecutablePath; if ($path -notlike '*\\WindowsApps\\*') { $agent[$p.ProcessId] = $p.Name.ToLowerInvariant() } elseif ($p.Name -eq 'codex.exe' -and $path -like '*\\WindowsApps\\OpenAI.Codex_*') { $app = 1 } }",
+  '$c = 0; $o = $app',
   "foreach ($id in $agent.Keys) { $p = $all | Where-Object { $_.ProcessId -eq $id } | Select-Object -First 1; if ($agent[$p.ParentProcessId] -eq $agent[$id]) { continue }; if ($agent[$id] -eq 'claude.exe') { $c++ } else { $o++ } }",
   // Second line: the IDs of the Claude Code processes, for exit detection inside this reporter only (D-051).
   "$ids = @($agent.Keys | Where-Object { $agent[$_] -eq 'claude.exe' } | Select-Object -First 256) -join ' '",

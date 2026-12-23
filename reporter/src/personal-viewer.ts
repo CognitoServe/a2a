@@ -33,7 +33,12 @@ export interface Viewer {
   close(): Promise<void>;
 }
 
-export async function startViewer(store: () => PersonalStore | undefined, token: string, status: () => Record<string, unknown>): Promise<Viewer | undefined> {
+export async function startViewer(
+  store: () => PersonalStore | undefined,
+  token: string,
+  status: () => object,
+  setPaused: (paused: boolean) => boolean,
+): Promise<Viewer | undefined> {
   const expected = Buffer.from(`Bearer ${token}`);
   let origin = '';
   const server: Server = createServer((request, response) => {
@@ -62,6 +67,9 @@ export async function startViewer(store: () => PersonalStore | undefined, token:
 
     const [, , resource, ref] = url.pathname.split('/');
     if (request.method === 'GET' && url.pathname === '/api/status') return send(response, 200, { ...status(), ...history.stats() });
+    if (request.method === 'POST' && (url.pathname === '/api/recording/pause' || url.pathname === '/api/recording/resume')) {
+      return send(response, setPaused(url.pathname.endsWith('pause')) ? 200 : 409, status());
+    }
     if (request.method === 'GET' && url.pathname === '/api/conversations') return send(response, 200, { conversations: history.conversations() });
     if (request.method === 'GET' && url.pathname === '/api/search') return send(response, 200, { hits: history.search((url.searchParams.get('q') ?? '').slice(0, 500)) });
     if (resource === 'conversations' && ref !== undefined && SESSION_REF.test(ref)) {

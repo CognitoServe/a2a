@@ -3,13 +3,14 @@ import type { Loadable } from '../data.ts';
 import { elapsedSince, formatClock } from '../format.ts';
 import { CONTACT_MS } from '../views-contact.ts';
 
-export const VIEWS = ['overview', 'live', 'history', 'devices', 'settings'] as const;
+export const VIEWS = ['overview', 'live', 'history', 'personal', 'devices', 'settings'] as const;
 export type View = (typeof VIEWS)[number];
 
 export const VIEW_LABEL: Readonly<Record<View, string>> = {
   overview: 'Overview',
   live: 'Live agents',
   history: 'Activity history',
+  personal: 'Personal history',
   devices: 'Devices and connections',
   settings: 'Settings',
 };

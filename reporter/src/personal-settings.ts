@@ -21,11 +21,16 @@ export const MAX_TEXT_BYTES = 256 * 1024;
 
 export interface PersonalSettings {
   readonly enabled: boolean;
+  /** Recording paused from the viewer: the store stays open for reading, nothing new is kept (D-054). */
+  readonly paused: boolean;
   readonly retentionDays: number;
   readonly maxMegabytes: number;
 }
 
-export const DEFAULT_SETTINGS: PersonalSettings = { enabled: false, retentionDays: 30, maxMegabytes: 200 };
+export const DEFAULT_SETTINGS: PersonalSettings = { enabled: false, paused: false, retentionDays: 30, maxMegabytes: 200 };
+
+/** Whether prompts and replies are kept now. */
+export const isRecording = (settings: PersonalSettings | undefined): boolean => settings?.enabled === true && !settings.paused;
 
 export const isRetentionDays = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 3650;
 export const isMaxMegabytes = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 10 && (value as number) <= 10_000;
@@ -47,10 +52,10 @@ export function readPersonalSettings(root: string): PersonalSettings | undefined
     if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined;
     const record = value as Record<string, unknown>;
     const keys = Object.keys(record).sort().join(',');
-    if (keys !== 'enabled,max_megabytes,retention_days,settings_version' || record['settings_version'] !== 1) return undefined;
-    const { enabled, retention_days: retentionDays, max_megabytes: maxMegabytes } = record;
-    if (typeof enabled !== 'boolean' || !isRetentionDays(retentionDays) || !isMaxMegabytes(maxMegabytes)) return undefined;
-    return { enabled, retentionDays, maxMegabytes };
+    if ((keys !== 'enabled,max_megabytes,retention_days,settings_version' && keys !== 'enabled,max_megabytes,paused,retention_days,settings_version') || record['settings_version'] !== 1) return undefined;
+    const { enabled, paused = false, retention_days: retentionDays, max_megabytes: maxMegabytes } = record;
+    if (typeof enabled !== 'boolean' || typeof paused !== 'boolean' || !isRetentionDays(retentionDays) || !isMaxMegabytes(maxMegabytes)) return undefined;
+    return { enabled, paused, retentionDays, maxMegabytes };
   } catch {
     return undefined;
   } finally {
@@ -59,7 +64,7 @@ export function readPersonalSettings(root: string): PersonalSettings | undefined
 }
 
 export function serializeSettings(settings: PersonalSettings): string {
-  return `${JSON.stringify({ settings_version: 1, enabled: settings.enabled, retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes })}\n`;
+  return `${JSON.stringify({ settings_version: 1, enabled: settings.enabled, paused: settings.paused, retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes })}\n`;
 }
 
 /** Cuts `text` to at most `maxBytes` UTF-8 bytes on a character boundary. */

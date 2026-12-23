@@ -166,8 +166,10 @@ describe('personal settings', () => {
     assert.deepEqual(readPersonalSettings(root), DEFAULT_SETTINGS);
     spawnSync(process.execPath, ['-e', `require('fs').mkdirSync(${JSON.stringify(join(root, 'personal'))}, { recursive: true })`]);
     const write = (text: string) => writeAtomically(join(root, 'personal'), 'settings.json', text);
-    write(serializeSettings({ enabled: true, retentionDays: 7, maxMegabytes: 50 }));
-    assert.deepEqual(readPersonalSettings(root), { enabled: true, retentionDays: 7, maxMegabytes: 50 });
+    write(serializeSettings({ enabled: true, paused: false, retentionDays: 7, maxMegabytes: 50 }));
+    assert.deepEqual(readPersonalSettings(root), { enabled: true, paused: false, retentionDays: 7, maxMegabytes: 50 });
+    write('{"settings_version":1,"enabled":true,"retention_days":7,"max_megabytes":50}');
+    assert.deepEqual(readPersonalSettings(root), { enabled: true, paused: false, retentionDays: 7, maxMegabytes: 50 }, 'files written before pausing existed');
     write('{"settings_version":1,"enabled":"yes","retention_days":7,"max_megabytes":50}');
     assert.equal(readPersonalSettings(root), undefined);
     write('{"settings_version":1,"enabled":true,"retention_days":7,"max_megabytes":50,"extra":1}');
@@ -289,6 +291,19 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     assert.equal((await get(link, '/api/conversations', { Authorization: `Bearer ${token}`, 'X-Confirm': 'delete-all' }, 'DELETE')).status, 403);
     assert.equal((await get(link, '/api/conversations', { Authorization: `Bearer ${token}`, 'X-Confirm': 'delete-all', Origin: 'http://evil.example' }, 'DELETE')).status, 403);
     assert.equal((await get(link, '/api/conversations', { Authorization: `Bearer ${token}`, 'X-Confirm': 'delete-all', Origin: `http://${host}` }, 'DELETE')).status, 200);
+    // Pausing from the viewer needs the token and this origin; it stops recording at once and keeps the viewer open.
+    assert.equal((await get(link, '/api/recording/pause', { Authorization: `Bearer ${token}` }, 'POST')).status, 403);
+    assert.equal((await get(link, '/api/recording/pause', { Origin: `http://${host}` }, 'POST')).status, 401);
+    const paused = await get(link, '/api/recording/pause', { Authorization: `Bearer ${token}`, Origin: `http://${host}` }, 'POST');
+    assert.equal((JSON.parse(paused.body) as { recording: boolean }).recording, false);
+    const session = randomUUID();
+    await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: 'while paused' });
+    assert.deepEqual(await sendContent({ hookEventName: 'UserPromptSubmit', sessionId: session, at: new Date().toISOString(), text: 'while paused', truncated: false }, { root }), { ok: false, code: 'unavailable' });
+    assert.equal((JSON.parse((await get(link, '/api/conversations', { Authorization: `Bearer ${token}` })).body) as { conversations: unknown[] }).conversations.length, 0);
+    const resumed = await get(link, '/api/recording/resume', { Authorization: `Bearer ${token}`, Origin: `http://${host}` }, 'POST');
+    assert.equal((JSON.parse(resumed.body) as { recording: boolean }).recording, true);
+    await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: 'after resume' });
+    assert.equal((JSON.parse((await get(link, '/api/conversations', { Authorization: `Bearer ${token}` })).body) as { conversations: unknown[] }).conversations.length, 1);
     const page = await get(link, '/');
     assert.equal(page.status, 200);
     assert.match(String(page.headers['content-security-policy']), /default-src 'none'; script-src 'self'/);
@@ -318,6 +333,23 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     assert.equal(existsSync(join(root, 'personal')), false);
     assert.ok(say.some((line) => line.includes('exact text of every prompt')));
     assert.equal(await run(['personal', 'on', '--retention-days', '0', '--yes', '--root', root], io), 2);
+  });
+
+  it('status says when installed Codex hooks have never delivered (untrusted hooks), and records the last event per provider (EXP-4.34)', async () => {
+    const { root } = await reporterWithPersonal(false);
+    const codexHome = join(root, 'codex-home');
+    const env = { ...process.env, CODEX_HOME: codexHome, CLAUDE_CONFIG_DIR: join(root, 'claude-home') };
+    const lines: string[] = [];
+    const local = { ...io, env, say: (line: string) => lines.push(line) };
+    assert.equal(await run(['hooks', 'install', '--codex', '--user', '--yes', '--root', root], local), 0);
+    lines.length = 0;
+    assert.equal(await run(['status', '--root', root], local), 0);
+    assert.ok(lines.some((line) => line.includes('No Codex event has reached this reporter yet')), lines.join('\n'));
+    await hook(root, { hook_event_name: 'SessionStart', session_id: randomUUID(), source: 'startup' }, true);
+    assert.match(readFileSync(join(root, 'reporter', 'last-events.json'), 'utf8'), /"codex":"\d{4}-/);
+    lines.length = 0;
+    assert.equal(await run(['status', '--root', root], local), 0);
+    assert.ok(!lines.some((line) => line.includes('No Codex event')) && lines.some((line) => line.includes('Last Codex event received')), lines.join('\n'));
   });
 
   it('protects the key with Windows DPAPI for this user', async () => {

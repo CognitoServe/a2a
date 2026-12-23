@@ -13,9 +13,9 @@ const INDEX = `<!doctype html>
 <body>
 <header>
   <div><span class="dot"></span><strong>A2A</strong> <span class="muted">Personal history</span></div>
-  <div id="status" class="muted small"></div>
+  <div class="right"><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button><span id="status" class="muted small"></span></div>
 </header>
-<p class="notice">Only on this computer. Exact prompts and each turn's final agent message, encrypted at rest, never sent to the A2A server or your team.</p>
+<p class="notice">Only on this computer. Exact prompts and each turn's final agent message, encrypted at rest, never sent to the A2A server or your team. Recorded from Claude Code and Codex sessions whose A2A hooks run (Codex: after you trust them). Not kept: tool output, intermediate messages.</p>
 <main>
   <aside>
     <input id="search" type="search" placeholder="Search whole words" aria-label="Search personal history" autocomplete="off">
@@ -33,6 +33,7 @@ const CSS = `:root{color-scheme:dark;--bg:#070b16;--panel:#0d1424;--line:#1c2740
 header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--cyan);margin-right:8px}
 .muted{color:var(--muted)}.small{font-size:12px}
+.right{display:flex;gap:12px;align-items:center}.rec{font-size:12px;font-weight:600}.rec.on{color:var(--cyan)}.rec.off{color:var(--amber)}
 .notice{margin:0;padding:8px 20px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
 main{display:grid;grid-template-columns:320px 1fr;height:calc(100vh - 90px)}
 aside{border-right:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
@@ -74,6 +75,9 @@ const JS = `'use strict';
   const fail = (e) => { $('detail').replaceChildren(el('p', 'cut', e.message)); };
   async function status() {
     const s = await api('/api/status');
+    const rec = $('rec'); rec.className = 'rec ' + (s.recording ? 'on' : 'off'); rec.textContent = s.recording ? '● Recording' : '❚❚ Paused';
+    const t = $('toggle'); t.hidden = false; t.textContent = s.recording ? 'Pause recording' : 'Resume recording';
+    t.onclick = async () => { await api('/api/recording/' + (s.recording ? 'pause' : 'resume'), { method: 'POST' }).catch(fail); await status(); };
     $('status').textContent = s.conversations + (s.conversations === 1 ? ' conversation, ' : ' conversations, ') + s.turns + (s.turns === 1 ? ' turn, ' : ' turns, ') + (s.bytes / 1048576).toFixed(1) + ' MB of ' + s.max_megabytes + ' MB, kept ' + s.retention_days + ' days';
   }
   async function list() {
@@ -109,7 +113,7 @@ const JS = `'use strict';
       if (counts.length) { const chips = el('div', 'chips'); for (const [k, n] of counts) chips.append(el('span', 'chip', k + ' × ' + n)); r.append(chips); }
       box.append(p, r); d.append(box);
     }
-    await list();
+    if (!$('search').value.trim()) await list(); // keep search results in place
   }
   async function download(ref) {
     const r = await fetch('/api/export' + (ref ? '?session=' + ref : ''), { headers: { Authorization: 'Bearer ' + token } });

@@ -668,6 +668,14 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-054 — Personal history in the dashboard by local handoff (2026-12-23)
+- **Decision:** the dashboard gets a Personal history page that explains the feature, which agents it covers and the local
+  commands; it never reads the history. The local viewer gains a recording indicator and pause/resume (`paused` in the
+  settings file; the store stays open for reading). `a2a.js personal open` opens the viewer in the default browser.
+- **Rejected without approval:** the dashboard reading the local viewer from the server's origin (CORS to loopback): any
+  code that server serves could then read private history, a material change to D-053.
+- **Status:** Accepted.
+
 ## D-053 — Level 2 personal history (approved 2026-12-23)
 - **Decision:** with personal history turned on for a device (`a2a.js personal on --yes`), the hooks hand the exact
   prompt (`UserPromptSubmit.prompt`) and the turn's final message (`Stop.last_assistant_message`) to the local reporter

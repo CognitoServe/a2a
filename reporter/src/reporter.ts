@@ -248,6 +248,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     // Sessions whose agent process exits without reporting an end (D-051); with discovery only.
     const exits = options.discoverAgents === true ? createExitTracker() : undefined;
     // Personal history (Level 2): opened below only if the person turned it on.
+    const lastEvents: Partial<Record<'claude-code' | 'codex', number>> = readLastEvents(directory);
     const personal = createPersonalController({ root, protection, protector: options.personalKeyProtector ?? dpapiProtector, write: writeAtomically });
     service = createService({
       personal,
@@ -261,6 +262,14 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       removeSecret: () => removeFile(secretPath),
       onEnqueued: () => sender?.notify(),
       onStop: options.onStopRequest,
+      onProviderEvent: (provider) => {
+        // When each provider's hooks last delivered (EXP-4.34): `a2a.js status` tells hooks that never run (untrusted
+        // Codex hooks) from quiet ones. Written at most once a minute per provider.
+        const now = Date.now();
+        if (now - (lastEvents[provider] ?? 0) < 60_000) return;
+        lastEvents[provider] = now;
+        writeAtomically(directory, LAST_EVENTS_FILE_NAME, `${JSON.stringify(Object.fromEntries(Object.entries(lastEvents).map(([k, v]) => [k, new Date(v).toISOString()])))}\n`);
+      },
       onSessionEvent: (provider, sessionId, eventType) => {
         if (exits === undefined || provider !== 'claude-code') return;
         if (eventType === 'session_end') exits.ended(sessionId);
@@ -482,6 +491,8 @@ interface ServiceOptions {
   readonly removeSecret: () => void;
   /** Called after a new event was stored in the queue. */
   readonly onEnqueued: () => void;
+  /** A hook event of this provider was stored. */
+  readonly onProviderEvent?: (provider: 'claude-code' | 'codex') => void;
   /** A hook event of this session was stored (exit tracking, D-051). The session ID never leaves this process. */
   readonly onSessionEvent?: (provider: 'claude-code' | 'codex', sessionId: string, eventType: string) => void;
   /** A client that holds the run's secret asked this process to stop; without it such requests are refused. */
@@ -707,6 +718,7 @@ function createService(options: ServiceOptions) {
       }
       increment(stored.duplicate ? 'duplicate' : 'accepted');
       if (!stored.duplicate && activity !== undefined && event.event.event_type === 'tool_use_start') options.personal?.activity(event.event.session_ref, activity);
+      options.onProviderEvent?.(request['provider'] === 'codex' ? 'codex' : 'claude-code');
       if (typeof request['session_id'] === 'string') options.onSessionEvent?.(request['provider'] === 'codex' ? 'codex' : 'claude-code', request['session_id'], event.event.event_type);
       finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: stored.duplicate });
       if (!stored.duplicate) {
@@ -968,6 +980,23 @@ export function loadOrCreateReporterId(directory: string): string | undefined {
 }
 
 /** Writes `content` to `<directory>/<name>` by exclusive temporary file, fsync and rename. */
+export const LAST_EVENTS_FILE_NAME = 'last-events.json';
+
+/** When each provider's hooks last delivered an event to this reporter; empty if unknown. Never throws. */
+export function readLastEvents(directory: string): Partial<Record<'claude-code' | 'codex', number>> {
+  try {
+    const value = JSON.parse(readFileSync(join(directory, LAST_EVENTS_FILE_NAME), 'utf8')) as Record<string, unknown>;
+    const result: Partial<Record<'claude-code' | 'codex', number>> = {};
+    for (const provider of ['claude-code', 'codex'] as const) {
+      const at = typeof value[provider] === 'string' ? Date.parse(value[provider]) : Number.NaN;
+      if (Number.isFinite(at)) result[provider] = at;
+    }
+    return result;
+  } catch {
+    return {};
+  }
+}
+
 export function writeAtomically(directory: string, name: string, content: string): boolean {
   const temporary = join(directory, `${name}.${randomUUID()}.tmp`);
   try {

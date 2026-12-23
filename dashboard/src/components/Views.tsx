@@ -220,6 +220,71 @@ export function DevicesView({ devices, now }: { devices: Loadable<readonly Devic
   );
 }
 
+const PERSONAL_SUPPORT: readonly (readonly [string, string, string])[] = [
+  ['Claude Code (terminal)', 'Prompts and each turn\'s final reply', 'Verified with real sessions'],
+  ['Claude Code in the Claude desktop app', 'Same hooks as the terminal', 'Expected; not verified yet'],
+  ['Codex (terminal)', 'Prompts and each turn\'s final reply, once you trust the A2A hooks in Codex (/hooks)', 'Verified in a test folder'],
+  ['Codex desktop app', 'Uses Codex hooks; trust them in Settings > Hooks', 'Not verified'],
+];
+
+/**
+ * Personal history (Level 2, D-053) lives on each person's own computer and never reaches this server, so this page
+ * cannot show it or know whether it is recording; it hands over to the local viewer instead (D-054).
+ */
+export function PersonalView() {
+  return (
+    <div className="max-w-3xl space-y-6 text-sm text-zinc-300">
+      <section aria-labelledby="personal-heading" className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-4">
+        <h2 id="personal-heading" className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          Personal history on your computer
+        </h2>
+        <p className="mt-2">
+          Optional and off by default. When you turn it on for a device, it keeps your exact prompts and each turn's final agent reply there,
+          encrypted, with search, titles and the activity of each turn. It is never sent to this server or your team, so it never appears on this
+          page, and this page cannot tell whether it is recording.
+        </p>
+        <p className="mt-3 text-zinc-400">On the computer where your agents run, in the A2A folder:</p>
+        <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
+          <dt className="font-mono text-cyan-200">node reporter/dist/src/a2a.js personal open</dt>
+          <dd className="text-zinc-400">Opens your history in the browser: conversations, search, recording switch, export and deletion.</dd>
+          <dt className="font-mono text-cyan-200">… personal on --yes</dt>
+          <dd className="text-zinc-400">Turns it on (shows what is kept first, without --yes).</dd>
+          <dt className="font-mono text-cyan-200">… personal status</dt>
+          <dd className="text-zinc-400">Whether it is recording, and how much is kept.</dd>
+          <dt className="font-mono text-cyan-200">… personal off</dt>
+          <dd className="text-zinc-400">Stops recording; what was kept stays until you delete it.</dd>
+          <dt className="font-mono text-cyan-200">… personal delete --all --yes</dt>
+          <dd className="text-zinc-400">Deletes all of it, and its key.</dd>
+        </dl>
+      </section>
+      <section aria-labelledby="personal-support" className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-4">
+        <h2 id="personal-support" className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+          Where it records
+        </h2>
+        <table className="mt-2 w-full text-left text-xs">
+          <thead className="text-zinc-500">
+            <tr>
+              <th className="py-1 pr-3 font-medium">Agent</th>
+              <th className="py-1 pr-3 font-medium">What is kept</th>
+              <th className="py-1 font-medium">Status</th>
+            </tr>
+          </thead>
+          <tbody>
+            {PERSONAL_SUPPORT.map(([agent, kept, status]) => (
+              <tr key={agent} className="border-t border-zinc-800">
+                <td className="py-1.5 pr-3 text-zinc-200">{agent}</td>
+                <td className="py-1.5 pr-3 text-zinc-400">{kept}</td>
+                <td className="py-1.5 text-zinc-400">{status}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        <p className="mt-2 text-xs text-zinc-500">Not kept: tool output, intermediate messages, sub-agent replies. A2A does not mask secrets you paste into prompts.</p>
+      </section>
+    </div>
+  );
+}
+
 export function SettingsView({ account }: { account: ReactNode }) {
   return (
     <div className="max-w-3xl space-y-6 text-sm text-zinc-300">
@@ -241,19 +306,9 @@ export function SettingsView({ account }: { account: ReactNode }) {
         <p className="mt-2 text-zinc-500">The server never receives prompts, responses, commands, tool arguments, file contents, paths or secrets. A2A observes only: it cannot send prompts, approve requests or stop agents.</p>
         <p className="mt-2 text-zinc-500">Activity categories, process counts and session names are shown to you only, never to teammates.</p>
       </section>
-      <section aria-labelledby="personal-heading" className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-4 text-sm text-zinc-300">
-        <h2 id="personal-heading" className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-          Personal history on your computer
-        </h2>
-        <p className="mt-2">
-          Optional and off by default. When you turn it on for a device, it keeps your exact prompts and each turn's final agent message there,
-          encrypted, for your eyes only. It is never sent to this server or your team, so it never appears here.
-        </p>
-        <p className="mt-2 text-zinc-500">
-          On that device: <span className="font-mono text-zinc-400">node a2a.js personal on</span> to turn it on,{' '}
-          <span className="font-mono text-zinc-400">personal open</span> for the viewer, <span className="font-mono text-zinc-400">personal delete --all</span> to erase it.
-        </p>
-      </section>
+      <p className="text-zinc-500">
+        Your own prompts and agent replies can be kept on your computer, never here: see Personal history.
+      </p>
     </div>
   );
 }
