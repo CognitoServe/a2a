@@ -668,6 +668,12 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-064 — Activity analytics without scores (2026-12-24)
+- **Decision:** observed counts and derived durations from the timeline; thresholds are parameters (idle gap,
+  "no event" minutes) shown with every result; agent claims are quoted, never scored. No productivity score, completion
+  percentage or "stuck" verdict. Computed on request in the reporter, cached by timeline stamp and minute.
+- **Status:** Accepted (EXP-4.44).
+
 ## D-063 — Local search over the encrypted history (2026-12-24)
 - **Decision:** search reuses the existing contentless FTS index of HMAC word hashes (D-053) and matches names,
   projects, agents and activity in memory after decrypting only list metadata; bookmarks are a column (schema 5).

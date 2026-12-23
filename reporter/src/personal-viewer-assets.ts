@@ -15,7 +15,7 @@ const INDEX = `<!doctype html>
 <body>
 <header>
   <div><span class="dot"></span><strong>A2A</strong> <span class="muted">Personal history</span> <a id="dash" class="back small" hidden>← Team dashboard</a></div>
-  <div class="right"><button id="usage" type="button">Usage</button><button id="notify" type="button">Notifications</button><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button><span id="status" class="muted small"></span></div>
+  <div class="right"><button id="activity" type="button">Activity</button><button id="usage" type="button">Usage</button><button id="notify" type="button">Notifications</button><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button><span id="status" class="muted small"></span></div>
 </header>
 <div class="notice"><span>Only on this computer. Your exact prompts, each turn's final agent message and the activity A2A observed; encrypted at rest, never sent to the A2A server or your team.</span> <span id="arrivals"></span></div>
 <main>
@@ -49,7 +49,7 @@ const USAGE_CSS = `.usage .cards{display:grid;grid-template-columns:repeat(auto-
 .chart{width:100%;height:auto;max-height:200px}.chart .axis{fill:var(--muted);font-size:10px}
 .utable{width:100%;border-collapse:collapse;font-size:12px}.utable th{color:var(--muted);text-align:left;font-weight:500;border-bottom:1px solid var(--line);padding:4px 6px}
 .utable td{border-bottom:1px solid var(--line);padding:5px 6px}.utable tr.click{cursor:pointer}.utable tr.click:hover{background:rgba(34,211,238,.06)}
-#usage,#notify{margin-right:10px}#filters{margin:0 12px 8px}#filters summary{cursor:pointer;color:var(--muted)}
+#usage,#notify,#activity{margin-right:10px}.rep{border-bottom:1px solid var(--line);padding:6px 0;cursor:pointer}.rep .bad{color:var(--red)}#filters{margin:0 12px 8px}#filters summary{cursor:pointer;color:var(--muted)}
 .fgrid{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:6px}.fgrid select,.fgrid input{margin:0;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:6px;padding:4px}
 .fgrid label{display:flex;gap:4px;align-items:center}.snip{font-weight:400;font-size:12px;color:var(--text);cursor:pointer;margin:2px 0 4px;white-space:normal!important;overflow:hidden;text-overflow:clip!important;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical}
 mark{background:rgba(34,211,238,.25);color:inherit;border-radius:2px}.turn.flash{outline:2px solid var(--cyan);outline-offset:2px}.opts{display:grid;gap:4px;margin-bottom:8px}.opt{display:flex;gap:8px;align-items:center;margin:4px 0}
@@ -492,6 +492,51 @@ const JS = `'use strict';
     box.append(hist);
   }
   $('notify').onclick = () => notificationsView().catch(fail);
+  // ---------- activity (D-064)
+  const dur = (msv) => { const m = Math.round(msv / 60000); return m < 60 ? m + ' min' : (m / 60).toFixed(1) + ' h'; };
+  function simpleBars(rows, valueOf, labelOf, tipOf) {
+    const max = Math.max(1, ...rows.map(valueOf)); const w = 640, h = 120, gap = 3; const bw = rows.length ? (w / rows.length) - gap : 0;
+    const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': 'Observed active time per day' });
+    rows.forEach((r, i) => { const bh = (valueOf(r) / max) * h; const rect = svgEl('rect', { x: i * (bw + gap), y: h - bh, width: Math.max(1, bw), height: Math.max(0, bh), rx: 2 }); rect.style.fill = 'var(--cyan)'; const t = svgEl('title', {}); t.textContent = tipOf(r); rect.append(t); svg.append(rect); });
+    if (rows.length) for (const [i, anchor] of [[0, 'start'], [rows.length - 1, 'end']]) { const t = svgEl('text', { x: anchor === 'start' ? 0 : w, y: h + 14, 'text-anchor': anchor, class: 'axis' }); t.textContent = labelOf(rows[i]); svg.append(t); }
+    return svg;
+  }
+  async function activityView(opts) {
+    selected = null; mark();
+    const o = Object.assign({ days: 7, idle: 5, quiet: 15 }, opts || {});
+    const d = $('detail'); const a = await api('/api/activity?days=' + o.days + '&idle=' + o.idle + '&quiet=' + o.quiet);
+    const box = el('div', 'usage'); d.replaceChildren(box);
+    const head = el('div', 'bar'); head.append(el('h1', null, 'Activity'));
+    const sel = el('select'); for (const n of [1, 7, 30, 90]) { const op = el('option', null, n === 1 ? 'Last 24 hours' : 'Last ' + n + ' days'); op.value = String(n); sel.append(op); } sel.value = String(o.days);
+    sel.onchange = () => activityView(Object.assign({}, o, { days: Number(sel.value) })).catch(fail); head.append(sel); box.append(head);
+    box.append(el('p', 'muted small', 'From events the agents reported (observed) and times measured between them (derived). Time is not work done: an agent can be busy or idle without events, and A2A cannot tell which. Active time counts gaps of at most ' + a.idle_minutes + ' min between events.'));
+    if (!a.sessions.length) { box.append(el('div', 'task', 'No activity recorded in this period.')); return; }
+    const t = a.totals; const cards = el('div', 'cards');
+    const failures = t.tool_failures + t.turn_failures;
+    for (const [label, value, sub] of [['Sessions', String(t.sessions), t.turns + ' prompts'], ['Observed active time', dur(t.active_ms), 'derived'], ['Waiting for you', dur(t.waiting_for_you_ms), 'turn end → your next prompt'], ['Waiting for approval', dur(t.waiting_for_approval_ms), 'permission request → next event'], ['Tool runs', String(Object.values(t.tools).reduce((x, y) => x + y, 0)), 'observed'], ['Failures', String(failures), t.tool_failures + ' tool, ' + t.turn_failures + ' turn; ' + t.repeated_failure_runs + ' runs of 3+'], ['Prompts sent mid-turn', String(t.unfinished_turns), 'a prompt arrived before the previous turn ended (yours, or a background-task notice)']]) {
+      const c = el('div', 'card'); c.append(el('div', 'muted small', label), el('div', 'big', value), el('div', 'muted small', sub)); cards.append(c);
+    }
+    box.append(cards);
+    const sec = (title, ...children) => { const s = el('section', 'task'); s.append(el('h2', null, title), ...children); box.append(s); };
+    sec('Observed active time per day', simpleBars(a.daily, (r) => r.active_ms, (r) => r.day, (r) => r.day + ': ' + dur(r.active_ms) + ', ' + r.sessions + ' sessions, ' + r.events + ' events'));
+    sec('Tool activity (observed)', table(['Category', 'Runs'], Object.entries(t.tools).sort((x, y) => y[1] - x[1]).map(([k, n]) => ({ cells: [k, String(n)] }))));
+    sec('By project', table(['Project', 'Sessions', 'Prompts', 'Active', 'Failures'], a.projects.map((p) => ({ cells: [p.project || 'No project', String(p.sessions), String(p.turns), dur(p.active_ms), String(p.tool_failures)] }))));
+    const quietNote = (s) => s.no_activity_for_ms ? 'No event for ' + dur(s.no_activity_for_ms) + ' (inferred; it may be running a long command)' : '';
+    sec('Sessions', table(['Session', 'Agent', 'Length', 'Active', 'Waiting for you', 'Approval wait', 'Tools', 'Failures', 'Mid-turn prompts', 'Note'], a.sessions.map((s) => ({ cells: [s.title || 'Untitled', NAME[s.provider], dur(s.duration_ms), dur(s.active_ms), dur(s.waiting_for_you_ms), dur(s.waiting_for_approval_ms), String(Object.values(s.tools).reduce((x, y) => x + y, 0)), String(s.tool_failures + s.turn_failures) + (s.repeated_failure_runs ? ' (' + s.repeated_failure_runs + ' runs of 3+)' : ''), String(s.unfinished_turns), quietNote(s)], onclick: () => { location.hash = 'session=' + s.session_ref; } }))),
+      el('p', 'muted small', '"No event" appears when the last event is a tool start, permission request or prompt older than ' + a.quiet_minutes + ' min.'));
+    if (a.agent_reports.length) {
+      const list = el('div');
+      for (const r of a.agent_reports) {
+        const item = el('div', 'rep'); item.append(el('div', 't', (r.title || 'Untitled') + ' · ' + NAME[r.provider] + ' · ' + when(r.last_at)));
+        for (const x of r.reported) item.append(el('div', 'small', 'Says: ' + x));
+        for (const x of r.problems) item.append(el('div', 'small bad', 'Mentions: ' + x));
+        item.onclick = () => { location.hash = 'session=' + r.session_ref; }; list.append(item);
+      }
+      sec('What the agents report (their own words, not verified)', list);
+    }
+  }
+  $('activity').onclick = () => activityView().catch(fail);
+
 
   async function refresh() { await Promise.all([status(), $('search').value.trim() ? Promise.resolve() : list()]); }
   const missing = () => $('detail').replaceChildren(el('p', 'muted', 'This session has no personal history on this computer: it ran on another computer, before recording was on, or it was deleted.'));

@@ -178,6 +178,10 @@ export interface PersonalStore {
   /** The person's own name for a conversation; null resets it to the automatic title. False if unknown or invalid. */
   rename(sessionRef: string, title: string | null): boolean;
   setBookmark(sessionRef: string, on: boolean): boolean;
+  /** Conversations with events since `since`, with those events (bounded), for activity analytics (D-064). */
+  activityInputs(since: string): import('./personal-activity.js').ActivityInput[];
+  /** Changes whenever the timeline changes: for caching. */
+  timelineStamp(): string;
   /** Search and filter conversations (D-063). */
   find(options: FindOptions): FindResult;
   /** The person's project label for a conversation; null returns to the repository label. Local only. */
@@ -546,6 +550,26 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       if (clean === undefined) return false;
       const value = clean === null ? null : seal(key, clean, `${sessionRef}|custom_title`);
       return Number(q('UPDATE conversations SET custom_title = ? WHERE session_ref = ?').run(value, sessionRef).changes) === 1;
+    },
+    activityInputs(since) {
+      const refs = q('SELECT session_ref FROM conversations WHERE last_at >= ? ORDER BY last_at DESC LIMIT 300').all(since) as Row[];
+      let budget = 300_000;
+      const out: import('./personal-activity.js').ActivityInput[] = [];
+      for (const r of refs) {
+        if (budget <= 0) break;
+        const c = store.conversationInfo(r['session_ref'] as string);
+        if (c === undefined) continue;
+        const events = (q('SELECT at, type, activity FROM timeline WHERE session_ref = ? AND at >= ? ORDER BY at, id LIMIT ?').all(c.session_ref, since, budget) as Row[]).map(
+          (e): TimelineEvent => ({ at: e['at'] as string, type: e['type'] as string, activity: (e['activity'] as string | null) ?? null }),
+        );
+        budget -= events.length;
+        out.push({ session_ref: c.session_ref, provider: c.provider, title: c.title, project: c.project, events });
+      }
+      return out;
+    },
+    timelineStamp() {
+      const r = q('SELECT count(*) AS n, max(id) AS m FROM timeline').get() as Row;
+      return `${Number(r['n'])}:${Number(r['m'] ?? 0)}`;
     },
     setBookmark(sessionRef, on) {
       return Number(q('UPDATE conversations SET bookmarked = ? WHERE session_ref = ?').run(on ? 1 : 0, sessionRef).changes) === 1;

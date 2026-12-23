@@ -9,7 +9,7 @@ Resume from **Next action**. Detailed evidence lives in EXPERIMENTS.md and DECIS
 | 4 Usage intelligence | implemented; enabling blocked | 493cc4e | Needs `a2a usage enable --yes` (global agent settings) → owner decision |
 | 5 Notifications | done (visual check by owner) | see git log | Off by default; `a2a notify on` |
 | 6 Search | done | see git log | Whole-word only (by design: hashed index) |
-| 7 Activity analytics | pending | | |
+| 7 Activity analytics | done | see git log | Sessions before Block 1 have no timeline |
 | 8 UX review | pending | | |
 | 9 Reliability, baselines | pending | | |
 | 10 Security audit | pending | | |
@@ -30,4 +30,4 @@ Resume from **Next action**. Detailed evidence lives in EXPERIMENTS.md and DECIS
 
 ## Next action
 
-Block 7: activity analytics. Block 8 to-do noted: viewer header crowds and wraps below ~1100 px.
+Block 8: UX review (viewer header wraps below ~1100 px; dashboard pass). Block 8 to-do noted: viewer header crowds and wraps below ~1100 px.

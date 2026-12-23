@@ -1933,3 +1933,14 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
 - Browser (real history): "clock" → 3 conversations, 6 highlighted snippets; a snippet opens and outlines its turn.
   Fixed: one-line snippets hid the highlighted word (now 3 lines); the jump scrolled the whole page.
 - Store schema 4 → 5 (bookmarks) on the real history after a backup; 4 conversations, 51 turns kept.
+
+## EXP-4.44 — Activity analytics (2026-12-24)
+- `personal-activity.ts`, deterministic, from the timeline only: length, active time (gaps ≤ idle threshold, default
+  5 min; periods split at larger gaps), waiting for you (turn end → next prompt or session end), waiting for approval
+  (permission request → next event), tool runs by category, tool/turn failures, runs of 3+ tool failures, prompts sent
+  mid-turn, and "no event for N min" (only after a tool start, permission request or prompt; never after a turn end).
+  Agent claims shown separately ("Says" / "Mentions"), from summaries, for the 15 most recent sessions.
+- Tests: 3, with hand-computed values (active 14 min in 3 periods, waits 34 and 6 min, 1 run of 3 failures, daily sum
+  = total). Real history (7 days): 2 sessions with timeline (2 older ones predate the timeline), 800 tool runs.
+- Found on real data: 18 of 35 prompts arrived mid-turn (the owner's mid-turn messages and background-task notices in
+  a long Claude Code session); renamed from "unfinished turns", which suggested failure.
