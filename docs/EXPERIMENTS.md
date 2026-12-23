@@ -1944,3 +1944,11 @@ Throwaway team server on loopback, test account, built dashboard, 1280×800, two
   = total). Real history (7 days): 2 sessions with timeline (2 older ones predate the timeline), 800 tool runs.
 - Found on real data: 18 of 35 prompts arrived mid-turn (the owner's mid-turn messages and background-task notices in
   a long Claude Code session); renamed from "unfinished turns", which suggested failure.
+
+## EXP-4.45 — UX review (2026-12-24)
+- Personal viewer at 1400, 1009, 768 and 375 px (built-in browser): the header overflowed below ~1100 px (Pause and
+  status cut off at 375). Fixed: the header wraps, buttons never break, the status line drops below on narrow
+  screens. Added: the current view is highlighted, and a "Loading…" line shows while a view is fetched.
+- Team dashboard: not inspectable in the built-in browser (its self-signed certificate is not trusted there, and
+  bypassing it is out of bounds). Reviewed by code and tests (82/82); the Personal page now lists the new local
+  features. The owner should check the dashboard visually.

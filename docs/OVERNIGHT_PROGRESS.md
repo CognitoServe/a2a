@@ -10,7 +10,7 @@ Resume from **Next action**. Detailed evidence lives in EXPERIMENTS.md and DECIS
 | 5 Notifications | done (visual check by owner) | see git log | Off by default; `a2a notify on` |
 | 6 Search | done | see git log | Whole-word only (by design: hashed index) |
 | 7 Activity analytics | done | see git log | Sessions before Block 1 have no timeline |
-| 8 UX review | pending | | |
+| 8 UX review | done (dashboard visual check by owner) | see git log | Built-in browser cannot open the self-signed dashboard |
 | 9 Reliability, baselines | pending | | |
 | 10 Security audit | pending | | |
 | 11 End-to-end validation | pending | | |
@@ -30,4 +30,4 @@ Resume from **Next action**. Detailed evidence lives in EXPERIMENTS.md and DECIS
 
 ## Next action
 
-Block 8: UX review (viewer header wraps below ~1100 px; dashboard pass). Block 8 to-do noted: viewer header crowds and wraps below ~1100 px.
+Block 9: reliability, performance baselines, F2 test flake.

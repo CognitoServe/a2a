@@ -58,10 +58,11 @@ mark{background:rgba(34,211,238,.25);color:inherit;border-radius:2px}.turn.flash
 const CSS = `:root{color-scheme:dark;--bg:#070b16;--panel:#0d1424;--line:#1c2740;--text:#d6deeb;--muted:#7d8aa5;--cyan:#22d3ee;--amber:#fbbf24;--red:#f87171;--green:#34d399}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.55 system-ui,Segoe UI,sans-serif}
 a.back{margin-left:14px;color:var(--cyan);text-decoration:none}a.back:hover{text-decoration:underline}
-header{display:flex;justify-content:space-between;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
+header{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px 16px;padding:12px 20px;border-bottom:1px solid var(--line)}
+header button{white-space:nowrap}header .on{border-color:rgba(34,211,238,.6);color:var(--cyan)}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--cyan);margin-right:8px}
 .muted{color:var(--muted)}.small{font-size:12px}.pad{padding:0 14px;margin:8px 0}
-.right{display:flex;gap:12px;align-items:center}.rec{font-size:12px;font-weight:600}.rec.on{color:var(--cyan)}.rec.off{color:var(--amber)}
+.right{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap}.rec{font-size:12px;font-weight:600}.rec.on{color:var(--cyan)}.rec.off{color:var(--amber)}
 .notice{display:flex;flex-wrap:wrap;gap:4px 16px;padding:8px 20px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
 #arrivals{display:flex;flex-wrap:wrap;gap:4px 16px}.ok{color:var(--green)}.warn{color:var(--amber)}
 main{display:grid;grid-template-columns:330px 1fr;height:calc(100vh - 92px)}
@@ -105,7 +106,7 @@ main.locked{display:block;height:auto}.task{border:1px solid rgba(34,211,238,.35
 .attn{color:var(--amber);font-size:12px;margin-left:8px}.strip{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted);padding:8px 16px;border-bottom:1px solid var(--line)}
 .strip .bad{color:var(--red)}.strip .ok{color:var(--green)}.strip .warn{color:var(--amber)}
 .center{max-width:560px;margin:60px auto;text-align:center}.center code{display:block;margin:12px 0;padding:10px;background:var(--panel);border:1px solid var(--line);border-radius:6px;font:13px ui-monospace,Consolas,monospace;color:var(--cyan)}
-@media (max-width:800px){main{grid-template-columns:1fr;height:auto}aside{border-right:0;max-height:45vh}}
+@media (max-width:800px){main{grid-template-columns:1fr;height:auto}aside{border-right:0;max-height:45vh}#status{flex-basis:100%;order:9}header{padding:10px 12px}#usage,#notify,#activity{margin-right:0}}
 `;
 
 const JS = `'use strict';
@@ -283,6 +284,7 @@ const JS = `'use strict';
     const page = await api('/api/conversations/' + ref + '?limit=30' + (before ? '&before=' + before : ''));
     const d = $('detail');
     if (!before) {
+      if (typeof view === 'function') view(null);
       selected = ref; mark(); current = { ref, turns: [], timeline: [], ended: page.ended };
       d.replaceChildren();
       const c = page.conversation;
@@ -426,8 +428,10 @@ const JS = `'use strict';
     for (let i = 29; i >= 0; i--) { const d = new Date(today.getFullYear(), today.getMonth(), today.getDate() - i); const key = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); out.push(byDay.get(key) || { day: key, total: 0, input: 0, cache_read: 0, cache_write: 0, output: 0, requests: 0 }); }
     return out;
   }
+  // Which view the header shows as current, and a loading line while a view is fetched.
+  function view(id) { for (const b of ['activity', 'usage', 'notify']) $(b).classList.toggle('on', b === id); if (id) $('detail').replaceChildren(el('p', 'muted', 'Loading…')); }
   async function usageView(projectFilter) {
-    selected = null; mark();
+    selected = null; mark(); view('usage');
     const d = $('detail'); const u = await api('/api/usage'); const st = await api('/api/status');
     const box = el('div', 'usage'); d.replaceChildren(box);
     const head = el('div', 'bar'); head.append(el('h1', null, 'Usage intelligence')); box.append(head);
@@ -461,7 +465,7 @@ const JS = `'use strict';
   // ---------- notifications (D-062)
   const KIND_LABEL = { approval: 'Waiting for approval (observed)', finished: 'Finished its turn, waiting for you (observed)', failure: 'Turn failed, or 3 tool failures in a row (observed)', stalled: 'No activity for a while (inferred)', server_lost: 'Cannot reach the A2A server (inferred after 3 failed tries)', server_back: 'Server reachable again (observed)' };
   async function notificationsView() {
-    selected = null; mark();
+    selected = null; mark(); view('notify');
     const d = $('detail'); const data = await api('/api/notifications'); const s = data.settings;
     const box = el('div', 'usage'); d.replaceChildren(box);
     const head = el('div', 'bar'); head.append(el('h1', null, 'Notifications')); box.append(head);
@@ -502,7 +506,7 @@ const JS = `'use strict';
     return svg;
   }
   async function activityView(opts) {
-    selected = null; mark();
+    selected = null; mark(); view('activity');
     const o = Object.assign({ days: 7, idle: 5, quiet: 15 }, opts || {});
     const d = $('detail'); const a = await api('/api/activity?days=' + o.days + '&idle=' + o.idle + '&quiet=' + o.quiet);
     const box = el('div', 'usage'); d.replaceChildren(box);

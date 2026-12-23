@@ -249,8 +249,9 @@ export function PersonalView() {
         </h2>
         <p className="mt-2">
           Optional and off by default. When you turn it on for a device, it keeps your exact prompts and each turn's final agent reply there,
-          encrypted, with search, titles and the activity of each turn. It is never sent to this server or your team, so it never appears on this
-          page, and this page cannot tell whether it is recording.
+          encrypted: each session&apos;s current task and summary, names you can change, search with filters and bookmarks, activity
+          analytics, token usage (when you turn the agents&apos; usage export on) and desktop notifications. It is never sent to this server or
+          your team, so it never appears on this page, and this page cannot tell whether it is recording.
         </p>
         <p className="mt-3 flex flex-wrap items-center gap-3">
           <a
@@ -278,6 +279,10 @@ export function PersonalView() {
           <dd className="text-zinc-400">Stops recording; what was kept stays until you delete it.</dd>
           <dt className="font-mono text-cyan-200">… personal delete --all --yes</dt>
           <dd className="text-zinc-400">Deletes all of it, and its key.</dd>
+          <dt className="font-mono text-cyan-200">… notify on</dt>
+          <dd className="text-zinc-400">Desktop notifications (approval, turn end, failures); never with conversation text.</dd>
+          <dt className="font-mono text-cyan-200">… usage enable</dt>
+          <dd className="text-zinc-400">Shows how to send the agents&apos; own token counts to A2A on this computer (add --yes to apply).</dd>
         </dl>
       </section>
       <section aria-labelledby="personal-support" className="rounded-lg border border-zinc-800 bg-zinc-900/60 p-4">
