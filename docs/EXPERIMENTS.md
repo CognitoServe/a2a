@@ -1978,3 +1978,16 @@ Windows 11, Node 24.5, one machine; numbers are baselines, not guarantees.
 ## EXP-4.48 — Reproducible build (2026-12-24)
 - Two clean `tsc` builds of `reporter/` (TypeScript 7.1.2) into separate folders: 72 files, identical SHA-256.
   No runtime dependencies; `package-lock.json` pins the build tools.
+
+## EXP-4.49 — End-to-end check with real agents (2026-12-24)
+Reporter restarted on the final build; synthetic prompts from a scratch folder; test conversations deleted after.
+- **Claude Code 2.1.168 (`claude -p`, Haiku): pass.** Prompt and final message recorded (turn 1); timeline
+  session_start → prompt → command start/end → agent_stop → session_end; search found the unique word in prompt and
+  reply; Activity counted 1 command, 1 turn, 0 failures; DELETE 200, then the word was no longer found.
+- **Codex 0.179.0 (`codex exec`): blocked.** The agent answered, but no hook event arrived (last Codex event
+  18:59 UTC); hooks are installed for 8 of 8 events. Likely cause (assumption, unverified): the hooks are not
+  trusted for this Codex version or for `exec`. Checking needs the owner in Codex `/hooks`; A2A must not change Codex's
+  own configuration.
+- **Observed side effect:** `a2a status` reports 121 events lost in 7 days "because the reporter was not running",
+  latest 01:30 local: the reporter restarts tonight (to load new builds) dropped hook events from live sessions.
+  Agents were not affected (hooks fail open), but those sessions may show gaps.
