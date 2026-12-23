@@ -1,0 +1,108 @@
+# Personal history: guide, limits and release notes
+
+Personal history keeps your own Claude Code and Codex conversations on your computer, encrypted, and shows them in a
+local page. It is separate from the team server: nothing here is sent to it. Commands below run in the A2A folder as
+`node reporter/dist/src/a2a.js …` (shortened to `a2a …`).
+
+## Requirements and compatibility
+
+| | Supported | Notes |
+|---|---|---|
+| OS | Windows 10/11 | Key protected with DPAPI; notifications use Windows toasts. Other systems: not tested. |
+| Node.js | 24.x (tested 24.5) | Uses the built-in `node:sqlite`. |
+| Claude Code | CLI 2.x with hooks | Prompts, final messages, activity, approvals. Usage via its OpenTelemetry export. |
+| Codex | CLI with hooks (trusted in `/hooks`) | Prompts, final messages, activity. Usage via `[otel]`. The desktop app's hook trust is the owner's step. |
+| Browser | Any current Chromium, Firefox or Edge | The page is served on 127.0.0.1 only. |
+
+## Install and quick start
+
+1. Build once: `cd reporter && npm ci && npm run build` (reproducible: `package-lock.json` is committed; `npm ci`
+   installs exactly it; no runtime dependencies beyond Node).
+2. Connect the agents' hooks if not done yet: `a2a hooks install --claude --codex --user --yes`.
+3. `a2a start`, then `a2a personal on` (read what is kept), then `a2a personal on --yes`.
+4. `a2a personal open` opens the page. Bookmark nothing: the link holds a per-run key; run `personal open` again
+   after A2A restarts.
+
+Optional:
+- Notifications: `a2a notify on`, `a2a notify test`, settings in the page's Notifications view or `a2a notify set …`.
+- Token usage: `a2a usage status`, then `a2a usage enable` to see the change and `--yes` to apply it. This edits
+  the agents' own settings (exporter endpoint only) and is reversible with `a2a usage disable --yes`.
+
+## What the page offers
+
+Conversations with prompts, final agent messages and timestamped activity; current task and per-turn summaries;
+editable names and project labels; search over names, prompts, replies, projects, agents and activity with filters
+(agent, project, state, dates, bookmarked) and jump-to-turn; bookmarks; Activity (active time, waits, tools,
+failures, per day, per project, per session; thresholds stated); Usage (tokens, cache, cost where the agent reports
+it); Notifications settings and history; export; deletion.
+
+## Privacy
+
+- Stored only in `~/.a2a/personal/history.db`, encrypted (AES-256-GCM) with a key protected by Windows for your user.
+- Never sent to the A2A server, your team or any other service. No AI summarisation: summaries are rules over what
+  was recorded.
+- Not recorded: hidden reasoning, intermediate agent messages, tool inputs and outputs, files, transcripts.
+  Conversations from before recording was turned on cannot be recovered (A2A does not read transcript files).
+- Pausing stops collection; existing history stays until you delete it. Deleting a conversation removes its turns,
+  activity, usage, bookmark and search entries.
+- Notifications never contain conversation text.
+
+## Security limits (what this does not protect against)
+
+- Anyone who can run programs as your Windows user can read the history (that is what the key protection allows).
+- Any local process can post usage records to 127.0.0.1:8797 (it cannot read anything).
+- The page link carries a per-run key; anyone you give the link to while A2A runs can read your history.
+- This code has had internal reviews (`docs/SECURITY_REVIEW_2026-12.md`), not an independent security audit.
+
+## Backup and restore
+
+- Stop A2A (`a2a stop`), copy `~/.a2a/personal/history.db` and keep it on this computer and user: the key does
+  not travel. To restore, stop A2A, copy the file back, start A2A.
+- `a2a personal open` → Export gives a readable JSON copy (decrypted; handle it as private).
+
+## Upgrade
+
+`git pull`, `npm ci && npm run build` in `reporter/`, `a2a stop`, `a2a start`. The store migrates in place
+(schema 1 → 5 so far); copy `history.db` first, as above. A downgrade cannot open a newer store.
+
+## Uninstall
+
+`a2a personal delete --all --yes` (history and its key), `a2a usage disable --yes` if enabled, `a2a notify off`,
+then `a2a remove --yes` for hooks and the reporter (see `docs/RELEASE.md`).
+
+## Troubleshooting
+
+| Symptom | Check |
+|---|---|
+| Page says "locked" | Run `a2a personal open` again (new key per run). |
+| "Recording" but nothing appears | `a2a status`; the page's agent line shows when events last arrived; Codex hooks must be trusted in `/hooks`. |
+| No usage | `a2a usage status`; the agents send usage only after `usage enable --yes` and a restart of the agent. |
+| No notification | `a2a notify status`, quiet hours, Windows Focus / notification settings for PowerShell. |
+| Search misses a word | Search matches whole words only (the index stores hashed words, not text). |
+
+## Release notes (local, unpublished)
+
+- Blocks 1–3: full conversation view; summaries; names and projects.
+- Block 4: token usage from the agents' own telemetry (opt-in; plan limits unavailable).
+- Block 5: desktop notifications (off by default).
+- Block 6: search with filters, bookmarks, jump-to-turn.
+- Block 7: activity analytics (no scores).
+- Block 8: narrow-screen layout fixes; Block 9: baselines and a test-timing fix; Block 10: review fixes.
+
+## Known issues
+
+- Whole-word search only; no fuzzy or prefix search.
+- Sessions recorded before the activity timeline existed show no activity analytics.
+- Writes take ~5.5 ms each; fine for hooks, slow for bulk import (none exists).
+- The team dashboard was not checked visually in this round (self-signed certificate in the test browser).
+- Toasts were shown by PowerShell without error; whether Windows displayed them needs the owner's eyes.
+- Not tested on macOS or Linux.
+
+## Release checklist
+
+- [ ] `npm test` in `reporter/` and `npx vitest run` in `dashboard/` pass.
+- [ ] Staged diff scanned for personal identifiers and secrets.
+- [ ] `history.db` backed up before upgrading a real install.
+- [ ] Manual check: page opens, search finds a known word, a turn jump works, Activity and Usage render.
+- [ ] `a2a notify test` shows a toast.
+- [ ] Owner decisions recorded: usage export, notifications default.
