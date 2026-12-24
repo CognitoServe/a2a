@@ -60,6 +60,8 @@ export function unmonitored(devices: readonly DeviceHealth[], now: number): Unmo
     const extra: [Provider, number][] = [
       ['claude-code', (d.claude_code_processes ?? 0) - d.claude_code_monitored],
       ['codex', (d.codex_processes ?? 0) - d.codex_monitored],
+      // The Antigravity app is one process however many conversations it holds, so it counts only while A2A is not connected to it.
+      ['antigravity', d.antigravity_hooks === 'installed' || (d.antigravity_monitored ?? 0) > 0 ? 0 : (d.antigravity_processes ?? 0)],
     ];
     for (const [provider, count] of extra) if (count > 0) result.push({ reporterId: d.reporter_id, device: d.device, provider, count });
   }
@@ -80,7 +82,7 @@ export interface OverviewCounts {
 export function overviewCounts(sessions: readonly SessionView[], devices: readonly DeviceHealth[] | undefined, now: number): OverviewCounts {
   const counted = (devices ?? []).filter((d) => fresh(d, now));
   return {
-    detected: counted.length === 0 ? undefined : counted.reduce((sum, d) => sum + (d.claude_code_processes ?? 0) + (d.codex_processes ?? 0), 0),
+    detected: counted.length === 0 ? undefined : counted.reduce((sum, d) => sum + (d.claude_code_processes ?? 0) + (d.codex_processes ?? 0) + (d.antigravity_processes ?? 0), 0),
     monitored: sessions.filter((s) => s.status !== 'ended' && s.status !== 'lost_contact').length,
     working: sessions.filter((s) => s.status === 'working').length,
     waiting: sessions.filter((s) => s.status === 'idle' || s.status === 'your_turn').length,
@@ -91,7 +93,7 @@ export function overviewCounts(sessions: readonly SessionView[], devices: readon
 }
 
 export const COUNTER_DEFINITION: Readonly<Record<keyof OverviewCounts, { readonly label: string; readonly text: string }>> = {
-  detected: { label: 'Detected agents', text: 'Claude Code and Codex agent processes counted on your devices in the last 3 minutes, monitored or not.' },
+  detected: { label: 'Detected agents', text: 'Claude Code, Codex and Antigravity processes counted on your devices in the last 3 minutes, monitored or not.' },
   monitored: { label: 'Monitored sessions', text: 'Sessions reporting through A2A hooks that are not Ended and not out of contact.' },
   working: { label: 'Working', text: 'In a turn: an instruction or tool activity was observed and the turn has not ended.' },
   waiting: { label: 'Idle or your turn', text: 'Open with no turn yet (Idle), or finished responding and waiting for you.' },

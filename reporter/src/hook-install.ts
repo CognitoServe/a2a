@@ -1,6 +1,6 @@
 /**
  * Adds, removes and inspects A2A's observational hooks in a provider's settings (D-032, D-035, D-039): Claude Code
- * (`settings.json`, `settings.local.json`) and Codex (`hooks.json`). Used by the device command `a2a.ts` and by the
+ * (`settings.json`, `settings.local.json`), Codex (`hooks.json`) and Antigravity (`hooks.json`, D-073). Used by the device command `a2a.ts` and by the
  * local stack's `hooks.js`.
  *
  * - Only A2A's own entries for one data folder are added or removed; every other setting and hook is kept. A file
@@ -17,17 +17,29 @@ import { homedir } from 'node:os';
 import { isAbsolute, join, resolve } from 'node:path';
 
 import { readCredentials } from './credential.js';
-import type { Provider } from './event.js';
+import {
+  addAntigravityHooks,
+  antigravityCompatibility,
+  antigravityConfigDir,
+  antigravityHooks,
+  antigravityVersions,
+  findAntigravityHooks,
+  removeAntigravityHooks,
+  type AntigravityHooks,
+  type AntigravityVersions,
+} from './antigravity-app.js';
+import { PROVIDER_NAME, type Provider } from './event.js';
 import { SYNC } from './hook-sync.js';
 import { REPORTER_DIRECTORY_NAME } from './ipc.js';
 import { CLAUDE_CODE_HOOK_EVENTS } from './providers/claude-code.js';
+import { ANTIGRAVITY_HOOK_EVENTS } from './providers/antigravity.js';
 import { CODEX_HOOK_EVENTS } from './providers/codex.js';
 
 type Json = Record<string, unknown>;
 
 /** The oldest versions these hooks were verified with (EXP-4.3, EXP-4.10; EXP-4.11, EXP-4.20). */
-export const MIN_VERSION: Readonly<Record<Provider, string>> = { 'claude-code': '2.1.168', codex: '0.179.0' };
-export const PROVIDER_NAME: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+export const MIN_VERSION: Readonly<Record<Exclude<Provider, 'antigravity'>, string>> = { 'claude-code': '2.1.168', codex: '0.179.0' };
+export { PROVIDER_NAME };
 
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
 const fwd = (path: string) => path.replaceAll('\\', '/');
@@ -44,6 +56,8 @@ export interface HookSet {
   readonly events: Readonly<Record<string, readonly { readonly hooks: readonly Hook[] }[]>>;
   /** How the commands end; identifies them whatever Node.js or repository path they start with. */
   readonly marker: string;
+  /** Antigravity's file has its own format (`antigravity-app.ts`). */
+  readonly antigravity?: AntigravityHooks;
 }
 
 
@@ -55,6 +69,11 @@ const SHORT: readonly string[] = ['Interrupt', 'SessionEnd'];
  * call operator `&` is required, and paths with `$`, a backtick or an apostrophe are refused because they would change.
  */
 export function hookSet(provider: Provider, dataDir: string | undefined, hookFile: string): HookSet {
+  if (provider === 'antigravity') {
+    if (dataDir === undefined) throw new Error('--managed is for Codex only');
+    const antigravity = antigravityHooks(dataDir, hookFile);
+    return { provider, marker: '', antigravity, events: Object.fromEntries(ANTIGRAVITY_HOOK_EVENTS.map((event) => [event, []])) };
+  }
   const codex = provider === 'codex';
   // Without a data folder (managed Codex hooks, one file for every user of the computer) each user's hook uses that
   // user's own default folder, `%USERPROFILE%\.a2a`, and so that user's own reporter.
@@ -75,6 +94,7 @@ const ANY_A2A = /[\\/]reporter[\\/]dist[\\/]src[\\/]hook\.js" --root "/;
 
 /** `settings` without the hook commands of `set`; empty containers that leaves are dropped. */
 export function removeHooks(settings: Json, set: HookSet): Json {
+  if (set.antigravity !== undefined) return removeAntigravityHooks(settings, set.antigravity);
   const hooks = settings['hooks'];
   if (hooks === undefined) return settings;
   if (!isObject(hooks)) throw new Error('unexpected "hooks" value; file left unchanged');
@@ -103,6 +123,7 @@ export function removeHooks(settings: Json, set: HookSet): Json {
 
 /** `settings` with exactly one copy of the hooks of `set`. */
 export function addHooks(settings: Json, set: HookSet): Json {
+  if (set.antigravity !== undefined) return addAntigravityHooks(settings, set.antigravity);
   const clean = removeHooks(settings, set);
   const existing = (clean['hooks'] ?? {}) as Record<string, unknown[]>;
   const merged: Record<string, unknown[]> = { ...existing };
@@ -120,9 +141,12 @@ export interface HookFindings {
   readonly foreign: number;
   /** Distinct A2A commands for the data folder (more than one: an outdated entry remains). */
   readonly commands: readonly string[];
+  /** The person turned the group off in the agent (Antigravity). */
+  readonly off?: boolean;
 }
 
 export function findHooks(settings: Json, set: HookSet): HookFindings {
+  if (set.antigravity !== undefined) return findAntigravityHooks(settings, set.antigravity);
   const { marker } = set;
   const expected = new Map(Object.entries(set.events).map(([event, groups]) => [event, JSON.stringify(groups[0]?.hooks[0])]));
   const events = new Set<string>();
@@ -161,6 +185,10 @@ export function codexConfigDir(env: NodeJS.ProcessEnv = process.env): string {
   return configured !== undefined && configured !== '' && isAbsolute(configured) ? resolve(configured) : join(homedir(), '.codex');
 }
 
+/** The configuration folder of a provider for this user. */
+export const configDirFor = (provider: Provider, env: NodeJS.ProcessEnv = process.env): string =>
+  provider === 'antigravity' ? antigravityConfigDir(env) : provider === 'codex' ? codexConfigDir(env) : claudeConfigDir(env);
+
 /**
  * `managed`: Codex only, the computer-wide `%ProgramData%\OpenAI\Codex\hooks.json`. Codex trusts managed hooks by
  * policy, so nobody has to review them with /hooks (EXP-4.35); writing it needs an administrator.
@@ -179,22 +207,22 @@ const real = (path: string) => (existsSync(path) ? realpathSync(path) : resolve(
 /** The settings file a target's install writes. */
 export function targetFile(target: Target, configDir: string, provider: Provider = 'claude-code'): string {
   if (target.kind === 'managed') {
-    if (provider !== 'codex') throw new Error('--managed is for Codex only: Claude Code runs installed hooks without a review');
+    if (provider !== 'codex') throw new Error(`--managed is for Codex only: ${PROVIDER_NAME[provider]} runs installed hooks without a review`);
     return join(configDir, 'hooks.json');
   }
-  if (target.kind === 'user') return join(configDir, provider === 'codex' ? 'hooks.json' : 'settings.json');
+  if (target.kind === 'user') return join(configDir, provider === 'claude-code' ? 'settings.json' : 'hooks.json');
   const folder = resolve(target.project);
   if (!existsSync(folder) || !statSync(folder).isDirectory()) throw new Error('the project folder does not exist');
-  const claude = join(folder, provider === 'codex' ? '.codex' : '.claude');
+  const claude = join(folder, provider === 'antigravity' ? '.agents' : provider === 'codex' ? '.codex' : '.claude');
   if (samePath(real(folder), real(homedir())) || samePath(real(claude), real(configDir)) || samePath(real(folder), real(configDir))) {
     throw new Error('refusing to change user-level settings through a project path; use --user to install for every session');
   }
-  return join(claude, provider === 'codex' ? 'hooks.json' : 'settings.local.json');
+  return join(claude, provider === 'claude-code' ? 'settings.local.json' : 'hooks.json');
 }
 
 /** The other settings files the provider reads for a target (where duplicates could come from). */
 function relatedFiles(target: Target, configDir: string, provider: Provider): string[] {
-  if (provider === 'codex') return target.kind === 'project' ? [join(configDir, 'hooks.json')] : [];
+  if (provider !== 'claude-code') return target.kind === 'project' ? [join(configDir, 'hooks.json')] : [];
   const user = [join(configDir, 'settings.json'), join(configDir, 'settings.local.json')];
   if (target.kind !== 'project') return user.slice(1);
   const claude = join(resolve(target.project), '.claude');
@@ -220,6 +248,10 @@ function readSettings(file: string): Read {
 
 /** Installed CLI version of a provider (`<cli> --version`), or undefined when it is not on PATH. */
 export function providerVersion(provider: Provider): string | undefined {
+  if (provider === 'antigravity') {
+    const versions = antigravityVersions();
+    return versions.app ?? versions.cli ?? versions.ide ?? undefined;
+  }
   const result = spawnSync(provider === 'codex' ? 'codex' : 'claude', ['--version'], { encoding: 'utf8', timeout: 20_000, windowsHide: true, env: { ...process.env, DISABLE_AUTOUPDATER: '1' } });
   return /(?:^|\s)(\d+\.\d+\.\d+)/.exec(result.stdout ?? '')?.[1];
 }
@@ -237,6 +269,8 @@ export interface ChangeOptions {
   readonly write: boolean;
   /** Installed version of the provider (`undefined`: not found on PATH; only a warning, the desktop app bundles its own). */
   readonly version: string | undefined;
+  /** Versions of Antigravity's programs, for its own check. */
+  readonly antigravity?: AntigravityVersions | undefined;
 }
 
 export interface ChangeReport {
@@ -257,12 +291,17 @@ export function changeHooks(action: 'install' | 'uninstall', target: Target, opt
   const settings = read.state === 'ok' ? read.settings : {};
   const notes: string[] = [];
   if (action === 'install') {
-    if (options.version === undefined) {
+    if (set.provider === 'antigravity') {
+      const verdict = antigravityCompatibility(options.antigravity ?? {});
+      if (verdict.problem !== undefined) throw new Error(verdict.problem);
+      notes.push(...verdict.notes);
+      if (target.kind === 'project') notes.push('Antigravity runs a project\'s own hooks only after you trust that folder.');
+    } else if (options.version === undefined) {
       notes.push(`${name} CLI not found on PATH: version not checked${set.provider === 'claude-code' ? ' (the desktop app bundles its own)' : ''}.`);
     } else if (compareVersions(options.version, MIN_VERSION[set.provider]) < 0) {
       throw new Error(`${name} ${options.version} is older than ${MIN_VERSION[set.provider]}, the oldest version A2A's hooks were verified with; update ${name} first`);
     }
-    const mine = new Set(Object.values(set.events).map((groups) => groups[0]?.hooks[0]?.command));
+    const mine = new Set(set.antigravity !== undefined ? [set.antigravity.command] : Object.values(set.events).map((groups) => groups[0]?.hooks[0]?.command));
     for (const other of relatedFiles(target, options.configDir, set.provider)) {
       const otherRead = readSettings(other);
       if (otherRead.state !== 'ok') continue;
@@ -272,10 +311,10 @@ export function changeHooks(action: 'install' | 'uninstall', target: Target, opt
       }
       if (found.events.length === 0) continue;
       // Claude Code runs identical hooks once (EXP-4.10); Codex runs each copy (EXP-4.22).
-      if (set.provider === 'codex') throw new Error(`${other} already has the A2A hooks, so this project is monitored; Codex would report its events twice`);
+      if (set.provider !== 'claude-code') throw new Error(`${other} already has the A2A hooks, so this project is monitored; ${name} would report its events twice`);
       notes.push(`${other} already has the same A2A hooks; Claude Code runs identical hooks once.`);
     }
-    if (set.provider === 'codex' && target.kind === 'user') notes.push('If a project has its own A2A hooks for Codex, remove them there first: Codex would report its events twice.');
+    if (set.provider !== 'claude-code' && target.kind === 'user') notes.push(`If a project has its own A2A hooks for ${name}, remove them there first: ${name} would report its events twice.`);
     if (target.kind === 'managed') {
       notes.push('Every user of this computer is monitored by their own reporter once they set A2A up; Codex trusts these hooks without /hooks.');
       notes.push('Users who also have A2A hooks in their own .codex\\hooks.json should remove them (a2a.js hooks uninstall --codex --user), or Codex reports their events twice.');
@@ -300,7 +339,7 @@ export function changeHooks(action: 'install' | 'uninstall', target: Target, opt
     if ((again.state === 'ok' ? again.text : undefined) !== (read.state === 'ok' ? read.text : undefined) || again.state !== read.state) {
       throw new Error('the settings file changed while A2A was updating it; left unchanged, run again');
     }
-    if (Object.keys(next).length === 0 && (target.kind === 'project' || set.provider === 'codex')) {
+    if (Object.keys(next).length === 0 && (target.kind === 'project' || set.provider !== 'claude-code')) {
       rmSync(file);
     } else {
       mkdirSync(join(file, '..'), { recursive: true });
@@ -325,7 +364,7 @@ export function describeFile(file: string, set: HookSet): string {
   const total = Object.keys(set.events).length;
   const parts: string[] = [];
   if (found.events.length === 0) parts.push('not installed');
-  else parts.push(`installed for ${found.events.length} of ${total} events${found.current.length === total && found.commands.length === 1 ? '' : ' (outdated or partial: reinstall)'}`);
+  else parts.push(`installed for ${found.events.length} of ${total} events${found.current.length === total && found.commands.length === 1 ? '' : ' (outdated or partial: reinstall)'}${found.off === true ? '; turned off in the hooks file' : ''}`);
   if (found.foreign > 0) parts.push(`${found.foreign} A2A entries for another data folder`);
   return parts.join('; ');
 }

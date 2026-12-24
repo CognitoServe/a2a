@@ -32,6 +32,7 @@ const turn = (seq: number, prompt: string | null, response: string | null, statu
   response_truncated: false,
   response_status: status,
   activity: {},
+  model: null,
 });
 const ev = (s: number, type: string, activity: string | null = null): TimelineEvent => ({ at: at(s), type, activity });
 const page = (turns: Turn[], timeline: TimelineEvent[], ended = false): ConversationPage => ({

@@ -10,12 +10,12 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 describe('agent discovery', () => {
   it('reports the latest successful scan while fresh, and nothing after 3 minutes', async () => {
     let time = 1_000_000;
-    const results: (AgentCounts | undefined)[] = [{ claude_code: 2, codex: 1 }];
+    const results: (AgentCounts | undefined)[] = [{ claude_code: 2, codex: 1, antigravity: 0 }];
     const discovery = startDiscovery(60_000, async () => results.shift(), () => time);
     await tick();
-    assert.deepEqual(discovery.latest(), { claude_code: 2, codex: 1 });
+    assert.deepEqual(discovery.latest(), { claude_code: 2, codex: 1, antigravity: 0 });
     time += 3 * 60_000;
-    assert.deepEqual(discovery.latest(), { claude_code: 2, codex: 1 });
+    assert.deepEqual(discovery.latest(), { claude_code: 2, codex: 1, antigravity: 0 });
     time += 1;
     assert.equal(discovery.latest(), undefined);
     discovery.stop();
@@ -40,7 +40,7 @@ describe('agent discovery', () => {
       return new Promise((resolve) => {
         release = () => {
           running--;
-          resolve({ claude_code: 0, codex: 0 });
+          resolve({ claude_code: 0, codex: 0, antigravity: 0 });
         };
       });
     });
@@ -57,7 +57,7 @@ describe('agent discovery', () => {
       return;
     }
     assert.ok(counts !== undefined, 'scan failed');
-    assert.deepEqual(Object.keys(counts).sort(), ['claudePids', 'claude_code', 'codex']);
+    assert.deepEqual(Object.keys(counts).sort(), ['antigravity', 'claudePids', 'claude_code', 'codex']);
     for (const n of [counts.claude_code, counts.codex]) assert.ok(Number.isInteger(n) && n >= 0 && n <= 64);
     // This test runs inside Claude Code or beside it; every ID is a positive integer and none is sent (sender.ts copies two counts).
     for (const pid of counts.claudePids) assert.ok(Number.isSafeInteger(pid) && pid > 0);

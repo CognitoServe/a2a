@@ -72,13 +72,15 @@ import {
   type Credential,
 } from './credential.js';
 import { scanAgents, startDiscovery } from './discovery.js';
-import { createExitTracker, readClaudeRegistry } from './process-exit.js';
+import { createClosedAppTracker, createExitTracker, readClaudeRegistry } from './process-exit.js';
 import { createIntegrationWatch } from './integrations.js';
 import { createNotifier, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, type HistoryEntry, type Notifier } from './notify.js';
 import { VIEWER_PORT } from './personal-viewer.js';
 import { deriveSessionRef } from './session-ref.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
-import { ACTIVITY_EVENT_TYPES } from './event.js';
+import { ACTIVITY_EVENT_TYPES, PROVIDERS, type Provider } from './event.js';
+import { createTurnTracker, INVOCATION, isModelName } from './providers/antigravity.js';
+import { isOtherProvider } from './reporter-client.js';
 import { localOnlyReader } from './local-only.js';
 import { createPersonalController, type PersonalController } from './personal.js';
 import { dpapiProtector, type KeyProtector } from './personal-key.js';
@@ -193,7 +195,7 @@ const STATUS_KEYS = ['v', 'type', 'proof'] as const;
 const CONTENT_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id', 'at', 'text_b64', 'truncated'] as const;
 const PERSONAL_KEYS = ['v', 'type', 'proof', 'action'] as const;
 /** An event may also name its provider (Codex, checkpoint 6) and carry labels (D-040). */
-const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch', 'activity', 'turn', 'at', 'text_b64', 'truncated', 'action'] as const;
+const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch', 'activity', 'model', 'turn', 'at', 'text_b64', 'truncated', 'action'] as const;
 const CONTENT_EVENTS: Readonly<Record<string, 'prompt' | 'response'>> = { UserPromptSubmit: 'prompt', Stop: 'response' };
 const TURN_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
 const BASE64_TEXT = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -255,6 +257,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     let sender: Sender | undefined;
     // Sessions whose agent process exits without reporting an end (D-051); with discovery only.
     const exits = options.discoverAgents === true ? createExitTracker() : undefined;
+    const antigravityOpen = createClosedAppTracker();
     // Desktop notifications (D-062): off until the person turns them on; settings re-read at each notification.
     const notifier = createNotifier({
       settings: () => readNotifySettings(root),
@@ -278,7 +281,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     }, 60_000);
     notifyTimer.unref();
     // Personal history (Level 2): opened below only if the person turned it on.
-    const lastEvents: Partial<Record<'claude-code' | 'codex', number>> = readLastEvents(directory);
+    const lastEvents: Partial<Record<Provider, number>> = readLastEvents(directory);
     const personal = createPersonalController({
       root,
       protection,
@@ -333,6 +336,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
         writeAtomically(directory, LAST_EVENTS_FILE_NAME, `${JSON.stringify(Object.fromEntries(Object.entries(lastEvents).map(([k, v]) => [k, new Date(v).toISOString()])))}\n`);
       },
       onSessionEvent: (provider, sessionId, eventType) => {
+        if (provider === 'antigravity') antigravityOpen.saw(sessionId);
         if (exits === undefined || provider !== 'claude-code') return;
         if (eventType === 'session_end') exits.ended(sessionId);
         else exits.saw(sessionId);
@@ -377,11 +381,15 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     // Agent process counts for heartbeats (D-048), only when asked for (the long-running reporter, never tests by default).
     const discovery =
       options.discoverAgents === true && (delivery !== undefined || team !== undefined)
-        ? startDiscovery(60_000, scanAgents, Date.now, (pids) => {
-            for (const sessionId of exits?.scan(readClaudeRegistry(), pids) ?? []) {
-              const ref = deriveSessionRef(keyResult.key, 'claude-code', sessionId);
+        ? startDiscovery(60_000, scanAgents, Date.now, (pids, counts) => {
+            const left = [
+              ...(exits?.scan(readClaudeRegistry(), pids) ?? []).map((id) => ['claude-code', id] as const),
+              ...(counts === undefined ? [] : antigravityOpen.scan(counts.antigravity)).map((id) => ['antigravity', id] as const),
+            ];
+            for (const [provider, sessionId] of left) {
+              const ref = deriveSessionRef(keyResult.key, provider, sessionId);
               if (!ref.ok) continue;
-              const event = validateEvent({ schema_version: 1, event_id: randomUUID(), provider: 'claude-code', session_ref: ref.sessionRef, event_type: 'agent_exit', observed_at: new Date().toISOString() });
+              const event = validateEvent({ schema_version: 1, event_id: randomUUID(), provider, session_ref: ref.sessionRef, event_type: 'agent_exit', observed_at: new Date().toISOString() });
               if (event.ok && queueResult.queue.enqueue(event.event).ok) sender?.notify();
             }
           })
@@ -560,9 +568,9 @@ interface ServiceOptions {
   /** Local-only use (D-066): events are accepted but not kept for delivery to a server. */
   readonly localOnly?: () => boolean;
   /** A hook event of this provider was stored. */
-  readonly onProviderEvent?: (provider: 'claude-code' | 'codex') => void;
+  readonly onProviderEvent?: (provider: Provider) => void;
   /** A hook event of this session was stored (exit tracking, D-051). The session ID never leaves this process. */
-  readonly onSessionEvent?: (provider: 'claude-code' | 'codex', sessionId: string, eventType: string) => void;
+  readonly onSessionEvent?: (provider: Provider, sessionId: string, eventType: string) => void;
   /** A client that holds the run's secret asked this process to stop; without it such requests are refused. */
   readonly onStop?: (() => void) | undefined;
   /** Personal history (Level 2); content requests are refused while it is not open. */
@@ -578,6 +586,8 @@ function createService(options: ServiceOptions) {
   let flushTimer: NodeJS.Timeout | undefined;
   let closing: Promise<void> | undefined;
   const sockets = new Set<net.Socket>();
+  const turns = createTurnTracker();
+  const providerOf = (request: Readonly<Record<string, unknown>>): Provider => (isOtherProvider(request['provider']) ? request['provider'] : 'claude-code');
 
   const snapshot = (): Counters => ({ ...counts, rejected: { ...counts.rejected } });
   const flush = () => {
@@ -709,14 +719,14 @@ function createService(options: ServiceOptions) {
       const request = parseFrame(line, REQUEST_KEYS);
       const keys =
         request?.['type'] === 'content'
-          ? request['provider'] === undefined || request['provider'] === 'codex'
+          ? request['provider'] === undefined || isOtherProvider(request['provider'])
             ? [...CONTENT_KEYS, ...(['provider', 'turn'] as const).filter((key) => request[key] !== undefined)]
             : undefined
           : request?.['type'] === 'personal'
             ? PERSONAL_KEYS
             : request?.['type'] === 'event'
-          ? (request['provider'] === undefined || request['provider'] === 'codex') && (request['branch'] === undefined || request['repository'] !== undefined)
-            ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch', 'activity'] as const).filter((key) => request[key] !== undefined)]
+          ? (request['provider'] === undefined || isOtherProvider(request['provider'])) && (request['branch'] === undefined || request['repository'] !== undefined)
+            ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch', 'activity', 'model'] as const).filter((key) => request[key] !== undefined)]
             : undefined
           : request?.['type'] === 'status' || (request?.['type'] === 'stop' && options.onStop !== undefined)
             ? STATUS_KEYS
@@ -761,14 +771,29 @@ function createService(options: ServiceOptions) {
         setImmediate(() => options.onStop?.());
         return;
       }
-      const { repository, branch, activity } = request;
-      if ((repository !== undefined && !isRepositoryLabel(repository)) || (branch !== undefined && !isBranchName(branch)) || (activity !== undefined && !isActivity(activity))) {
+      const { repository, branch, activity, model } = request;
+      const provider = providerOf(request);
+      const sessionId = typeof request['session_id'] === 'string' ? request['session_id'].toLowerCase() : '';
+      if (
+        (model !== undefined && (provider !== 'antigravity' || !isModelName(model))) ||
+        (repository !== undefined && !isRepositoryLabel(repository)) ||
+        (branch !== undefined && !isBranchName(branch)) ||
+        (activity !== undefined && !isActivity(activity))
+      ) {
         reject('invalid_metadata');
         return;
       }
       const labels = { ...(repository === undefined ? {} : { repository }), ...(branch === undefined ? {} : { branch }) };
       // The frame's other keys are ignored by the normalizer, which reads only the two allow-listed fields.
-      const normalized = normalizeClaudeCodeHookInput(line, options.key, new Date(), request['provider'] === 'codex' ? 'codex' : 'claude-code', labels);
+      let input: Buffer | string = line;
+      let hookEvent = request['hook_event_name'];
+      if (provider === 'antigravity' && hookEvent === INVOCATION) {
+        // A model call within a turn is not an event; one after the turn ended opens the next turn (D-073).
+        if (!turns.opensTurn(sessionId)) return finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: true });
+        hookEvent = 'UserPromptSubmit';
+        input = JSON.stringify({ hook_event_name: hookEvent, session_id: sessionId });
+      }
+      const normalized = normalizeClaudeCodeHookInput(input, options.key, new Date(), provider, labels);
       if (!normalized.ok) {
         const code = normalized.error.code;
         reject(code === 'unsupported_event' ? 'unsupported_event' : code === 'invalid_key' || code === 'internal_error' ? 'internal_error' : 'invalid_metadata');
@@ -788,8 +813,9 @@ function createService(options: ServiceOptions) {
         return;
       }
       increment(stored.duplicate ? 'duplicate' : 'accepted');
-      options.onProviderEvent?.(request['provider'] === 'codex' ? 'codex' : 'claude-code');
-      if (typeof request['session_id'] === 'string') options.onSessionEvent?.(request['provider'] === 'codex' ? 'codex' : 'claude-code', request['session_id'], event.event.event_type);
+      if (provider === 'antigravity') turns.saw(sessionId, hookEvent as string);
+      options.onProviderEvent?.(provider);
+      options.onSessionEvent?.(provider, sessionId, event.event.event_type);
       finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: stored.duplicate });
       if (!stored.duplicate) {
         options.onEnqueued();
@@ -797,11 +823,11 @@ function createService(options: ServiceOptions) {
       // After the hook has its answer (review F-2): the timeline write never delays it.
       if (!stored.duplicate) {
         const { session_ref: sessionRef, event_type: type, repository: project } = event.event;
-        options.notifier?.event({ provider: request['provider'] === 'codex' ? 'codex' : 'claude-code', sessionRef, type, project });
+        options.notifier?.event({ provider, sessionRef, type, project });
       }
       if (!stored.duplicate && options.personal?.isOpen() === true) {
         const { session_ref: sessionRef, observed_at: at, event_type: type, repository: project } = event.event;
-        options.personal.event({ provider: request['provider'] === 'codex' ? 'codex' : 'claude-code', sessionRef, at, type, ...(activity === undefined ? {} : { activity }), ...(project === undefined ? {} : { project }) });
+        options.personal.event({ provider, sessionRef, at, type, ...(model === undefined ? {} : { model: model as string }), ...(activity === undefined ? {} : { activity }), ...(project === undefined ? {} : { project }) });
       }
     }
 
@@ -831,7 +857,9 @@ function createService(options: ServiceOptions) {
         return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
       }
       // The session reference comes from the same normalizer as events', given only the two fields it reads.
-      const provider = request['provider'] === 'codex' ? 'codex' : 'claude-code';
+      const provider = providerOf(request);
+      // Antigravity's hooks carry no final message (D-073), so a response can only be a mistake.
+      if (provider === 'antigravity' && kind !== 'prompt') return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
       const normalized = normalizeClaudeCodeHookInput(JSON.stringify({ hook_event_name: hookEventName, session_id: sessionId }), options.key, now, provider);
       if (!normalized.ok) return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
       const result = personal.content({
@@ -1062,11 +1090,11 @@ export function loadOrCreateReporterId(directory: string): string | undefined {
 export const LAST_EVENTS_FILE_NAME = 'last-events.json';
 
 /** When each provider's hooks last delivered an event to this reporter; empty if unknown. Never throws. */
-export function readLastEvents(directory: string): Partial<Record<'claude-code' | 'codex', number>> {
+export function readLastEvents(directory: string): Partial<Record<Provider, number>> {
   try {
     const value = JSON.parse(readFileSync(join(directory, LAST_EVENTS_FILE_NAME), 'utf8')) as Record<string, unknown>;
-    const result: Partial<Record<'claude-code' | 'codex', number>> = {};
-    for (const provider of ['claude-code', 'codex'] as const) {
+    const result: Partial<Record<Provider, number>> = {};
+    for (const provider of PROVIDERS) {
       const at = typeof value[provider] === 'string' ? Date.parse(value[provider]) : Number.NaN;
       if (Number.isFinite(at)) result[provider] = at;
     }

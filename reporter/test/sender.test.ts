@@ -150,14 +150,14 @@ describe('heartbeat connections (D-056)', () => {
     const port = (server.address() as { port: number }).port;
     const queue = { readBatch: () => ({ ok: true, events: [], quarantined: 0, unreadable: 0 }) as const, acknowledge: () => ({ ok: true, removed: 0 }) as const, setAside: () => ({ ok: true, moved: 0 }) as const };
     const reporterId = randomUUID();
-    const leaky = { claude_code: { hooks: 'installed', version: '2.1.168', path: 'C:\\Users\\someone' }, codex: { hooks: 'managed', version: null, file: 'x' }, user: 'someone' };
+    const leaky = { claude_code: { hooks: 'installed', version: '2.1.168', path: 'C:\\Users\\someone' }, codex: { hooks: 'managed', version: null, file: 'x' }, antigravity: { hooks: 'installed', version: '2.42.0', path: 'C:\\Users\\someone' }, user: 'someone' };
     const sender = createSender({
       queue,
       target: { address: '127.0.0.1', port },
       token: 'x'.repeat(32),
       reporterId,
       heartbeatIntervalMs: 20,
-      processes: () => ({ claude_code: 1, codex: 0 }),
+      processes: () => ({ claude_code: 1, codex: 0, antigravity: 1 }),
       integrations: () => leaky as never,
     });
     sender.start();
@@ -166,8 +166,8 @@ describe('heartbeat connections (D-056)', () => {
     server.close();
     assert.deepEqual(bodies[0], {
       reporter_id: reporterId,
-      processes: { claude_code: 1, codex: 0 },
-      integrations: { claude_code: { hooks: 'installed', version: '2.1.168' }, codex: { hooks: 'managed', version: null } },
+      processes: { claude_code: 1, codex: 0, antigravity: 1 },
+      integrations: { claude_code: { hooks: 'installed', version: '2.1.168' }, codex: { hooks: 'managed', version: null }, antigravity: { hooks: 'installed', version: '2.42.0' } },
     });
   });
 });

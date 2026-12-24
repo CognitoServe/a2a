@@ -35,9 +35,9 @@ const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOSt
 
 const ANSWERS: Readonly<Record<string, unknown>> = {
   '/teams/t1/people': [
-    { name: 'Ada Lind', role: 'owner', me: true, shares: true, connected: true, last_seen_at: ago(0), claude_code: 5, codex: 2, working: 3, needs_attention: 2 },
-    { name: 'Tomas Reyes', role: 'admin', me: false, shares: true, connected: true, last_seen_at: ago(0), claude_code: 1, codex: 1, working: 1, needs_attention: 0 },
-    { name: 'Noor Haddad', role: 'member', me: false, shares: true, connected: false, last_seen_at: ago(190), claude_code: 0, codex: 0 },
+    { name: 'Ada Lind', role: 'owner', me: true, shares: true, connected: true, last_seen_at: ago(0), claude_code: 5, codex: 2, antigravity: 1, working: 3, needs_attention: 2 },
+    { name: 'Tomas Reyes', role: 'admin', me: false, shares: true, connected: true, last_seen_at: ago(0), claude_code: 1, codex: 1, antigravity: 0, working: 1, needs_attention: 0 },
+    { name: 'Noor Haddad', role: 'member', me: false, shares: true, connected: false, last_seen_at: ago(190), claude_code: 0, codex: 0, antigravity: 0 },
     { name: 'Jonas Weber', role: 'member', me: false, shares: false },
   ],
   '/teams/t1/projects': [

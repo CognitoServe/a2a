@@ -702,5 +702,10 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Remaining polish: the desktop app's own windows still have the old
   look; no typeface of our own; a screen reader and high-contrast mode are untested.
 
+## Workspace expansion (2026-12-24, in progress)
+- Ten blocks; checklist, evidence and bugs: `docs/testing/workspace-expansion/README.md`. Local commits only.
+- Block 1, Antigravity (D-073, EXP-4.54): done with documented payloads; a live session is blocked on the owner's consent.
+- **Critical fix (D-074):** personal history was encrypted with a fixed zero key. The installed 0.2.1 still has this.
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

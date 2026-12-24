@@ -1,9 +1,9 @@
 /**
  * The device command (D-039): sets A2A up on this computer, and takes it off again.
  *
- *   node reporter/dist/src/a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--user | --project <folder>]
+ *   node reporter/dist/src/a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--antigravity] [--user | --project <folder>]
  *        [--label <device label>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
- *   node reporter/dist/src/a2a.js hooks  <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
+ *   node reporter/dist/src/a2a.js hooks  <install|uninstall> [--claude] [--codex] [--antigravity] (--user | --project <folder>) [--yes]
  *   node reporter/dist/src/a2a.js start | stop | status [--project <folder>]
  *   node reporter/dist/src/a2a.js label  <folder> (--name <label> [--branch] | --remove) [--yes]
  *   node reporter/dist/src/a2a.js remove [--project <folder>] [--delete-data] [--yes]
@@ -33,13 +33,14 @@ import { fileURLToPath } from 'node:url';
 
 import { readCredentials } from './credential.js';
 import { askAtTerminal, enroll } from './enroll-main.js';
-import type { Provider } from './event.js';
+import { antigravityPrograms, antigravityVersions, PROGRAM_NAME, type AntigravityProgram, type AntigravityVersions } from './antigravity-app.js';
+import { PROVIDERS, type Provider } from './event.js';
 import { QUEUE_DIRECTORY } from './event-queue.js';
 import { hookStates } from './integrations.js';
 import { link, unlink, workspaceName, type LinkStep } from './link.js';
 import { isLocalOnly, setLocalOnly } from './local-only.js';
 import { installManagedProgram, managedProgramDir, prepareManagedHooksDir, windowsMachine, type Machine } from './codex-managed.js';
-import { changeHooks, claudeConfigDir, codexConfigDir, codexManagedDir, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
+import { changeHooks, codexManagedDir, configDirFor, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
 import { REPORTER_DIRECTORY_NAME, SECRET_FILE_NAME } from './ipc.js';
 import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME, protectionFor } from './key-store.js';
 import { isNetworkPath, LABELS_FILE_NAME, MAX_LABELS, normalizeFolder, readLabels, samePath, serializeLabels } from './labels.js';
@@ -67,12 +68,12 @@ const START_TIMEOUT_MS = 30_000;
 const STOP_TIMEOUT_MS = 15_000;
 
 const USAGE = `usage:
-  a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--user | --project <folder>] [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
-    (setup without --claude/--codex connects every agent found here, for this user)
-  a2a.js connect [--claude] [--codex] [--no-autostart] [--yes]   (enrolled, or local-only: connect the agents found here, or only those named)
-  a2a.js notify [status | on | off | test | history | set <setting> <value>]   (desktop notifications; settings: quiet HH:MM-HH:MM|none, cooldown <minutes>, stall <minutes>, approval|finished|failure|stalled|server on|off, claude|codex on|off)
+  a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--antigravity] [--user | --project <folder>] [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
+    (setup without naming agents connects every agent found here, for this user)
+  a2a.js connect [--claude] [--codex] [--antigravity] [--no-autostart] [--yes]   (enrolled, or local-only: connect the agents found here, or only those named)
+  a2a.js notify [status | on | off | test | history | set <setting> <value>]   (desktop notifications; settings: quiet HH:MM-HH:MM|none, cooldown <minutes>, stall <minutes>, approval|finished|failure|stalled|server on|off, claude|codex|antigravity on|off)
   a2a.js usage [status | enable | disable] [--claude] [--codex] [--yes]   (token usage from the agents' own telemetry, kept in personal history)
-  a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
+  a2a.js hooks <install|uninstall> [--claude] [--codex] [--antigravity] (--user | --project <folder>) [--yes]
   a2a.js hooks <install|uninstall> --codex --managed [--yes]   (administrator; every user of this computer, no /hooks review)
   a2a.js link <https://server> [--label <name>] [--ca <PEM file>] [--progress]   (connect this computer by approving it in the browser)
   a2a.js unlink [--yes]   (disconnect this computer from its server; personal history stays)
@@ -87,6 +88,8 @@ export interface Io {
   readonly say: (line: string) => void;
   /** Installed provider versions; replaced in tests. */
   readonly version: (provider: Provider) => string | undefined;
+  /** Versions of Antigravity's programs; replaced in tests. */
+  readonly antigravity?: () => AntigravityVersions;
   readonly ask: () => Promise<boolean>;
   /** Windows checks for --managed; replaced in tests. */
   readonly machine?: Machine;
@@ -99,8 +102,8 @@ class UsageError extends Error {}
 const VALUES: readonly string[] = ['--project', '--label', '--ca', '--root', '--name', '--retention-days', '--max-mb'];
 /** Each command's flags, besides `--root`. */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
-  setup: ['--claude', '--codex', '--user', '--project', '--label', '--ca', '--keep-queued', '--discard-queued', '--autostart', '--yes'],
-  hooks: ['--claude', '--codex', '--user', '--project', '--managed', '--yes'],
+  setup: ['--claude', '--codex', '--antigravity', '--user', '--project', '--label', '--ca', '--keep-queued', '--discard-queued', '--autostart', '--yes'],
+  hooks: ['--claude', '--codex', '--antigravity', '--user', '--project', '--managed', '--yes'],
   start: [],
   stop: [],
   status: ['--project', '--json'],
@@ -108,7 +111,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   unlink: ['--yes'],
   label: ['--name', '--branch', '--remove', '--yes'],
   remove: ['--project', '--delete-data', '--yes'],
-  connect: ['--yes', '--no-autostart', '--claude', '--codex'],
+  connect: ['--yes', '--no-autostart', '--claude', '--codex', '--antigravity'],
   personal: ['--retention-days', '--max-mb', '--all', '--yes', '--print'],
   usage: ['--claude', '--codex', '--yes'],
   notify: [],
@@ -137,22 +140,22 @@ function targetOf(flags: Flags): Target {
   const chosen = [flags.has('--user'), project !== undefined, flags.has('--managed')].filter(Boolean).length;
   if (chosen !== 1) throw new UsageError(`choose --user, --project <folder> or (Codex, administrator) --managed\n${USAGE}`);
   if (flags.has('--managed')) {
-    if (flags.has('--claude')) throw new UsageError('--managed is for Codex only: Claude Code runs installed hooks without a review; use --user for Claude Code');
+    if (flags.has('--claude') || flags.has('--antigravity')) throw new UsageError('--managed is for Codex only: the other agents run installed hooks without a review; use --user for them');
     return { kind: 'managed' };
   }
   return project === undefined ? { kind: 'user' } : { kind: 'project', project };
 }
 
+const PROVIDER_FLAG: Readonly<Record<Provider, string>> = { 'claude-code': '--claude', codex: '--codex', antigravity: '--antigravity' };
+const namesAgents = (flags: Flags) => PROVIDERS.some((provider) => flags.has(PROVIDER_FLAG[provider]));
+
 function providersOf(flags: Flags): Provider[] {
-  const chosen: Provider[] = [];
-  if (flags.has('--claude')) chosen.push('claude-code');
-  if (flags.has('--codex')) chosen.push('codex');
-  if (chosen.length === 0) throw new UsageError(`choose --claude, --codex or both\n${USAGE}`);
-  return chosen;
+  if (!namesAgents(flags)) throw new UsageError(`choose at least one of --claude, --codex and --antigravity\n${USAGE}`);
+  return PROVIDERS.filter((provider) => flags.has(PROVIDER_FLAG[provider]));
 }
 
 const configDirOf = (provider: Provider, env: NodeJS.ProcessEnv, target?: Target) =>
-  target?.kind === 'managed' ? codexManagedDir(env) : provider === 'codex' ? codexConfigDir(env) : claudeConfigDir(env);
+  target?.kind === 'managed' ? codexManagedDir(env) : configDirFor(provider, env);
 /** The managed hook program's `hook.js` (copied there by `hooks install --codex --managed`). */
 const managedHook = (env: NodeJS.ProcessEnv) => join(managedProgramDir(env), 'dist', 'src', 'hook.js');
 
@@ -217,6 +220,8 @@ function sayHooks(io: Io, provider: Provider, action: 'install' | 'uninstall', t
         io.say('    Codex CLI: run codex, type /hooks, trust the A2A entries, then start a new session.');
         io.say('    Codex app: Settings > Hooks, trust the A2A entries, then start a new thread.');
         io.say('  (An administrator can skip this step for everyone: a2a.js hooks install --codex --managed --yes)');
+      } else if (provider === 'antigravity') {
+        io.say('  A2A only listens: its hooks give Antigravity no answer. Antigravity does not give A2A its replies, token counts, permission requests or the end of a session.');
       }
     }
   }
@@ -227,14 +232,17 @@ function changeFor(io: Io, root: string, provider: Provider, action: 'install' |
   // A hook command that cannot start would show an error in every session.
   if (action === 'install' && ![HOOK, REPORTER_MAIN].every((file) => existsSync(file))) throw new Error('the reporter build is incomplete; run "npm run build" in the reporter folder');
   const set = target.kind === 'managed' ? hookSet(provider, undefined, managedHook(io.env)) : hookSet(provider, root, HOOK);
-  return changeHooks(action, target, { set, configDir: configDirOf(provider, io.env, target), write, version: action === 'install' ? io.version(provider) : undefined });
+  return changeHooks(action, target, { set, configDir: configDirOf(provider, io.env, target), write, version: action === 'install' && provider !== 'antigravity' ? io.version(provider) : undefined, ...(action === 'install' && provider === 'antigravity' ? { antigravity: (io.antigravity ?? (() => antigravityVersions(io.env)))() } : {}) });
 }
 
 const NOTHING_CHANGED = 'Nothing was changed. Run the same command with --yes to do it.';
 
 /** Agents present on this computer: their CLI answers, or their settings folder exists (desktop apps create it). */
 function agentsHere(io: Io): Provider[] {
-  return (['claude-code', 'codex'] as const).filter((provider) => existsSync(configDirOf(provider, io.env)) || io.version(provider) !== undefined);
+  return PROVIDERS.filter((provider) =>
+    // Antigravity's settings folder is shared with other Google tools, so only an installed program counts.
+    provider === 'antigravity' ? Object.keys(antigravityPrograms(io.env)).length > 0 : existsSync(configDirOf(provider, io.env)) || io.version(provider) !== undefined,
+  );
 }
 
 /**
@@ -248,9 +256,9 @@ async function connectAll(io: Io, root: string, flags: Flags): Promise<number> {
     io.say('This computer is not connected to an A2A server yet. Open the A2A app and choose "With a team", or run "a2a.js link <address of the server>". Without a server, run "a2a.js local-only on" first.');
     return 1;
   }
-  const providers = flags.has('--claude') || flags.has('--codex') ? providersOf(flags) : agentsHere(io);
+  const providers = namesAgents(flags) ? providersOf(flags) : agentsHere(io);
   if (providers.length === 0) {
-    io.say('Neither Claude Code nor Codex was found on this computer. Install one, then run this again.');
+    io.say('No Claude Code, Codex or Antigravity was found on this computer. Install one, then run this again.');
     return 1;
   }
   const target: Target = { kind: 'user' };
@@ -279,8 +287,8 @@ async function setup(io: Io, root: string, words: readonly string[], flags: Flag
   if (server === undefined || code === undefined || extra.length > 0) throw new UsageError(USAGE);
   // Without choices: every agent found on this computer, for every session of this user (D-056).
   const target = ['--user', '--project', '--managed'].some((flag) => flags.has(flag)) ? targetOf(flags) : ({ kind: 'user' } as const);
-  const providers = flags.has('--claude') || flags.has('--codex') ? providersOf(flags) : agentsHere(io);
-  if (providers.length === 0) throw new Error('neither Claude Code nor Codex was found on this computer; install one first, or choose --claude or --codex');
+  const providers = namesAgents(flags) ? providersOf(flags) : agentsHere(io);
+  if (providers.length === 0) throw new Error('no Claude Code, Codex or Antigravity was found on this computer; install one first, or name it (--claude, --codex, --antigravity)');
   const script = flags.has('--autostart') ? { file: autostartFile(io.env), text: autostartScript(root) } : undefined;
   if (script !== undefined && script.file === undefined) throw new Error('the Startup folder was not found (APPDATA is not set)');
   // Every settings file is checked first: a problem there must not use up the enrollment code.
@@ -408,7 +416,7 @@ async function statusJson(io: Io, root: string): Promise<number> {
       server: enrolled === undefined ? null : { url: enrolled.server_url, label: enrolled.label, workspace: workspaceName(directory), credential: typeof stats?.['credential'] === 'string' ? stats['credential'] : 'unknown' },
       waiting: answer.ok ? answer.queued : null,
       delivery_failures: typeof stats?.['consecutive_failures'] === 'number' ? stats['consecutive_failures'] : 0,
-      agents: [agent('claude-code', hooks.claude_code), agent('codex', hooks.codex)],
+      agents: [agent('claude-code', hooks.claude_code), agent('codex', hooks.codex), agent('antigravity', hooks.antigravity)],
       personal: readPersonalSettings(root)?.enabled === true,
     }),
   );
@@ -424,9 +432,12 @@ async function status(io: Io, root: string, project: string | undefined): Promis
   if (answer.ok && !local) sayDelivery(io, root);
   const file = autostartFile(io.env);
   io.say(`Start at sign-in: ${file !== undefined && existsSync(file) ? 'on' : 'off'}`);
-  for (const provider of ['claude-code', 'codex'] as const) {
+  for (const provider of PROVIDERS) {
     const set = hookSet(provider, root, HOOK);
-    io.say(`${PROVIDER_NAME[provider]}: ${io.version(provider) ?? 'not found on PATH'}`);
+    if (provider === 'antigravity') {
+      const versions = Object.entries((io.antigravity ?? (() => antigravityVersions(io.env)))()) as [AntigravityProgram, string | null][];
+      io.say(`Antigravity: ${versions.length === 0 ? 'not found' : versions.map(([program, version]) => `${PROGRAM_NAME[program]} ${version ?? '(version unknown)'}`).join(', ')}`);
+    } else io.say(`${PROVIDER_NAME[provider]}: ${io.version(provider) ?? 'not found on PATH'}`);
     const targets: Target[] = [{ kind: 'user' }, ...(project === undefined ? [] : [{ kind: 'project' as const, project }])];
     for (const target of targets) {
       const settings = targetFile(target, configDirOf(provider, io.env), provider);
@@ -465,7 +476,7 @@ function sayDelivery(io: Io, root: string): void {
 
 /** Why a session might not appear: which sessions the installed hooks cover (D-042). */
 function sayCoverage(io: Io, root: string): void {
-  for (const provider of ['claude-code', 'codex'] as const) {
+  for (const provider of PROVIDERS) {
     const name = PROVIDER_NAME[provider];
     const user = describeFile(targetFile({ kind: 'user' }, configDirOf(provider, io.env), provider), hookSet(provider, root, HOOK));
     const managed = provider === 'codex' && describeFile(targetFile({ kind: 'managed' }, codexManagedDir(io.env), 'codex'), hookSet('codex', undefined, managedHook(io.env))).startsWith('installed');
@@ -476,6 +487,8 @@ function sayCoverage(io: Io, root: string): void {
       if (provider === 'codex' && last === undefined) {
         io.say('  No Codex event has reached this reporter yet. Codex skips hooks until you trust them: in the Codex CLI type /hooks,');
         io.say('  or in the Codex app open Settings > Hooks, and trust the A2A hooks. Then start a new Codex session.');
+      } else if (provider === 'antigravity' && last === undefined) {
+        io.say('  No Antigravity event has reached this reporter yet. Start a new conversation in Antigravity and send a message.');
       } else if (last !== undefined) io.say(`  Last ${name} event received: ${new Date(last).toISOString().replace('T', ' ').slice(0, 16)} UTC`);
     }
     else io.say(`${name}: only sessions in folders set up with --project report; others do not appear. Check a folder with: status --project <folder>`);
@@ -579,7 +592,7 @@ async function remove(io: Io, root: string, flags: Flags): Promise<number> {
   const targets: Target[] = [{ kind: 'user' }, ...(project === undefined ? [] : [{ kind: 'project' as const, project }])];
   let failed = false;
   for (const target of targets) {
-    for (const provider of ['claude-code', 'codex'] as const) {
+    for (const provider of PROVIDERS) {
       try {
         sayHooks(io, provider, 'uninstall', target, changeFor(io, root, provider, 'uninstall', target, write));
       } catch (error) {
@@ -643,8 +656,9 @@ function hooks(io: Io, root: string, words: readonly string[], flags: Flags): nu
 
 const DISCLOSURE = [
   'Personal history keeps, on this computer only:',
-  '  - the exact text of every prompt you send to Claude Code or Codex (hooks installed by A2A),',
-  "  - each turn's final agent message (not tool output, not intermediate messages),",
+  '  - the exact text of every prompt you send to Claude Code, Codex or Antigravity (hooks installed by A2A),',
+  "  - each turn's final agent message (not tool output, not intermediate messages); Antigravity does not give it to A2A,",
+  '  - for Antigravity, the name of the model,',
   '  - when they happened, and which Level 1 activity categories the turn used.',
   'Prompts can contain secrets you paste: they are kept exactly as written, encrypted with a key only this Windows',
   'account can unlock, and never sent to the A2A server or your team. A2A does not mask secrets.',
@@ -690,8 +704,8 @@ async function notify(io: Io, root: string, words: readonly string[]): Promise<n
       save({ ...current, kinds: { ...current.kinds, server_lost: onOff(value), server_back: onOff(value) } });
     } else if (kind !== undefined) {
       save({ ...current, kinds: { ...current.kinds, [kind]: onOff(value) } });
-    } else if (key === 'claude' || key === 'codex') {
-      save({ ...current, providers: { ...current.providers, [key === 'claude' ? 'claude-code' : 'codex']: onOff(value) } });
+    } else if (key === 'claude' || key === 'codex' || key === 'antigravity') {
+      save({ ...current, providers: { ...current.providers, [key === 'claude' ? 'claude-code' : key]: onOff(value) } });
     } else {
       throw new UsageError(USAGE);
     }
@@ -739,6 +753,7 @@ function usage(io: Io, words: readonly string[], flags: Flags): number {
       ? 'Nothing changed. With --yes, A2A adds to these files: for Claude Code an "env" block (CLAUDE_CODE_ENABLE_TELEMETRY=1, logs over http/json to 127.0.0.1:8797, metrics off); for Codex an [otel] table (logs to 127.0.0.1:8797, log_user_prompt = false). Only token numbers, model and session are kept; prompts and tool details stay off. New sessions pick it up; restart open ones.'
       : 'Nothing changed. With --yes, A2A removes exactly what "usage enable" added.');
   }
+  io.say('Antigravity: gives its hooks no token counts, so A2A has none.');
   io.say('Usage is kept only while personal history is recording, on this computer, and is deleted with its conversation.');
   return reports.some(([, r]) => r.state === 'unreadable') ? 1 : 0;
 }

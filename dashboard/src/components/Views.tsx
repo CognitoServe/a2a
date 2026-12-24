@@ -21,7 +21,7 @@ const ready = <T,>(value: Loadable<T>) => (value.state === 'ready' ? value.value
 
 export const NO_SESSIONS = {
   title: 'No sessions yet',
-  detail: 'Sessions appear here once an agent on one of your computers is connected. Open the A2A app there: it shows whether Claude Code and Codex are connected. Then start a new session.',
+  detail: 'Sessions appear here once an agent on one of your computers is connected. Open the A2A app there: it shows whether your agents are connected. Then start a new session.',
 } as const;
 
 /** The four counters about what agents are doing now, each with the state whose glyph it carries. */
@@ -199,6 +199,7 @@ const PERSONAL_SUPPORT: readonly (readonly [string, string, string])[] = [
   ['Claude Code in the Claude desktop app', 'Same hooks as the terminal', 'Expected; not verified yet'],
   ['Codex (terminal)', 'Prompts and each turn\'s final reply, once you trust the A2A hooks in Codex (/hooks)', 'Verified in a test folder'],
   ['Codex desktop app', 'Uses Codex hooks; trust them in Settings > Hooks', 'Not verified'],
+  ['Antigravity (app and terminal)', 'Prompts and the model. Antigravity does not give A2A its replies or token counts', 'Tested with its documented messages; not yet with a real session'],
 ];
 
 const PERSONAL_COMMANDS: readonly (readonly [string, string])[] = [
@@ -285,7 +286,7 @@ export function SettingsView({ account, onDevices }: { account: ReactNode; /** O
       <section aria-label="Connections" className="panel flex flex-wrap items-center gap-x-6 gap-y-3 p-5">
         <div className="min-w-0 flex-1">
           <h2 className="text-title font-semibold text-ink">Connections</h2>
-          <p className="mt-0.5 text-base text-muted">Whether Claude Code and Codex are connected on each of your computers, and what to do when one is not.</p>
+          <p className="mt-0.5 text-base text-muted">Whether Claude Code, Codex and Antigravity are connected on each of your computers, and what to do when one is not.</p>
         </div>
         <button type="button" className="btn" onClick={onDevices}>
           See connections
@@ -300,7 +301,7 @@ export function SettingsView({ account, onDevices }: { account: ReactNode; /** O
         <ul className="list-disc space-y-1.5 pl-5 text-base text-body marker:text-faint">
           <li>Lifecycle events with their times: session opened, instruction sent, tool started or finished, permission asked, turn ended, session ended.</li>
           <li>For tool events, only a category (reading, searching, editing, writing, terminal command, web, sub-agent, other), decided on your computer.</li>
-          <li>How many Claude Code and Codex processes run on each device, every minute. Counts only.</li>
+          <li>How many Claude Code, Codex and Antigravity processes run on each device, every minute. Counts only.</li>
           <li>That a monitored Claude Code session&apos;s process exited without reporting an end (process IDs stay on your computer).</li>
           <li>Folder and branch labels you chose, and names you give sessions.</li>
         </ul>

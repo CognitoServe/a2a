@@ -83,6 +83,10 @@ describe('grouping and counters', () => {
     });
     expect(unmonitored([device({})], NOW)).toEqual([{ reporterId: 'r', device: 'laptop', provider: 'claude-code', count: 2 }]);
     expect(unmonitored([device({ processes_at: at(400) })], NOW)).toEqual([]);
+    // One Antigravity app holds many conversations: it counts only while A2A is not connected to it (D-073).
+    const quiet = { claude_code_processes: 0, claude_code_monitored: 0, antigravity_processes: 1 };
+    expect(unmonitored([device({ ...quiet, antigravity_hooks: 'none' })], NOW)).toEqual([{ reporterId: 'r', device: 'laptop', provider: 'antigravity', count: 1 }]);
+    expect(unmonitored([device({ ...quiet, antigravity_hooks: 'installed' })], NOW)).toEqual([]);
     expect(unmonitored([device({ claude_code_processes: 0, claude_code_monitored: 2 })], NOW)).toEqual([]);
     expect(overviewCounts([], [device({})], NOW).detected).toBe(4);
     expect(overviewCounts([], [device({ processes_at: null, claude_code_processes: null, codex_processes: null })], NOW).detected).toBeUndefined();
@@ -117,7 +121,7 @@ describe('devices and connections (D-056)', () => {
         data: {
           devices: [
             { ...base, reporter_id: 'a', device: 'laptop', last_seen_at: at(5), claude_code_hooks: 'installed', claude_code_version: '2.1.168', claude_code_last_event_at: at(120), codex_hooks: 'installed', codex_version: '0.179.0', codex_last_event_at: null },
-            { ...base, reporter_id: 'b', device: 'desk', last_seen_at: at(5), claude_code_hooks: 'none', claude_code_version: '2.1.168', codex_hooks: 'none', codex_version: null },
+            { ...base, reporter_id: 'b', device: 'desk', last_seen_at: at(5), claude_code_hooks: 'none', claude_code_version: '2.1.168', codex_hooks: 'none', codex_version: null, antigravity_hooks: 'installed', antigravity_version: '2.42.0', antigravity_processes: 1 },
             { ...base, reporter_id: 'c', device: 'old pc', last_seen_at: at(600), claude_code_hooks: 'installed', codex_hooks: 'none' },
           ],
         },
@@ -132,6 +136,9 @@ describe('devices and connections (D-056)', () => {
     expect(within(region).getByText('Not connected')).toBeTruthy();
     expect(within(region).getByText('Not on this computer')).toBeTruthy();
     expect(within(region).getAllByText('Reporter not running').length).toBe(2);
+    // Antigravity (D-073): ready on the desk, unknown to the older reporters of the other two.
+    expect(within(region).getByText(/no Antigravity session has started since · Antigravity 2\.42\.0/)).toBeTruthy();
+    expect(within(region).getAllByText('Needs an update').length).toBe(2);
     expect(within(region).getByText('node reporter/dist/src/a2a.js connect --yes')).toBeTruthy();
     expect(within(region).getAllByRole('button', { name: 'Copy' }).length).toBe(3);
   });

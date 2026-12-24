@@ -9,8 +9,10 @@
 export const SESSION_STATUSES = ['idle', 'working', 'needs_approval', 'your_turn', 'failed', 'lost_contact', 'ended'] as const;
 export type SessionStatus = (typeof SESSION_STATUSES)[number];
 
-export const PROVIDERS = ['claude-code', 'codex'] as const;
+export const PROVIDERS = ['claude-code', 'codex', 'antigravity'] as const;
 export type Provider = (typeof PROVIDERS)[number];
+/** The provider's part of the device fields below. */
+export const PROVIDER_KEY = { 'claude-code': 'claude_code', codex: 'codex', antigravity: 'antigravity' } as const satisfies Readonly<Record<Provider, string>>;
 
 export const EVENT_TYPES = [
   'session_start',
@@ -105,17 +107,23 @@ export interface DeviceHealth {
   readonly last_seen_at: string | null;
   readonly claude_code_processes: number | null;
   readonly codex_processes: number | null;
+  /** Antigravity's fields are null from a reporter older than D-073. */
+  readonly antigravity_processes?: number | null;
   readonly processes_at: string | null;
   readonly claude_code_monitored: number;
   readonly codex_monitored: number;
+  readonly antigravity_monitored?: number;
   /** Connection report from the device (D-056); `null` until a reporter that sends it has been heard from. */
   readonly claude_code_hooks?: 'installed' | 'none' | null;
   readonly codex_hooks?: 'installed' | 'managed' | 'none' | null;
+  readonly antigravity_hooks?: 'installed' | 'none' | null;
   readonly claude_code_version?: string | null;
   readonly codex_version?: string | null;
+  readonly antigravity_version?: string | null;
   readonly integrations_at?: string | null;
   readonly claude_code_last_event_at?: string | null;
   readonly codex_last_event_at?: string | null;
+  readonly antigravity_last_event_at?: string | null;
 }
 
 export interface DeviceList {

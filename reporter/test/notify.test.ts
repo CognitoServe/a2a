@@ -47,7 +47,7 @@ describe('notifications', () => {
   });
 
   it('notify observed events once per cooldown, per session, honouring kind and agent switches', async () => {
-    const h = harness({ kinds: { ...DEFAULT_SETTINGS.kinds, finished: false }, providers: { 'claude-code': true, codex: false } });
+    const h = harness({ kinds: { ...DEFAULT_SETTINGS.kinds, finished: false }, providers: { 'claude-code': true, codex: false, antigravity: true } });
     h.notifier.event({ provider: 'claude-code', sessionRef: REF, type: 'permission_request', project: 'Shop' });
     h.notifier.event({ provider: 'claude-code', sessionRef: REF, type: 'permission_request' });
     h.notifier.event({ provider: 'claude-code', sessionRef: REF, type: 'agent_stop' });

@@ -70,7 +70,7 @@ export function Computers({ auth, account, team, origin }: { auth: AuthApi; acco
         {code !== undefined && (
           <div role="note" className="mt-2">
             Single-use code for {team.name}, valid 15 minutes. In the A2A folder on that computer, run this one command. It connects this account, adds A2A&apos;s hooks to
-            Claude Code and Codex for your user (other settings are kept), and starts A2A now and at sign-in. Leave out --yes to see what it would change first.
+            the agents found there (Claude Code, Codex, Antigravity) for your user (other settings are kept), and starts A2A now and at sign-in. Leave out --yes to see what it would change first.
             <input aria-label="Enrollment command" readOnly className="mt-1 w-full bg-transparent font-mono text-ink" value={`node reporter/dist/src/a2a.js setup ${origin} ${code} --label "<device name>" --autostart --yes`} onFocus={(e) => e.target.select()} />
           </div>
         )}

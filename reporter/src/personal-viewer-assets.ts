@@ -25,7 +25,7 @@ const INDEX = `<!doctype html>
       <input id="search" type="search" placeholder="Search names, prompts, replies, projects" aria-label="Search personal history" autocomplete="off">
       <details id="filters"><summary>Filters and sorting</summary>
         <div class="fgrid">
-          <select id="f-provider" aria-label="Agent"><option value="">Any agent</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option></select>
+          <select id="f-provider" aria-label="Agent"><option value="">Any agent</option><option value="claude-code">Claude Code</option><option value="codex">Codex</option><option value="antigravity">Antigravity</option></select>
           <select id="f-project" aria-label="Project"><option value="">Any project</option></select>
           <select id="f-state" aria-label="State"><option value="">Any state</option><option value="working">Working</option><option value="needs_approval">Needs approval</option><option value="your_turn">Your turn</option><option value="failed">Failed</option><option value="quiet">Quiet</option><option value="ended">Ended</option></select>
           <select id="f-sort" aria-label="Sort"><option value="relevance">Best match first</option><option value="date">Newest first</option></select>
@@ -166,7 +166,7 @@ const JS = `'use strict';
   const brief = (iso) => iso ? new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '';
   const clock = (iso) => iso ? new Date(iso).toLocaleTimeString() : '';
   const ago = (iso) => { const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000); return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' min ago' : s < 129600 ? Math.round(s / 3600) + ' h ago' : Math.round(s / 86400) + ' days ago'; };
-  const NAME = { 'claude-code': 'Claude Code', codex: 'Codex' };
+  const NAME = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
   class Locked extends Error {}
   class Missing extends Error {}
   const api = async (path, init = {}) => {
@@ -222,8 +222,10 @@ const JS = `'use strict';
     t.onclick = async () => { await api('/api/recording/' + (s.recording ? 'pause' : 'resume'), { method: 'POST' }).catch(fail); await status(); };
     $('status').textContent = s.conversations + (s.conversations === 1 ? ' conversation, ' : ' conversations, ') + s.turns + (s.turns === 1 ? ' turn, ' : ' turns, ') + (s.bytes / 1048576).toFixed(1) + ' MB of ' + s.max_megabytes + ' MB, kept ' + s.retention_days + ' days';
     const arrivals = $('arrivals'); arrivals.replaceChildren();
-    for (const p of ['claude-code', 'codex']) {
+    for (const p of Object.keys(NAME)) {
       const at = s.last_event_at && s.last_event_at[p];
+      // An agent that was never connected is not a problem to report here.
+      if (!at && p === 'antigravity') continue;
       arrivals.append(at ? el('span', 'ok', NAME[p] + ': events arriving (' + ago(at) + ')') : el('span', 'warn', NAME[p] + (p === 'codex' ? ': no events yet. Codex runs A2A\\'s hooks only after you trust them once (Codex app: Settings > Hooks; CLI: /hooks).' : ': no events yet.')));
     }
   }
@@ -241,7 +243,7 @@ const JS = `'use strict';
     const offset = more ? shown : 0;
     const { conversations } = await api('/api/conversations?limit=100&offset=' + offset);
     const ul = $('list'); if (!more) { ul.replaceChildren(); shown = 0; }
-    if (!more && conversations.length === 0) ul.append(el('li', 'muted', 'Nothing recorded yet. Start a Claude Code or Codex session; its prompts appear here.'));
+    if (!more && conversations.length === 0) ul.append(el('li', 'muted', 'Nothing recorded yet. Start a session in one of your agents; its prompts appear here.'));
     for (const c of conversations) ul.append(item(c));
     shown += conversations.length;
     $('more').hidden = conversations.length < 100;
@@ -253,7 +255,7 @@ const JS = `'use strict';
   const EVENT = { session_start: 'Session started', session_end: 'Session ended', prompt_submit: 'Prompt sent', tool_use_start: 'Tool started', tool_use_end: 'Tool finished', tool_use_failure: 'Tool failed', permission_request: 'Permission asked', agent_stop: 'Turn finished', agent_turn_failure: 'Turn failed' };
   const startOf = (t) => t.prompt_at || t.response_at || '';
   const STATE = { working: 'Working', needs_approval: 'Needs approval', your_turn: 'Your turn', failed: 'Failed', ended: 'Ended', quiet: 'Quiet, no final message', empty: 'Nothing recorded' };
-  const OUTCOME = { completed: ['Completed', 'ok'], no_message: ['Ended, no message from the agent', 'warn'], failed: ['Failed (reported by the agent)', 'bad'], interrupted: ['Ended without a final message', 'warn'], running: ['Running, or stopped before it finished', 'warn'] };
+  const OUTCOME = { completed: ['Completed', 'ok'], ended: ['Turn ended', 'ok'], no_message: ['Ended, no message from the agent', 'warn'], failed: ['Failed (reported by the agent)', 'bad'], interrupted: ['Ended without a final message', 'warn'], running: ['Running, or stopped before it finished', 'warn'] };
   const span = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? s + ' s' : s < 3600 ? Math.round(s / 60) + ' min' : (s / 3600).toFixed(1) + ' h'; };
   const toolText = (o) => { const parts = Object.entries(o.tools).map(([k, n]) => n + ' ' + k); if (o.tool_failures) parts.push(o.tool_failures + ' failed'); if (o.permissions) parts.push(o.permissions + (o.permissions === 1 ? ' permission request' : ' permission requests')); return parts.length ? parts.join(', ') : 'no tool activity'; };
   function taskPanel(s) {
@@ -271,10 +273,11 @@ const JS = `'use strict';
     box.append(dl);
     return box;
   }
-  function turnStrip(ts) {
+  function turnStrip(ts, model) {
     const strip = el('div', 'strip'); if (!ts) return strip;
     const [label, cls] = OUTCOME[ts.outcome];
     strip.append(el('span', cls, label + (ts.started_at && ts.ended_at ? ' · ' + span(Date.parse(ts.ended_at) - Date.parse(ts.started_at)) : '')), el('span', null, 'Observed: ' + toolText(ts.observed)));
+    if (model) strip.append(el('span', null, 'Model: ' + model));
     if (ts.claims_tests_passed) strip.append(el('span', 'warn', 'Says tests passed (not verified by A2A)'));
     if (ts.problems.length) strip.append(el('span', 'bad', 'Mentions a problem'));
     if (ts.tokens) strip.append(el('span', null, 'Tokens: ' + fmt(ts.tokens.total) + (ts.tokens.cost_usd !== null ? ' · est. ' + usd(ts.tokens.cost_usd) : '')));
@@ -294,7 +297,7 @@ const JS = `'use strict';
     return ol;
   }
   function turnView(t, isLast, ended, events, ts) {
-    const box = el('article', 'turn'); box.id = 'turn-' + t.seq; box.append(turnStrip(ts));
+    const box = el('article', 'turn'); box.id = 'turn-' + t.seq; box.append(turnStrip(ts, t.model));
     const p = el('div', 'part'); const pl = el('div', 'label'); pl.append(el('span', 'you', 'You wrote'), el('span', null, when(t.prompt_at)));
     p.append(pl, t.prompt === null ? el('p', 'muted', 'No prompt recorded for this turn. It may have started without a typed prompt (for example after a background task), or its prompt was not observed.') : el('div', 'prompt', t.prompt));
     if (t.prompt_truncated) p.append(el('div', 'cut', 'Cut at 256 KB.'));
@@ -306,7 +309,8 @@ const JS = `'use strict';
       raw.onclick = () => { plain = !plain; raw.textContent = plain ? 'Show formatted' : 'Show as text'; body.replaceChildren(plain ? el('pre', null, t.response) : markdown(t.response)); };
       rl.append(raw); r.append(body);
       if (t.response_truncated) r.append(el('div', 'cut', 'Cut at 256 KB.'));
-    } else if (t.response_status === 'none') r.append(el('p', 'state', 'The agent reported no final message for this turn.'));
+    } else if (t.response_status === 'unavailable') r.append(el('p', 'state', 'The turn ended. Antigravity does not give its replies to A2A; read this one in Antigravity.'));
+    else if (t.response_status === 'none') r.append(el('p', 'state', 'The agent reported no final message for this turn.'));
     else if (t.response_status === 'failed') r.append(el('p', 'state fail', 'The turn failed, as reported by the agent. There is no final message.'));
     else if (isLast && !ended) r.append(el('p', 'state wait', 'Running, or stopped before it finished. A final message appears here if the agent sends one.'));
     else r.append(el('p', 'state wait', 'Ended without a final message: it was interrupted, or its message was not observed.'));
@@ -499,7 +503,7 @@ const JS = `'use strict';
     sec('Daily (last 30 days)', bars(days, 'day', (r) => r.day));
     sec('Weekly (weeks starting Monday)', bars(u.weekly, 'week', (r) => 'week of ' + r.week));
     sec('By agent', table(['Agent', ...SUM_HEAD, 'API-equivalent estimate'], u.providers.map((r) => ({ cells: [NAME[r.provider], ...sumCells(r), r.provider === 'claude-code' ? usd(r.cost_usd) : 'not reported'] }))),
-      el('p', 'muted small', "Cost is Claude Code's own estimate at API list prices for " + (u.providers.find((x) => x.provider === 'claude-code') || { cost_requests: 0 }).cost_requests + ' requests. It is not what a Pro, Max or ChatGPT subscription charges you. Codex reports no cost, and A2A has no verified price for its models, so none is shown.'));
+      el('p', 'muted small', "Cost is Claude Code's own estimate at API list prices for " + (u.providers.find((x) => x.provider === 'claude-code') || { cost_requests: 0 }).cost_requests + ' requests. It is not what a Pro, Max or ChatGPT subscription charges you. Codex reports no cost, and A2A has no verified price for its models, so none is shown. Antigravity gives A2A no token counts, so it is not in these figures.'));
     sec('By model', table(['Agent', 'Model', ...SUM_HEAD], u.models.map((r) => ({ cells: [NAME[r.provider], r.model || 'not reported', ...sumCells(r)] }))));
     sec('By project', table(['Project', 'Sessions', ...SUM_HEAD], u.projects.map((r) => ({ cells: [r.project || 'No project', String(r.sessions), ...sumCells(r)], onclick: () => usageView(r.project === null ? '' : r.project).catch(fail) }))), el('p', 'muted small', 'Choose a project to list only its sessions.'));
     const sessions = u.sessions.filter((s) => projectFilter === undefined || (s.project || '') === projectFilter);
@@ -508,7 +512,7 @@ const JS = `'use strict';
     const title = projectFilter === undefined ? 'Sessions by usage' : 'Sessions in ' + (projectFilter || 'no project');
     const clear = el('button', null, 'Show all sessions'); clear.type = 'button'; clear.onclick = () => usageView().catch(fail);
     sec(title, ...(projectFilter === undefined ? [] : [clear]), table(['Session', 'Agent', 'Project', 'Turns', 'Avg per turn', ...SUM_HEAD], sessions.map((s) => ({ cells: [(s.title || 'Untitled') + flag(s), NAME[s.provider], s.project || '', String(s.turns), s.turns ? fmt(Math.round(s.total / s.turns)) : '', ...sumCells(s)], onclick: () => { location.hash = 'session=' + s.session_ref; } }))), el('p', 'muted small', 'Open a session to see usage per turn.'));
-    sec('Plan limits', el('p', null, 'Unavailable. Neither agent reports subscription limits in its telemetry, and A2A does not guess them from token counts. Claude Code shows its 5-hour and weekly limits only to its own status line.'));
+    sec('Plan limits', el('p', null, 'Unavailable. None of the agents reports subscription limits in its telemetry, and A2A does not guess them from token counts. Claude Code shows its 5-hour and weekly limits only to its own status line.'));
   }
   // Back to the conversation last open, or to the invitation to choose one.
   $('convos').onclick = () => { if (current) open(current.ref).catch(fail); else { view(null); $('detail').replaceChildren(el('p', 'muted', 'Choose a conversation.')); } };
@@ -526,7 +530,7 @@ const JS = `'use strict';
     const [onL, onC] = check('Notifications on', s.enabled);
     form.append(el('h2', null, 'Settings'), onL);
     const kinds = {}; const kb = el('div', 'opts'); for (const k of Object.keys(KIND_LABEL)) { const [l, c] = check(KIND_LABEL[k], s.kinds[k]); kinds[k] = c; kb.append(l); }
-    const provs = {}; const pb = el('div', 'opts'); for (const p of ['claude-code', 'codex']) { const [l, c] = check(NAME[p], s.providers[p]); provs[p] = c; pb.append(l); }
+    const provs = {}; const pb = el('div', 'opts'); for (const p of Object.keys(NAME)) { const [l, c] = check(NAME[p], s.providers[p]); provs[p] = c; pb.append(l); }
     const num = (label, value, min, max) => { const l = el('label', 'opt'); const i = el('input'); i.type = 'number'; i.min = String(min); i.max = String(max); i.value = String(value); i.className = 'num'; l.append(el('span', null, label), i); return [l, i]; };
     const [cdL, cd] = num('Same notification for a session at most every (minutes)', s.cooldown_minutes, 0, 1440);
     const [stL, st] = num('"No activity" after (minutes)', s.stall_minutes, 2, 1440);

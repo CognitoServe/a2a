@@ -386,7 +386,7 @@ describe('states', () => {
   it('shows an empty state when no session exists', async () => {
     renderApp({ scenario: 'empty' });
     expect(await screen.findByText('No sessions yet')).toBeTruthy();
-    expect(screen.getByText(/Open the A2A app there: it shows whether Claude Code and Codex are connected/)).toBeTruthy();
+    expect(screen.getByText(/Open the A2A app there: it shows whether your agents are connected/)).toBeTruthy();
     expect(screen.getByTestId('count-working').textContent).toBe('0');
   });
 

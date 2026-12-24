@@ -1,6 +1,6 @@
 # Personal history: guide, limits and release notes
 
-Personal history keeps your own Claude Code and Codex conversations on your computer, encrypted, and shows them in a
+Personal history keeps your own Claude Code, Codex and Antigravity conversations on your computer, encrypted, and shows them in a
 local page. It is separate from the team server: nothing here is sent to it. Commands below run in the A2A folder as
 `node reporter/dist/src/a2a.js …` (shortened to `a2a …`).
 
@@ -12,6 +12,7 @@ local page. It is separate from the team server: nothing here is sent to it. Com
 | Node.js | 24.x (tested 24.5) | Uses the built-in `node:sqlite`. |
 | Claude Code | CLI 2.x with hooks | Prompts, final messages, activity, approvals. Usage via its OpenTelemetry export. |
 | Codex | CLI with hooks (trusted in `/hooks`) | Prompts, final messages, activity. Usage via `[otel]`. The desktop app's hook trust is the owner's step. |
+| Antigravity | App 2.33.0 or CLI 1.5.22, or newer | Prompts, model and activity. It gives A2A no replies, token counts or permission requests. |
 | Browser | Any current Chromium, Firefox or Edge | The page is served on 127.0.0.1 only. |
 
 ## Install and quick start
@@ -39,6 +40,8 @@ it); Notifications settings and history; export; deletion.
 ## Privacy
 
 - Stored only in `~/.a2a/personal/history.db`, encrypted (AES-256-GCM) with a key protected by Windows for your user.
+- Versions up to 0.2.1 encrypted the texts with a fixed key by mistake (D-074). The first start of a newer version repairs
+  the history. Delete older copies of `history.db`: they can be read by anyone who has them.
 - Never sent to the A2A server, your team or any other service. No AI summarisation: summaries are rules over what
   was recorded.
 - Not recorded: hidden reasoning, intermediate agent messages, tool inputs and outputs, files, transcripts.

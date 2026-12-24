@@ -739,6 +739,34 @@ Proposed technology choices are never recorded as Accepted.
 - **Alternatives:** Render and Fly.io need changes to how the server recognises its proxy, and cost more with a database.
 - **Status:** Configuration tested locally. Nothing ordered or deployed; the owner decides.
 
+## D-074 — Personal history: the store keeps its own copy of the key (2026-12-24)
+- **Context:** `personal.ts` cleared the key buffer right after opening the store (good hygiene for a copy), but the store
+  kept using that same buffer. Every prompt, reply and title since D-053 was therefore encrypted with 32 zero bytes. The
+  check value and the search index used the real key, so everything looked right. Tests used stores opened directly, with
+  an uncleared key. Found when a test opened a reporter's history with its real key from outside.
+- **Decision:** the store copies the key. Opening an older history encrypts every text again with the real key, in one
+  transaction, then rebuilds the file (`VACUUM`). Tests now decrypt the file themselves instead of asking the store.
+- **Not repaired:** copies of `history.db` made earlier (backups, exports of the folder). Their owner should delete them.
+- **Trade-offs:** the first start after the update takes longer for a large history, and an older A2A cannot open the
+  history afterwards (it says so and changes nothing).
+- **Status:** Implemented.
+
+## D-073 — Google Antigravity through four hooks (2026-12-24)
+- **Decision:** register `SessionStart`, `PreInvocation`, `PostToolUse` and `Stop` in Antigravity's shared
+  `~/.gemini/config/hooks.json`, as one group named `a2a`. The hook prints nothing and exits 0, so it is never a decision.
+- **Not `PreToolUse`:** it asks for permission to run a tool, some releases denied the tool when a hook answered nothing,
+  and Antigravity waits for every hook. Tool runs are counted from their outcome instead.
+- **Turns:** the documentation does not say whether `invocationNum` starts again at each prompt. Number 0 opens a turn; a
+  higher number does only when the reporter saw the previous turn end. Tests cover both readings.
+- **Subagents:** their tools count for the root conversation; their own starts and ends are ignored.
+- **Not available:** final replies, tokens, permission requests and session end are not given to hooks. The rest is in
+  files and services A2A does not read. The interface says so instead of showing zeros.
+- **Model:** the name is kept in personal history only, never sent to the server.
+- **Compatibility:** app 2.33.0, CLI 1.5.22 (release notes: quoted Windows commands, current prompt, root conversation).
+  Servers must be updated before reporters send the third agent's events; heartbeats fall back to the older form.
+- **Alternatives:** the Agent Plugins format (needs a plugin install and has fewer fields); reading transcripts (refused).
+- **Status:** Implemented; not yet tested with a live Antigravity session.
+
 ## D-072 — One design system for the dashboard and the viewer (2026-12-24)
 - **Decision:** a small set of tokens and shared components; colour is reserved for agent states and everything else is
   neutral; each state also has its own shape. Rules, tokens and the audit behind them: `docs/DESIGN.md`.

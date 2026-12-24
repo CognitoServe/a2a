@@ -15,9 +15,17 @@ export const SCHEMA_VERSION = 1;
 /** Version 1 plus the labels a person chose for the folder (D-040): `repository`, and optionally `branch`. */
 export const LABELLED_SCHEMA_VERSION = 2;
 
-/** Supported providers (Codex since V1 checkpoint 6, EXP-4.11). */
-export const PROVIDERS = ['claude-code', 'codex'] as const;
+/** Supported providers (Codex since V1 checkpoint 6, EXP-4.11; Antigravity since D-073). */
+export const PROVIDERS = ['claude-code', 'codex', 'antigravity'] as const;
 export type Provider = (typeof PROVIDERS)[number];
+export const PROVIDER_NAME: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+/** The provider's name in heartbeats, status output and column names. */
+export const PROVIDER_KEY = { 'claude-code': 'claude_code', codex: 'codex', antigravity: 'antigravity' } as const satisfies Readonly<Record<Provider, string>>;
+export type ProviderKey = (typeof PROVIDER_KEY)[Provider];
+export const isProvider = (value: unknown): value is Provider => typeof value === 'string' && (PROVIDERS as readonly string[]).includes(value);
+
+/** Whether an event is counted as one tool run: the start, or the outcome for Antigravity, which reports no starts. */
+export const isToolRun = (provider: Provider, type: string): boolean => (provider === 'antigravity' ? type === 'tool_use_end' || type === 'tool_use_failure' : type === 'tool_use_start');
 
 /**
  * Normalized lifecycle event types, one per experimentally observed lifecycle event
@@ -29,7 +37,7 @@ export type Provider = (typeof PROVIDERS)[number];
  *   where nobody can be asked, denied automatically). It says nothing about the decision itself.
  * - `agent_turn_failure`: the agent's turn ended because of an API error, in place of `agent_stop`.
  * - `agent_exit`: observed by the reporter, not a hook: the session's agent process is no longer running and the
- *   session reported no end (D-051). Claude Code on Windows only.
+ *   session reported no end (D-051). On Windows, for Claude Code; for Antigravity once no Antigravity program runs.
  */
 export const EVENT_TYPES = [
   'session_start',

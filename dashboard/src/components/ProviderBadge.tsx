@@ -4,6 +4,7 @@ import type { Provider } from '../api/types.ts';
 const STYLE: Readonly<Record<Provider, { readonly letters: string; readonly tile: string }>> = {
   'claude-code': { letters: 'CC', tile: 'border-transparent bg-control text-body' },
   codex: { letters: 'CX', tile: 'border-line-strong text-muted' },
+  antigravity: { letters: 'AG', tile: 'border-line bg-raised text-body' },
 };
 
 export function ProviderBadge({ provider }: { provider: Provider }) {

@@ -4,7 +4,8 @@
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
-const AGENTS = { 'claude-code': 'Claude Code', codex: 'Codex' };
+const AGENTS = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
+const CONNECT = { 'claude-code': 'connect_claude', codex: 'connect_codex', antigravity: 'connect_antigravity' };
 
 // Where setup stopped, so that closing the window or restarting resumes there. What is really configured always comes
 // from the reporter; this only remembers the person's choices.
@@ -67,7 +68,7 @@ function agentState(agent) {
   if (agent.hooks === 'none') return agent.found ? ['none', 'Not connected', 'Found on this computer.'] : ['none', 'Not found', 'Install it, then connect it here.'];
   if (verified(agent)) return ['verified', 'Reporting', 'Last heard from ' + ago(agent.last_event_at) + '.'];
   if (agent.provider === 'codex') return ['waiting', 'Set up, not heard from yet', 'Codex asks once whether to trust new hooks. In the Codex app: Settings > Hooks, trust the A2A hooks. In Codex in a terminal: type /hooks and trust them. Then start a new session.'];
-  return ['waiting', 'Set up, not heard from yet', 'Start a new Claude Code session and send any message. Sessions that were already open do not report.'];
+  return ['waiting', 'Set up, not heard from yet', 'Start a new ' + AGENTS[agent.provider] + (agent.provider === 'antigravity' ? ' conversation' : ' session') + ' and send any message. Sessions that were already open do not report.'];
 }
 function ago(iso) {
   const s = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 1000));
@@ -207,7 +208,7 @@ $('agents-next').onclick = () => {
   run('Connecting. This can take a minute', async () => {
     // History first: a turn that arrives while it is still opening would not be recorded.
     if (history) await invoke('action', { name: 'personal_on' });
-    if (chosen.length > 0) await invoke('action', { name: chosen.length === 2 ? 'connect_both' : chosen[0] === 'codex' ? 'connect_codex' : 'connect_claude' });
+    for (const provider of chosen) await invoke('action', { name: CONNECT[provider] });
     await invoke('set_autostart', { on: atSignIn });
     const connectedAt = { ...saved.connectedAt };
     for (const provider of chosen) connectedAt[provider] = Date.now();

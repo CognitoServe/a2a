@@ -18,12 +18,11 @@ import {
   EVENT_TYPES,
   LABEL_FIELDS,
   LABELLED_SCHEMA_VERSION,
-  PROVIDERS,
   SCHEMA_VERSION,
+  isProvider,
   type EventField,
   type EventType,
   type NormalizedEvent,
-  type Provider,
 } from './event.js';
 
 export type ValidationErrorCode =
@@ -185,9 +184,6 @@ export function isActivity(value: unknown): value is Activity {
   return typeof value === 'string' && (ACTIVITIES as readonly string[]).includes(value);
 }
 
-function isProvider(value: unknown): value is Provider {
-  return typeof value === 'string' && (PROVIDERS as readonly string[]).includes(value);
-}
 
 function isEventType(value: unknown): value is EventType {
   return typeof value === 'string' && (EVENT_TYPES as readonly string[]).includes(value);

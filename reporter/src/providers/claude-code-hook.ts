@@ -25,13 +25,22 @@ import { validateEvent } from '../validate.js';
 import { CLAUDE_CODE_HOOK_EVENTS, claudeCodeEventType, type ClaudeCodeHookEvent } from './claude-code.js';
 import { CODEX_EVENT_TYPES, CODEX_HOOK_EVENTS, type CodexHookEvent } from './codex.js';
 import { activityOf } from './activity.js';
+import { ANTIGRAVITY_EVENT_TYPES } from './antigravity.js';
 
-const HOOK_EVENTS: Readonly<Record<Provider, readonly string[]>> = { 'claude-code': CLAUDE_CODE_HOOK_EVENTS, codex: CODEX_HOOK_EVENTS };
+const HOOK_EVENTS: Readonly<Record<Provider, readonly string[]>> = {
+  'claude-code': CLAUDE_CODE_HOOK_EVENTS,
+  codex: CODEX_HOOK_EVENTS,
+  // Antigravity payloads look different; its hook process hands over these names (`antigravity.ts`).
+  antigravity: Object.keys(ANTIGRAVITY_EVENT_TYPES),
+};
 
 /** The normalized event type of a provider's hook event, or `undefined` if unsupported. */
 export function providerEventType(provider: Provider, hookEventName: string): EventType | undefined {
   if (provider === 'codex') {
     return Object.hasOwn(CODEX_EVENT_TYPES, hookEventName) ? CODEX_EVENT_TYPES[hookEventName as CodexHookEvent] : undefined;
+  }
+  if (provider === 'antigravity') {
+    return Object.hasOwn(ANTIGRAVITY_EVENT_TYPES, hookEventName) ? ANTIGRAVITY_EVENT_TYPES[hookEventName as keyof typeof ANTIGRAVITY_EVENT_TYPES] : undefined;
   }
   return claudeCodeEventType(hookEventName);
 }

@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 
-import type { DeviceHealth, Provider } from '../api/types.ts';
+import { PROVIDER_KEY, PROVIDERS, type DeviceHealth, type Provider } from '../api/types.ts';
 import type { Loadable } from '../data.ts';
 import { elapsedSince, PROVIDER_LABEL } from '../format.ts';
 import { agentConnection, type ConnectionTone } from '../views-connections.ts';
@@ -65,9 +65,10 @@ function Figure({ value, label }: { value: number | string; label: string }) {
 function AgentRow({ device, provider, now }: { device: DeviceHealth; provider: Provider; now: number }) {
   const state = agentConnection(device, provider, now);
   const counted = device.processes_at !== null && now - Date.parse(device.processes_at) <= COUNTS_FRESH_MS;
-  const processes = counted ? (provider === 'codex' ? device.codex_processes : device.claude_code_processes) : null;
-  const monitored = provider === 'codex' ? device.codex_monitored : device.claude_code_monitored;
-  const orphans = processes === null ? 0 : monitored - processes;
+  const processes = counted ? (device[`${PROVIDER_KEY[provider]}_processes`] ?? null) : null;
+  const monitored = device[`${PROVIDER_KEY[provider]}_monitored`] ?? 0;
+  // One Antigravity program serves many conversations, so its count says nothing about any one of them.
+  const orphans = processes === null || provider === 'antigravity' ? 0 : monitored - processes;
   return (
     <li className="flex items-start gap-3 px-5 py-4">
       <ProviderBadge provider={provider} />
@@ -126,8 +127,9 @@ export function DevicesView({ devices, now }: { devices: Loadable<readonly Devic
                 <ConnectionChip tone={contact ? 'connected' : 'offline'} label={contact ? 'In contact' : 'Not heard from'} />
               </div>
               <ul className="divide-y divide-line">
-                <AgentRow device={d} provider="claude-code" now={now} />
-                <AgentRow device={d} provider="codex" now={now} />
+                {PROVIDERS.map((provider) => (
+                  <AgentRow key={provider} device={d} provider={provider} now={now} />
+                ))}
               </ul>
             </li>
           );

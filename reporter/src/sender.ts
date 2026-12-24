@@ -26,6 +26,7 @@
  * errors; statistics are counts only. Nothing here throws to the caller.
  */
 
+import type { AgentCounts } from './discovery.js';
 import type { Integrations } from './integrations.js';
 import http from 'node:http';
 import https from 'node:https';
@@ -113,7 +114,7 @@ export interface SenderOptions {
   readonly reporterId?: string;
   readonly heartbeatIntervalMs?: number;
   /** Agent process counts to add to each heartbeat (D-048), when known. */
-  readonly processes?: () => { readonly claude_code: number; readonly codex: number } | undefined;
+  readonly processes?: () => AgentCounts | undefined;
   /** Which agents are connected (hooks installed, versions; D-056), added to each heartbeat when known. */
   readonly integrations?: () => Integrations | undefined;
   /** Source of jitter in [0, 1); defaults to `Math.random`. */
@@ -492,6 +493,7 @@ export function createSender(options: SenderOptions): Sender {
 
   let beatTimer: NodeJS.Timeout | undefined;
   let beating: Promise<void> | undefined;
+  let older = false;
   async function beat(): Promise<void> {
     if (reporterId === undefined || stopper.signal.aborted) {
       return;
@@ -506,13 +508,14 @@ export function createSender(options: SenderOptions): Sender {
     const payload = Buffer.from(
       JSON.stringify({
         reporter_id: reporterId,
-        ...(agents === undefined ? {} : { processes: { claude_code: agents.claude_code, codex: agents.codex } }),
+        ...(agents === undefined ? {} : { processes: { claude_code: agents.claude_code, codex: agents.codex, ...(older ? {} : { antigravity: agents.antigravity }) } }),
         ...(connected === undefined
           ? {}
           : {
               integrations: {
                 claude_code: { hooks: connected.claude_code.hooks, version: connected.claude_code.version },
                 codex: { hooks: connected.codex.hooks, version: connected.codex.version },
+                ...(older ? {} : { antigravity: { hooks: connected.antigravity.hooks, version: connected.antigravity.version } }),
               },
             }),
       }),
@@ -523,6 +526,11 @@ export function createSender(options: SenderOptions): Sender {
       return;
     }
     if (response.ok) verdict(response.status, connection);
+    // A server from before Antigravity support refuses the longer form: it gets the one it knows (D-073).
+    if (response.ok && response.status === 400 && !older && (agents !== undefined || connected !== undefined)) {
+      older = true;
+      return beat();
+    }
     let confirmed = false;
     if (response.ok && response.status === 200 && response.json) {
       try {

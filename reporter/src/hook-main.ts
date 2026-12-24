@@ -15,6 +15,7 @@
  * timeout, unverified peer, unusable input) are recorded as one fixed-format line — time and reason code, no
  * input — in `<root>\reporter\hook-failures.log`, only if that owner-only directory already exists, and only
  * while the file is below `MAX_DIAGNOSTICS_BYTES`. Rejections the reporter answers with are counted there (R8).
+ * Antigravity payloads (`--provider antigravity`, D-073) use other names and carry no final message: see `deliverAntigravity`.
  * `--root` exists for isolated tests; the default is `%USERPROFILE%\.a2a`.
  */
 
@@ -27,7 +28,9 @@ import { defaultKeyStoreRoot } from './key-store.js';
 import { labelsFor } from './labels.js';
 import { CLAUDE_CODE_ALLOWED_FIELDS, extractClaudeCodeMetadata } from './providers/claude-code-hook.js';
 import { isRecording, readPersonalSettings, truncateUtf8 } from './personal-settings.js';
-import { sendContent, sendEvent, type ContentMetadata } from './reporter-client.js';
+import type { Provider } from './event.js';
+import { ANTIGRAVITY_ALLOWED_FIELDS, extractAntigravityMetadata, INVOCATION } from './providers/antigravity.js';
+import { isOtherProvider, sendContent, sendEvent, type ContentMetadata } from './reporter-client.js';
 import { SYNC } from './hook-sync.js';
 
 /** Internal lifetime limit (R2). Proposed value; the hook normally finishes in well under 200 ms. */
@@ -63,7 +66,7 @@ const started = Date.now();
 let finished = false;
 let oversized = false;
 let root: string | undefined;
-let provider: 'claude-code' | 'codex' = 'claude-code';
+let provider: Provider = 'claude-code';
 /** Set once the input names an event Claude Code runs in the background. */
 let background = false;
 
@@ -102,7 +105,43 @@ function record(diagnostic: HookDiagnostic): void {
   }
 }
 
+/** Antigravity (D-073): its own payload names, the same hand-over. It prints nothing, so Antigravity gets no decision. */
+async function deliverAntigravity(input: Buffer): Promise<void> {
+  const parsed = parseHookInput(input, ANTIGRAVITY_ALLOWED_FIELDS);
+  if (!parsed.ok) return finish(parsed.error.code === 'input_too_large' ? 'oversized_input' : 'invalid_input');
+  const found = extractAntigravityMetadata(parsed.value);
+  if (typeof found === 'string') return finish(found === 'ignored' ? undefined : found === 'unsupported' ? 'unsupported_event' : 'invalid_input');
+  const payload = parsed.value as Record<string, unknown>;
+  const folders = payload['workspacePaths'];
+  const labels = await labelsFor(root as string, { cwd: payload['cwd'] ?? (Array.isArray(folders) ? (folders[0] as unknown) : undefined) });
+  const { turn, ...metadata } = found;
+  const left = () => LIFETIME_MS - EXIT_RESERVE_MS - (Date.now() - started);
+  const result = await sendEvent({ ...metadata, provider: 'antigravity', ...labels }, { root: root as string, timeoutMs: Math.max(1, Math.min(1_000, left())) });
+  // A prompt is handed over only when the reporter took this model call as the start of a turn.
+  const opened = result.ok && !result.duplicate && (metadata.hookEventName === 'UserPromptSubmit' || metadata.hookEventName === INVOCATION);
+  if (opened && left() > 50 && isRecording(readPersonalSettings(root as string))) {
+    const text = payload['lastUserInput'];
+    if (typeof text === 'string' && text.trim() !== '') {
+      const cut = truncateUtf8(text);
+      await sendContent(
+        { hookEventName: 'UserPromptSubmit', sessionId: metadata.sessionId, provider: 'antigravity', ...(turn === undefined ? {} : { turn }), at: new Date(started).toISOString(), text: cut.text, truncated: cut.truncated },
+        { root: root as string, timeoutMs: Math.min(1_000, left()) },
+      );
+    }
+  }
+  finishWith(result);
+}
+
+function finishWith(result: Awaited<ReturnType<typeof sendEvent>>): void {
+  if (result.ok) return finish();
+  const code = result.code;
+  // Codes the reporter itself answered with are already counted by the reporter (R8).
+  const local: readonly string[] = ['unavailable', 'timeout', 'server_unverified', 'protocol_error', 'invalid_argument', 'internal_error'];
+  finish(local.includes(code) ? (code === 'invalid_argument' ? 'internal_error' : (code as HookDiagnostic)) : undefined);
+}
+
 async function deliver(input: Buffer): Promise<void> {
+  if (provider === 'antigravity') return deliverAntigravity(input);
   const parsed = parseHookInput(input, CLAUDE_CODE_ALLOWED_FIELDS);
   if (!parsed.ok) {
     finish(parsed.error.code === 'input_too_large' ? 'oversized_input' : 'invalid_input');
@@ -123,14 +162,7 @@ async function deliver(input: Buffer): Promise<void> {
     const left = (background ? BACKGROUND_LIFETIME_MS : LIFETIME_MS) - EXIT_RESERVE_MS - (Date.now() - started);
     if (left > 50) await sendContent(content, { root: root as string, timeoutMs: Math.min(background ? BACKGROUND_EXCHANGE_MS : 1_000, left) });
   }
-  if (result.ok) {
-    finish();
-    return;
-  }
-  const code = result.code;
-  // Codes the reporter itself answered with are already counted by the reporter (R8).
-  const local: readonly string[] = ['unavailable', 'timeout', 'server_unverified', 'protocol_error', 'invalid_argument', 'internal_error'];
-  finish(local.includes(code) ? (code === 'invalid_argument' ? 'internal_error' : (code as HookDiagnostic)) : undefined);
+  finishWith(result);
 }
 
 const TURN_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -170,9 +202,10 @@ function main(): void {
   }, LIFETIME_MS);
 
   const args = process.argv.slice(2);
-  // `--provider codex` (last) marks a Codex hook; without it the payload is Claude Code's.
-  if (args.length >= 2 && args[args.length - 2] === '--provider' && args[args.length - 1] === 'codex') {
-    provider = 'codex';
+  // `--provider codex` or `antigravity` (last) names the agent; without it the payload is Claude Code's.
+  const named = args.at(-1);
+  if (args.length >= 2 && args[args.length - 2] === '--provider' && isOtherProvider(named)) {
+    provider = named;
     args.length -= 2;
   }
   if (args.length === 2 && args[0] === '--root' && args[1] !== undefined && isAbsolute(args[1])) {

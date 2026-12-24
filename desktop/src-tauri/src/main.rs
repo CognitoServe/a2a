@@ -139,7 +139,7 @@ async fn action(app: AppHandle, name: String) -> Result<String, String> {
         "local_only" => vec![vec!["local-only", "on"]],
         "connect_claude" => vec![vec!["connect", "--claude", "--no-autostart", "--yes"]],
         "connect_codex" => vec![vec!["connect", "--codex", "--no-autostart", "--yes"]],
-        "connect_both" => vec![vec!["connect", "--claude", "--codex", "--no-autostart", "--yes"]],
+        "connect_antigravity" => vec![vec!["connect", "--antigravity", "--no-autostart", "--yes"]],
         "unlink" => vec![vec!["unlink", "--yes"]],
         "personal_on" => vec![vec!["personal", "on", "--yes"]],
         "personal_off" => vec![vec!["personal", "off"]],

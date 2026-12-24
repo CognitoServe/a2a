@@ -5,11 +5,12 @@
 
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
@@ -66,6 +67,35 @@ async function store(file = join(fresh(), 'h.db'), key = randomBytes(32), limits
   return { store: opened, file, key };
 }
 
+/** The store's own format (AES-256-GCM: nonce, tag, text), written out so the tests do not trust the code they check. */
+function openTest(key: Buffer, sealed: Buffer, aad: string): string | undefined {
+  try {
+    const d = createDecipheriv('aes-256-gcm', key, sealed.subarray(0, 12));
+    d.setAAD(Buffer.from(aad));
+    d.setAuthTag(sealed.subarray(12, 28));
+    return Buffer.concat([d.update(sealed.subarray(28)), d.final()]).toString('utf8');
+  } catch {
+    return undefined;
+  }
+}
+function sealTest(key: Buffer, text: string, aad: string): Buffer {
+  const nonce = randomBytes(12);
+  const c = createCipheriv('aes-256-gcm', key, nonce);
+  c.setAAD(Buffer.from(aad));
+  const body = Buffer.concat([c.update(text, 'utf8'), c.final()]);
+  return Buffer.concat([nonce, c.getAuthTag(), body]);
+}
+/** The first turn's text as it opens with `key`, straight from the file. */
+function opensWith(file: string, key: Buffer, column: 'prompt' | 'response'): string | undefined {
+  const db = new DatabaseSync(file, { readOnly: true });
+  try {
+    const row = db.prepare('SELECT * FROM turns ORDER BY id LIMIT 1').get() as Record<string, unknown>;
+    return openTest(key, Buffer.from(row[column] as Uint8Array), `${row['session_ref'] as string}|${row['id'] as number}|${column}`);
+  } finally {
+    db.close();
+  }
+}
+
 describe('personal store', () => {
   it('keeps prompts and final messages exactly, encrypted: neither text nor its words are in the file', async () => {
     const { store: s, file } = await store();
@@ -79,6 +109,61 @@ describe('personal store', () => {
     s.close();
     const bytes = readFileSync(file);
     for (const word of ['PLAINTEXT', 'Deploy', 'billing', 'service', 'ünïcödé']) assert.ok(!bytes.includes(Buffer.from(word)), word);
+  });
+
+  it('encrypts with the given key even though the caller clears its buffer afterwards (D-074)', async () => {
+    const key = randomBytes(32);
+    const real = Buffer.from(key);
+    const { store: s, file } = await store(undefined, key);
+    key.fill(0);
+    s.addPrompt({ provider: 'codex', sessionRef: REF_A, at: ago(5), text: 'synthetic question', truncated: false });
+    s.addResponse({ provider: 'codex', sessionRef: REF_A, at: ago(4), text: 'synthetic answer', truncated: false });
+    s.close();
+    assert.equal(opensWith(file, Buffer.alloc(32), 'prompt'), undefined, 'not the zero key');
+    assert.equal(opensWith(file, real, 'prompt'), 'synthetic question');
+    assert.equal(opensWith(file, real, 'response'), 'synthetic answer');
+  });
+
+  it('encrypts a history from before the repair again with the real key, and leaves no old copy in the file (D-074)', async () => {
+    const key = randomBytes(32);
+    const { store: s, file } = await store(undefined, key);
+    for (let i = 0; i < 30; i += 1) {
+      s.addPrompt({ provider: 'codex', sessionRef: REF_A, at: ago(100 - i), text: `question ${i}`, truncated: false });
+      s.addResponse({ provider: 'codex', sessionRef: REF_A, at: ago(99.5 - i), text: `answer ${i}`, truncated: false });
+    }
+    s.rename(REF_A, 'My name');
+    s.close();
+    // Make it what version 0.2.1 left behind: schema 5, texts under 32 zero bytes.
+    const zero = Buffer.alloc(32);
+    const db = new DatabaseSync(file);
+    const old: Buffer[] = [];
+    const reseal = (value: unknown, aad: string) => {
+      const sealed = sealTest(zero, openTest(key, Buffer.from(value as Uint8Array), aad) as string, aad);
+      old.push(sealed);
+      return sealed;
+    };
+    for (const row of db.prepare('SELECT * FROM turns').all()) {
+      db.prepare('UPDATE turns SET prompt = ?, response = ? WHERE id = ?').run(reseal(row['prompt'], `${REF_A}|${String(row['id'])}|prompt`), reseal(row['response'], `${REF_A}|${String(row['id'])}|response`), row['id'] as number);
+    }
+    const c = db.prepare('SELECT * FROM conversations').get() as Record<string, unknown>;
+    db.prepare('UPDATE conversations SET title = ?, custom_title = ?').run(reseal(c['title'], `${REF_A}|title`), reseal(c['custom_title'], `${REF_A}|custom_title`));
+    db.exec("ALTER TABLE turns DROP COLUMN model; UPDATE meta SET v = CAST('5' AS BLOB) WHERE k = 'schema';");
+    db.close();
+    assert.equal(opensWith(file, zero, 'prompt'), 'question 0');
+
+    const repaired = await openPersonalStore(file, key, LIMITS);
+    assert.ok(repaired !== undefined);
+    const turns = repaired.conversation(REF_A)?.turns ?? [];
+    assert.deepEqual(turns.map((t) => [t.prompt, t.response]), Array.from({ length: 30 }, (_, i) => [`question ${i}`, `answer ${i}`]));
+    assert.equal(repaired.conversations()[0]?.title, 'My name');
+    assert.equal(repaired.search('question').length, 30, 'search still works');
+    repaired.close();
+    assert.equal(opensWith(file, zero, 'prompt'), undefined);
+    const bytes = readFileSync(file);
+    assert.equal(old.some((sealed) => bytes.includes(sealed)), false, 'no text under the zero key is left');
+    const again = await openPersonalStore(file, key, LIMITS);
+    assert.equal(again?.conversation(REF_A)?.turns.length, 30);
+    again?.close();
   });
 
   it('refuses a store written with another key and changes nothing', async () => {
@@ -169,9 +254,8 @@ describe('personal store', () => {
     const { store: s, file, key } = await store();
     s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(3), text: 'kept across the upgrade', truncated: false });
     s.close();
-    const { DatabaseSync } = await import('node:sqlite');
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE timeline; ALTER TABLE conversations DROP COLUMN project; ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; DROP TABLE usage; ALTER TABLE conversations DROP COLUMN bookmarked; UPDATE meta SET v = CAST('1' AS BLOB) WHERE k = 'schema';");
+    db.exec("DROP TABLE timeline; ALTER TABLE turns DROP COLUMN model; ALTER TABLE conversations DROP COLUMN project; ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; DROP TABLE usage; ALTER TABLE conversations DROP COLUMN bookmarked; UPDATE meta SET v = CAST('1' AS BLOB) WHERE k = 'schema';");
     db.close();
     const reopened = await openPersonalStore(file, key, LIMITS);
     assert.ok(reopened !== undefined);

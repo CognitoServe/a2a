@@ -1,4 +1,5 @@
-import type { DeviceHealth, Provider } from './api/types.ts';
+import { PROVIDER_KEY, type DeviceHealth, type Provider } from './api/types.ts';
+import { PROVIDER_LABEL } from './format.ts';
 import { CONTACT_MS } from './views-contact.ts';
 
 /** Without the desktop app: the command that connects every agent on an enrolled computer (D-056), run in its A2A folder. */
@@ -17,21 +18,23 @@ export interface AgentConnection {
   readonly steps?: readonly string[];
 }
 
-const NAME: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
-
 /**
  * Whether one agent on one computer is connected, from what the server knows: the reporter's contact, its connection
  * report (hooks installed, version) and the agent's last event. Never guesses beyond that.
  */
 export function agentConnection(device: DeviceHealth, provider: Provider, now: number): AgentConnection {
-  const codex = provider === 'codex';
-  const lastEvent = (codex ? device.codex_last_event_at : device.claude_code_last_event_at) ?? null;
-  const hooks = (codex ? device.codex_hooks : device.claude_code_hooks) ?? null;
-  const version = (codex ? device.codex_version : device.claude_code_version) ?? null;
-  const processes = (codex ? device.codex_processes : device.claude_code_processes) ?? 0;
+  const key = PROVIDER_KEY[provider];
+  const lastEvent = device[`${key}_last_event_at`] ?? null;
+  const hooks = device[`${key}_hooks`] ?? null;
+  const version = device[`${key}_version`] ?? null;
+  const processes = device[`${key}_processes`] ?? 0;
   const inContact = device.last_seen_at !== null && now - Date.parse(device.last_seen_at) <= CONTACT_MS;
-  const name = NAME[provider];
+  const name = PROVIDER_LABEL[provider];
   const versionText = version === null ? '' : ` · ${name} ${version}`;
+  // A reporter that reports the other agents but not this one is older than A2A's support for it.
+  if (provider === 'antigravity' && hooks === null && lastEvent === null && device.claude_code_hooks != null) {
+    return { tone: 'absent', label: 'Needs an update', detail: 'The A2A app on this computer is too old for Antigravity. Update it there to connect Antigravity.' };
+  }
   if (!inContact) {
     return { tone: 'offline', label: 'Reporter not running', detail: `A2A on this computer is not in contact, so ${name} sessions are not seen. Open the A2A app on that computer. Without the app, run in its A2A folder:`, command: START_COMMAND };
   }
@@ -47,7 +50,7 @@ export function agentConnection(device: DeviceHealth, provider: Provider, now: n
     return { tone: 'action', label: 'Not connected', detail: `${name}${version === null ? '' : ` ${version}`} is here, but A2A is not connected to it. In the A2A app on that computer, choose Connect agents. Without the app, run in its A2A folder:`, command: CONNECT_COMMAND };
   }
   if (lastEvent !== null) return { tone: 'connected', label: 'Connected', detail: `Last event ${ago(lastEvent, now)}${versionText}${hooks === 'managed' ? ' · for every user of this computer' : ''}.` };
-  if (codex && hooks === 'installed') {
+  if (provider === 'codex' && hooks === 'installed') {
     return {
       tone: 'action',
       label: 'Approve in Codex',

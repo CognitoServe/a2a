@@ -16,6 +16,7 @@ import { eventPage, sessionPage } from '../../../server/src/sessions.ts';
 import { lastContacts, sessionGaps, withContact } from '../../../server/src/contact.ts';
 import { deriveSessionStates, sessionTimeline, SESSION_STATUSES } from '../../../server/src/state.ts';
 import { FIXTURE_CONTACT_GAPS, FIXTURE_DEVICES, FIXTURE_EVENTS, FIXTURE_NAMES, FIXTURE_REPORTER_SEEN, REFERENCE_TIME } from './events.ts';
+import { PROVIDERS } from '../api/types.ts';
 import { createFixtureApi, type FixtureData } from './fixture-api.ts';
 
 const FILE = fileURLToPath(new URL('./responses.json', import.meta.url));
@@ -73,7 +74,7 @@ describe('fixtures match the server contract', () => {
 
   it('filters and pages sessions exactly like the server', async () => {
     const states = contactStates();
-    for (const provider of [undefined, 'claude-code', 'codex'] as const) {
+    for (const provider of [undefined, ...PROVIDERS]) {
       for (const status of [undefined, ...SESSION_STATUSES]) {
         const expected = sessionPage(states, { provider, status, limit: 200, after: undefined }).sessions;
         for (const limit of [1, 3, 200]) {

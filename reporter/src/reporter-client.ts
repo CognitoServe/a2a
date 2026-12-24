@@ -26,7 +26,13 @@ import {
 } from './ipc.js';
 import { defaultKeyStoreRoot } from './key-store.js';
 import type { Counters, RejectionReason } from './ipc.js';
+import { isProvider, type Provider } from './event.js';
+import { isModelName } from './providers/antigravity.js';
 import { isActivity, isBranchName, isRepositoryLabel } from './validate.js';
+
+/** Providers named in the frame; a frame without one is Claude Code's. */
+export type OtherProvider = Exclude<Provider, 'claude-code'>;
+export const isOtherProvider = (value: unknown): value is OtherProvider => isProvider(value) && value !== 'claude-code';
 
 export const DEFAULT_CLIENT_TIMEOUT_MS = 1_000;
 
@@ -51,12 +57,14 @@ export interface EventMetadata {
   readonly hookEventName: string;
   readonly sessionId: string;
   /** Omitted for Claude Code (the original frame format). */
-  readonly provider?: 'codex';
+  readonly provider?: OtherProvider;
   /** Labels of the session's folder (D-040); `branch` only with `repository`. */
   readonly repository?: string;
   readonly branch?: string;
   /** Activity category of a tool event (D-045), derived in the hook process; the tool name never crosses IPC. */
   readonly activity?: string;
+  /** The model's display name (Antigravity only, D-073): personal history on this computer, never the server. */
+  readonly model?: string;
 }
 
 /** Submits one event's allow-listed metadata. Never rejects: invalid arguments give `invalid_argument`. */
@@ -80,7 +88,8 @@ async function sendEventUnchecked(
     metadata === null ||
     typeof metadata.hookEventName !== 'string' ||
     typeof metadata.sessionId !== 'string' ||
-    (metadata.provider !== undefined && metadata.provider !== 'codex') ||
+    (metadata.provider !== undefined && !isOtherProvider(metadata.provider)) ||
+    (metadata.model !== undefined && !isModelName(metadata.model)) ||
     (metadata.repository !== undefined && !isRepositoryLabel(metadata.repository)) ||
     (metadata.branch !== undefined && (metadata.repository === undefined || !isBranchName(metadata.branch))) ||
     (metadata.activity !== undefined && !isActivity(metadata.activity))
@@ -95,6 +104,7 @@ async function sendEventUnchecked(
     ...(metadata.repository === undefined ? {} : { repository: metadata.repository }),
     ...(metadata.branch === undefined ? {} : { branch: metadata.branch }),
     ...(metadata.activity === undefined ? {} : { activity: metadata.activity }),
+    ...(metadata.model === undefined ? {} : { model: metadata.model }),
   });
   if (!response.ok) {
     return response;
@@ -109,7 +119,7 @@ async function sendEventUnchecked(
 export interface ContentMetadata {
   readonly hookEventName: 'UserPromptSubmit' | 'Stop';
   readonly sessionId: string;
-  readonly provider?: 'codex';
+  readonly provider?: OtherProvider;
   /** The provider's turn identifier (`prompt_id`, `turn_id`), if it gave one. */
   readonly turn?: string;
   /** When the hook observed it (ISO 8601, UTC). */

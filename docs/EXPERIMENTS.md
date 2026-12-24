@@ -2036,3 +2036,12 @@ Full record: `docs/testing/individual-v1/` (report, matrix, bugs, readiness, san
 - **Found by looking:** the content was out of line with the header at 1920 px; a state name was cut off at narrow widths;
   navigation on the viewer's locked page did nothing and logged an error. All fixed.
 - **Not verified:** a screen reader, Windows high contrast, browsers other than Edge, real use over days.
+
+## EXP-4.54 — Antigravity hooks and the history's key (2026-12-24)
+- **Question:** can A2A follow Antigravity conversations through documented hooks without answering them, and is personal
+  history really encrypted with the person's key?
+- **Method:** synthetic payloads with every documented field, real hook processes and `cmd.exe`; the history file decrypted
+  outside A2A with the real key and with 32 zero bytes. Details: `docs/testing/workspace-expansion/`.
+- **Result:** the hook path works and is silent (about 200 ms per call). The history was **not** encrypted with the person's
+  key: 32 zero bytes opened it and the real key did not. After the repair (D-074) it is the other way round.
+- **Not verified:** a live Antigravity session; the IDE; how Antigravity numbers model calls.

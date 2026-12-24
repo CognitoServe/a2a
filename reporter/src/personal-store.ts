@@ -16,9 +16,9 @@
 import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto';
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
-import type { Provider } from './event.js';
+import { isToolRun, type Provider } from './event.js';
 
-export type ResponseStatus = 'final' | 'none' | 'missing' | 'failed';
+export type ResponseStatus = 'final' | 'none' | 'missing' | 'failed' | 'unavailable';
 
 export interface Turn {
   readonly seq: number;
@@ -31,11 +31,14 @@ export interface Turn {
   readonly response_truncated: boolean;
   /**
    * `final`: the agent's final message; `none`: the provider reported no message; `failed`: the provider reported that
-   * the turn failed (Level 1 `agent_turn_failure`); `missing`: none observed (yet).
+   * the turn failed (Level 1 `agent_turn_failure`); `unavailable`: the turn ended, and this provider never gives A2A
+   * its final message (Antigravity, D-073); `missing`: none observed (yet).
    */
   readonly response_status: ResponseStatus;
   /** Level 1 activity categories counted during the turn (derived, not content). */
   readonly activity: Readonly<Record<string, number>>;
+  /** The model the agent named for the turn (Antigravity's hooks only); null when it named none. */
+  readonly model: string | null;
 }
 
 export interface Conversation {
@@ -168,7 +171,7 @@ export interface PersonalStore {
   addPrompt(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string; truncated: boolean }): 'stored' | 'duplicate';
   addResponse(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string | null; truncated: boolean }): 'stored' | 'duplicate';
   /** A Level 1 event of a session (D-057): kept in the conversation's timeline; a failure marks its turn. */
-  addEvent(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string }): void;
+  addEvent(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; model?: string }): void;
   /**
    * One request's token usage; a repeated `requestKey` is ignored. Usage is only added to a conversation the hooks already
    * recorded, never dated in the future and at most USAGE_PER_SESSION rows a conversation: the receiver is unauthenticated,
@@ -209,7 +212,7 @@ export interface StoreLimits {
   readonly maxBytes: number;
 }
 
-const SCHEMA_VERSION = '5';
+const SCHEMA_VERSION = '6';
 /** Per-conversation columns for lists: turn count, last turn status, last observed event, observed end. */
 const LIST_COLUMNS = `(SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns,
   (SELECT response_status FROM turns t WHERE t.session_ref = c.session_ref ORDER BY seq DESC LIMIT 1) AS last_turn_status,
@@ -226,8 +229,10 @@ const SNIPPET_CHARS = 160;
  * Opens (or creates) the store. `undefined` if the file cannot be opened, its schema is unknown, or it was written with
  * another key: nothing is changed then. Never throws.
  */
-export async function openPersonalStore(file: string, key: Buffer, limits: StoreLimits): Promise<PersonalStore | undefined> {
-  if (key.length !== 32) return undefined;
+export async function openPersonalStore(file: string, givenKey: Buffer, limits: StoreLimits): Promise<PersonalStore | undefined> {
+  if (givenKey.length !== 32) return undefined;
+  // The store's own copy: the caller clears the buffer it passed (D-074).
+  const key = Buffer.from(givenKey);
   let db: DatabaseSync | undefined;
   try {
     const { DatabaseSync } = await loadSqlite();
@@ -238,15 +243,17 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
       const version = db.prepare("SELECT v FROM meta WHERE k = 'schema'").get() as { v: Uint8Array } | undefined;
       const check = db.prepare("SELECT v FROM meta WHERE k = 'check'").get() as { v: Uint8Array } | undefined;
       const found = version === undefined ? undefined : Buffer.from(version.v).toString();
-      if ((found !== '1' && found !== '2' && found !== '3' && found !== '4' && found !== SCHEMA_VERSION) || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
+      const step = MIGRATIONS.findIndex(([version]) => version === found);
+      if ((step === -1 && found !== SCHEMA_VERSION) || check === undefined || open(key, Buffer.from(check.v), 'check') !== CHECK_TEXT) {
         db.close();
         return undefined;
       }
-      // Version 1 (D-053) gains the timeline and the project label; its conversations are kept as they are.
-      if (found === '1') migrateToV2(db);
-      if (found === '1' || found === '2') migrateToV3(db);
-      if (found === '1' || found === '2' || found === '3') migrateToV4(db);
-      if (found !== SCHEMA_VERSION) migrateToV5(db);
+      // Each version's step in turn; conversations are kept as they are.
+      if (step !== -1) {
+        for (const [, migrate] of MIGRATIONS.slice(step)) migrate(db, key);
+        // Rebuilds the file, so nothing of the old encryption stays in unused pages.
+        db.exec('VACUUM');
+      }
     } else {
       db.exec('PRAGMA journal_mode = DELETE; PRAGMA auto_vacuum = INCREMENTAL;');
       db.exec(`
@@ -262,10 +269,7 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
         CREATE VIRTUAL TABLE search USING fts5(body, content='', contentless_delete=1);
       `);
       db.prepare("INSERT INTO meta (k, v) VALUES ('schema', '1'), ('check', ?)").run(seal(key, CHECK_TEXT, 'check'));
-      migrateToV2(db);
-      migrateToV3(db);
-      migrateToV4(db);
-      migrateToV5(db);
+      for (const [, migrate] of MIGRATIONS) migrate(db, key);
     }
     const store = createStore(db, key, limits);
     store.purge();
@@ -279,6 +283,53 @@ export async function openPersonalStore(file: string, key: Buffer, limits: Store
     return undefined;
   }
 }
+
+/**
+ * Schema 5 → 6: the model a turn ran on, where the agent's hooks name it (D-073), and a repair (D-074). Until schema 5 the
+ * caller cleared the key while the store still used it, so texts were encrypted with 32 zero bytes instead of the person's
+ * key. Every text that opens with the zero key is encrypted again with the real one, all in one transaction.
+ */
+function migrateToV6(db: DatabaseSync, key: Buffer): void {
+  const zero = Buffer.alloc(32);
+  const again = (value: unknown, aad: string): Buffer | undefined => {
+    if (!(value instanceof Uint8Array)) return undefined;
+    const text = open(zero, Buffer.from(value), aad);
+    return text === undefined ? undefined : seal(key, text, aad);
+  };
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('ALTER TABLE turns ADD COLUMN model TEXT;');
+    for (const [column, name] of [['title', 'title'], ['custom_title', 'custom_title']] as const) {
+      const update = db.prepare(`UPDATE conversations SET ${column} = ? WHERE session_ref = ?`);
+      for (const { ref, value } of db.prepare(`SELECT session_ref AS ref, ${column} AS value FROM conversations WHERE ${column} IS NOT NULL`).all() as { ref: string; value: unknown }[]) {
+        const sealed = again(value, `${ref}|${name}`);
+        if (sealed !== undefined) update.run(sealed, ref);
+      }
+    }
+    for (const column of ['prompt', 'response'] as const) {
+      const update = db.prepare(`UPDATE turns SET ${column} = ? WHERE id = ?`);
+      const next = db.prepare(`SELECT id, session_ref AS ref, ${column} AS value FROM turns WHERE id > ? AND ${column} IS NOT NULL ORDER BY id LIMIT 1`);
+      for (let row = next.get(-1); row !== undefined; row = next.get(row['id'] as number)) {
+        const sealed = again(row['value'], `${row['ref'] as string}|${row['id'] as number}|${column}`);
+        if (sealed !== undefined) update.run(sealed, row['id'] as number);
+      }
+    }
+    db.prepare("UPDATE meta SET v = ? WHERE k = 'schema'").run(Buffer.from('6'));
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+/** From each schema version to the next. */
+const MIGRATIONS: readonly (readonly [string, (db: DatabaseSync, key: Buffer) => void])[] = [
+  ['1', migrateToV2],
+  ['2', migrateToV3],
+  ['3', migrateToV4],
+  ['4', migrateToV5],
+  ['5', migrateToV6],
+];
 
 /** Schema 4 → 5 (D-063): bookmarks. */
 function migrateToV5(db: DatabaseSync): void {
@@ -502,6 +553,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     response_truncated: turn['response_truncated'] === 1,
     response_status: turn['response_status'] as ResponseStatus,
     activity: JSON.parse(turn['activity'] as string) as Record<string, number>,
+    model: (turn['model'] as string | null) ?? null,
   });
 
   const store: PersonalStore = {
@@ -615,7 +667,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
           }
         });
         // Names, projects, agents and activity categories: every term must appear in one of them.
-        const PROVIDER_WORDS: Record<Provider, string> = { 'claude-code': 'claude code claude-code', codex: 'codex' };
+        const PROVIDER_WORDS: Record<Provider, string> = { 'claude-code': 'claude code claude-code', codex: 'codex', antigravity: 'google antigravity' };
         for (const c of candidates) {
           const fields: [string, string, number][] = [
             ['name', `${c.title ?? ''} ${c.auto_title ?? ''}`, 20],
@@ -649,7 +701,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       if (clean === undefined) return false;
       return Number(q('UPDATE conversations SET custom_project = ? WHERE session_ref = ?').run(clean, sessionRef).changes) === 1;
     },
-    addEvent({ provider, sessionRef, at, type, activity, project }) {
+    addEvent({ provider, sessionRef, at, type, activity, project, model }) {
       transaction(() => {
         touch(provider, sessionRef, at);
         if (project !== undefined) q('UPDATE conversations SET project = ? WHERE session_ref = ?').run(project, sessionRef);
@@ -658,7 +710,10 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
         }
         const last = latest(sessionRef);
         if (last === undefined || last['response_status'] !== 'missing') return;
-        if (type === 'tool_use_start' && activity !== undefined) {
+        if (model !== undefined && last['model'] !== model && type !== 'prompt_submit') q('UPDATE turns SET model = ? WHERE id = ?').run(model, last['id'] as number);
+        // Antigravity never hands over its final message, so its turn end closes the turn (D-073).
+        if (provider === 'antigravity' && type === 'agent_stop') q("UPDATE turns SET response_status = 'unavailable', response_at = ? WHERE id = ?").run(at, last['id'] as number);
+        if (isToolRun(provider, type) && activity !== undefined) {
           const counts = JSON.parse(last['activity'] as string) as Record<string, number>;
           counts[activity] = (counts[activity] ?? 0) + 1;
           q('UPDATE turns SET activity = ? WHERE id = ?').run(JSON.stringify(counts), last['id'] as number);

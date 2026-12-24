@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
@@ -33,7 +33,10 @@ const BASE = mkdtempSync(join(tmpdir(), 'a2a-device-test-'));
 const root = join(BASE, 'data folder', 'app');
 const claude = join(BASE, 'claude');
 const codex = join(BASE, 'codex');
-const env = { ...process.env, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, APPDATA: join(BASE, 'appdata'), A2A_DEV_TOKEN: 'x'.repeat(43) };
+const env = { ...process.env, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, APPDATA: join(BASE, 'appdata'), LOCALAPPDATA: join(BASE, 'localappdata'), A2A_ANTIGRAVITY_DIR: join(BASE, 'gemini'), A2A_DEV_TOKEN: 'x'.repeat(43) };
+/** The person's own agent settings: no test may ever touch them (WE-02: one did, before Antigravity's folder was redirected here). */
+const OWN = [join(homedir(), '.claude', 'settings.json'), join(homedir(), '.codex', 'hooks.json'), join(homedir(), '.gemini', 'config', 'hooks.json')];
+const testHooks = () => OWN.map((file) => existsSync(file) && readFileSync(file, 'utf8').includes('a2a-device-test-'));
 const claudeFile = join(claude, 'settings.json');
 const codexFile = join(codex, 'hooks.json');
 const mine = { env: { SOME_TOKEN: 'secret-value' }, hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo mine' }] }] } };
@@ -289,7 +292,8 @@ describe('device command', { skip: !WINDOWS }, () => {
     assert.equal((await a2a('connect', '--no-autostart', '--yes')).code, 0);
     const configured = await state();
     assert.deepEqual([configured.mode, configured.running, configured.server?.label, configured.server?.workspace], ['team', true, 'Desk', 'Team A']);
-    assert.deepEqual(configured.agents.map((a) => [a.provider, a.found, a.hooks, a.last_event_at]), [['claude-code', true, 'installed', null], ['codex', true, 'installed', null]]);
+    assert.deepEqual(configured.agents.map((a) => [a.provider, a.found, a.hooks, a.last_event_at]), [['claude-code', true, 'installed', null], ['codex', true, 'installed', null], ['antigravity', false, 'none', null]]);
+    assert.deepEqual(testHooks(), [false, false, false], "the person's own agent settings are never touched");
     const command = (json(codexFile).hooks['SessionStart'] as { hooks: { command: string }[] }[])[0]?.hooks[0]?.command ?? '';
     spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { input: JSON.stringify({ session_id: randomUUID(), hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8', windowsHide: true });
     const verified = (await state()).agents.find((a) => a.provider === 'codex')?.last_event_at;

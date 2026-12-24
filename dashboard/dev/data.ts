@@ -30,6 +30,7 @@ const SKETCHES: readonly Sketch[] = [
   { name: 'Upgrade the image pipeline', repository: 'harbour-web', branch: 'chore/images', provider: 'codex', status: 'failed', since: 11 * MIN, last: 11 * MIN, started: 74 * MIN, type: 'agent_turn_failure', events: 88, device: 'Travel laptop' },
   { name: 'Search results page', repository: 'harbour-web', branch: 'feat/search', status: 'working', since: 6 * MIN + 40, last: 4, started: 32 * MIN, type: 'tool_use_start', activity: 'edit', events: 203 },
   { repository: 'infra', branch: 'main', provider: 'codex', status: 'working', since: 95, last: 21, started: 95, type: 'tool_use_end', activity: 'search', events: 17 },
+  { name: 'Map tiles offline cache', repository: 'mobile-app', branch: 'feat/offline-maps', provider: 'antigravity', status: 'working', since: 4 * MIN, last: 12, started: 51 * MIN, type: 'tool_use_end', activity: 'edit', events: 64 },
   { name: 'Write onboarding emails', repository: 'harbour-web', status: 'working', since: 26 * MIN, last: 17 * MIN, started: 3 * HOUR, type: 'tool_use_start', activity: 'command', events: 512, device: 'Travel laptop' },
   { name: 'Invoice PDF layout', repository: 'billing-service', branch: 'feat/invoice-pdf', status: 'your_turn', since: 2 * MIN, last: 2 * MIN, started: 5 * HOUR, type: 'agent_stop', events: 391 },
   { repository: 'design-tokens', branch: 'main', status: 'your_turn', since: 42 * MIN, last: 42 * MIN, started: 2 * HOUR, type: 'agent_stop', activity: 'read', events: 64, startMissing: true },
@@ -103,13 +104,18 @@ const device = (id: string, name: string, over: Partial<DeviceHealth>): DeviceHe
   codex_version: '0.121.0',
   claude_code_last_event_at: at(4),
   codex_last_event_at: at(21),
+  antigravity_processes: 1,
+  antigravity_monitored: 1,
+  antigravity_hooks: 'installed',
+  antigravity_version: '2.33.4',
+  antigravity_last_event_at: at(12),
   ...over,
 });
 
 const DEVICES: readonly DeviceHealth[] = [
   device('r1', 'Studio desktop', { claude_code_processes: 7 }),
-  device('r2', 'Travel laptop', { claude_code_processes: 0, claude_code_monitored: 1, codex_last_event_at: null }),
-  device('r3', 'Old workstation', { last_seen_at: at(3 * HOUR), processes_at: at(3 * HOUR), claude_code_monitored: 0, codex_monitored: 0 }),
+  device('r2', 'Travel laptop', { claude_code_processes: 0, claude_code_monitored: 1, codex_last_event_at: null, antigravity_processes: 1, antigravity_monitored: 0, antigravity_hooks: 'none', antigravity_last_event_at: null }),
+  device('r3', 'Old workstation', { last_seen_at: at(3 * HOUR), processes_at: at(3 * HOUR), claude_code_monitored: 0, codex_monitored: 0, antigravity_processes: null, antigravity_monitored: 0, antigravity_hooks: null, antigravity_version: null, antigravity_last_event_at: null }),
 ];
 
 const build = (sketches: readonly Sketch[], devices: readonly DeviceHealth[]): FixtureData => {

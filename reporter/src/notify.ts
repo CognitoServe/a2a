@@ -9,7 +9,7 @@ import { spawn } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Provider } from './event.js';
+import { PROVIDER_NAME, PROVIDERS, type Provider } from './event.js';
 
 export const NOTIFY_FILE = 'notifications.json';
 export const NOTIFY_HISTORY_FILE = 'notifications-history.json';
@@ -42,7 +42,7 @@ export interface NotifySettings {
 
 export const DEFAULT_SETTINGS: NotifySettings = {
   enabled: false,
-  providers: { 'claude-code': true, codex: true },
+  providers: { 'claude-code': true, codex: true, antigravity: true },
   kinds: { approval: true, finished: true, failure: true, stalled: true, server_lost: true, server_back: true },
   quiet: null,
   cooldown_minutes: 2,
@@ -81,7 +81,7 @@ export function parseNotifySettings(value: unknown): NotifySettings | undefined 
   }
   return {
     enabled: bool(v['enabled'], DEFAULT_SETTINGS.enabled),
-    providers: map(v['providers'], ['claude-code', 'codex'] as const, DEFAULT_SETTINGS.providers),
+    providers: map(v['providers'], PROVIDERS, DEFAULT_SETTINGS.providers),
     kinds: map(v['kinds'], KINDS, DEFAULT_SETTINGS.kinds),
     quiet,
     cooldown_minutes: int(v['cooldown_minutes'], 0, 1440, DEFAULT_SETTINGS.cooldown_minutes),
@@ -175,8 +175,6 @@ export interface Notifier {
   test(): Promise<boolean>;
 }
 
-const NAME: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
-
 export function createNotifier(options: NotifierOptions): Notifier {
   const now = options.now ?? (() => new Date());
   const show = options.show ?? showToast;
@@ -218,7 +216,7 @@ export function createNotifier(options: NotifierOptions): Notifier {
     });
   };
 
-  const where = (provider: Provider, project: string | undefined) => `${NAME[provider]}${project === undefined ? '' : ` · ${project}`}`;
+  const where = (provider: Provider, project: string | undefined) => `${PROVIDER_NAME[provider]}${project === undefined ? '' : ` · ${project}`}`;
 
   return {
     event({ provider, sessionRef, type, project }) {

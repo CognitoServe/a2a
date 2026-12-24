@@ -4,4 +4,6 @@ import type { Provider } from './event.js';
 export const SYNC: Readonly<Record<Provider, readonly string[]>> = {
   'claude-code': ['Stop', 'StopFailure', 'SessionEnd'],
   codex: ['SessionStart', 'Stop', 'Interrupt', 'SessionEnd'],
+  // Antigravity has no background hooks: it waits for each one.
+  antigravity: ['SessionStart', 'PreInvocation', 'PostToolUse', 'Stop'],
 };

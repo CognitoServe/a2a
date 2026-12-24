@@ -331,7 +331,7 @@ describe('migration 0007 on step 7d data', () => {
       await old.query("INSERT INTO users (user_id, login, display_name, password_hash) VALUES ($1, 'old', 'Old', 'scrypt$x')", [user]);
       await old.query("INSERT INTO reporter_credentials (reporter_id, team_id, user_id, secret_hash) VALUES ($1, $2, $3, decode(repeat('00', 32), 'hex'))", [reporter, team, user]);
       await withTeams(old, [team], (c) => c.query("INSERT INTO session_reporters (team_id, session_ref, reporter_id) VALUES ($1, repeat('a', 64), $2)", [team, reporter]));
-      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8, 9, 10, 11, 12] });
+      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8, 9, 10, 11, 12, 13] });
       assert.deepEqual((await withTeams(old, [team], (c) => c.query('SELECT user_id::text AS u FROM session_owners'))).rows, [{ u: user }]);
     } finally {
       await old.end();
@@ -353,6 +353,20 @@ describe('agent connections (D-056)', () => {
       ['installed', 'installed', '2.1.168', null, '2026-12-23T10:00:00.000Z', null],
     );
     assert.match(String(mine?.integrations_at), /^\d{4}-/);
+    // A reporter from before Antigravity (D-073) is understood as before; a newer one adds the third agent.
+    assert.deepEqual([mine?.antigravity_hooks, mine?.antigravity_processes, mine?.antigravity_monitored], [null, null, 0]);
+    const newer = await device(grace, teamA, 'newer');
+    const antigravityRef = randomBytes(32).toString('hex');
+    assert.equal((await report(newer.credential, { events: [event({ provider: 'antigravity', session_ref: antigravityRef, event_type: 'prompt_submit', observed_at: '2026-12-23T11:00:00.000Z' })] })).json().accepted, 1);
+    const three = { ...integrations, antigravity: { hooks: 'installed', version: '2.42.0' } };
+    assert.equal((await report(newer.credential, { reporter_id: newer.reporterId, processes: { claude_code: 0, codex: 0, antigravity: 1 }, integrations: three }, '/v1/heartbeat')).statusCode, 200);
+    const seen = (await get(grace, '/v1/devices')).json().devices.find((x: { reporter_id: string }) => x.reporter_id === newer.reporterId);
+    assert.deepEqual(
+      [seen?.antigravity_hooks, seen?.antigravity_version, seen?.antigravity_processes, seen?.antigravity_monitored, seen?.antigravity_last_event_at],
+      ['installed', '2.42.0', 1, 1, '2026-12-23T11:00:00.000Z'],
+    );
+    assert.deepEqual((await get(grace, '/v1/sessions?provider=antigravity')).json().sessions.map((x: { session_ref: string }) => x.session_ref), [antigravityRef]);
+    assert.equal((await get(grace, `/v1/teams/${teamA}/people`)).json().people.find((x: { me: boolean }) => x.me).antigravity, 1);
     for (const user of [ada, bob]) assert.ok(!(await get(user, '/v1/devices')).json().devices.some((x: { reporter_id: string }) => x.reporter_id === d.reporterId));
     const spare = [await device(grace, teamA), await device(grace, teamA), await device(grace, teamA)];
     const bads = [
@@ -360,6 +374,8 @@ describe('agent connections (D-056)', () => {
       { claude_code: { hooks: 'installed', version: 'C:\\Users\\x' }, codex: { hooks: 'none', version: null } },
       { claude_code: { hooks: 'installed', version: null, path: 'x' }, codex: { hooks: 'none', version: null } },
       { claude_code: { hooks: 'installed', version: null } },
+      { ...integrations, antigravity: { hooks: 'managed', version: null } },
+      { ...integrations, other: { hooks: 'installed', version: null } },
       'installed',
     ];
     for (const [i, bad] of bads.entries()) {
@@ -379,7 +395,7 @@ describe('Level 1 fields are the owner’s only (D-047, D-048)', () => {
     assert.equal((await report(d.credential, { reporter_id: d.reporterId, processes: { claude_code: 2, codex: 0 } }, '/v1/heartbeat')).statusCode, 200);
     // Heartbeats are limited to 4 a minute per device: the malformed ones come from two other devices.
     const spare = [await device(grace, teamA), await device(grace, teamA)];
-    const bads = [{ claude_code: 65, codex: 0 }, { claude_code: 1 }, { claude_code: 1, codex: 0, path: 'x' }, { claude_code: '1', codex: 0 }, []];
+    const bads = [{ claude_code: 65, codex: 0 }, { claude_code: 1 }, { claude_code: 1, codex: 0, path: 'x' }, { claude_code: '1', codex: 0 }, { claude_code: 1, codex: 0, antigravity: null }, []];
     for (const [i, bad] of bads.entries()) {
       const s = spare[i % 2] as { reporterId: string; credential: string };
       assert.equal((await report(s.credential, { reporter_id: s.reporterId, processes: bad }, '/v1/heartbeat')).statusCode, 400, JSON.stringify(bad));

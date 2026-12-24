@@ -8,6 +8,7 @@
  * never sent. Text work is bounded (`SCAN_CHARS` per text, linear patterns) and never runs in a hook's path.
  */
 
+import { isToolRun, type Provider } from './event.js';
 import type { ConversationPage, TimelineEvent, Turn, UsageRow } from './personal-store.js';
 
 /** Characters of each prompt or message that summaries look at. */
@@ -18,7 +19,7 @@ const PROBLEM_CHARS = 200;
 /** Without a final message, activity older than this no longer counts as "working". */
 export const QUIET_MS = 10 * 60_000;
 
-export type TurnOutcome = 'completed' | 'no_message' | 'failed' | 'interrupted' | 'running';
+export type TurnOutcome = 'completed' | 'ended' | 'no_message' | 'failed' | 'interrupted' | 'running';
 export type SessionState = 'working' | 'needs_approval' | 'your_turn' | 'failed' | 'ended' | 'quiet' | 'empty';
 
 export interface Observed {
@@ -182,13 +183,13 @@ function sumTools(turns: readonly TurnSummary[]): Record<string, number> {
   return tools;
 }
 
-function observe(events: readonly TimelineEvent[]): Observed {
+function observe(events: readonly TimelineEvent[], provider: Provider): Observed {
   const tools: Record<string, number> = {};
   let failures = 0;
   let permissions = 0;
   for (const e of events) {
-    if (e.type === 'tool_use_start') tools[e.activity ?? 'other'] = (tools[e.activity ?? 'other'] ?? 0) + 1;
-    else if (e.type === 'tool_use_failure') failures += 1;
+    if (isToolRun(provider, e.type)) tools[e.activity ?? 'other'] = (tools[e.activity ?? 'other'] ?? 0) + 1;
+    if (e.type === 'tool_use_failure') failures += 1;
     else if (e.type === 'permission_request') permissions += 1;
   }
   return { tools, tool_failures: failures, permissions, events: events.length };
@@ -252,7 +253,7 @@ export function deriveStatus(input: {
     return { state: 'needs_approval', reason: `It asked for permission at ${clock(lastEvent.at)} UTC; nothing observed since.`, attention: 'Waiting for your approval' };
   }
   if (lastTurnStatus === 'failed') return { state: 'failed', reason: 'The agent reported that its last turn failed.', attention: 'Last turn failed' };
-  if (lastTurnStatus === 'final' || lastTurnStatus === 'none') {
+  if (lastTurnStatus === 'final' || lastTurnStatus === 'none' || lastTurnStatus === 'unavailable') {
     return { state: 'your_turn', reason: 'The agent finished its last turn; it is waiting for your next instruction.', attention: null };
   }
   if (lastTurnStatus === null && lastEvent === null) return { state: 'empty', reason: 'Nothing was recorded for this session yet.', attention: null };
@@ -268,10 +269,12 @@ export function deriveStatus(input: {
 
 // ------------------------------------------------------------------------------------------------ summaries
 
-export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLast: boolean, ended: boolean, usage: readonly UsageRow[] = []): TurnSummary {
+export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLast: boolean, ended: boolean, usage: readonly UsageRow[] = [], provider: Provider = 'claude-code'): TurnSummary {
   const outcome: TurnOutcome =
     turn.response_status === 'final'
       ? 'completed'
+      : turn.response_status === 'unavailable'
+        ? 'ended'
       : turn.response_status === 'none'
         ? 'no_message'
         : turn.response_status === 'failed'
@@ -284,7 +287,7 @@ export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLa
     seq: turn.seq,
     tokens: sumUsage(usage),
     asked: lead(turn.prompt, ASKED_CHARS),
-    observed: withTurnCounts(observe(events), turn),
+    observed: withTurnCounts(observe(events, provider), turn),
     agent_says: lead(turn.response, SAYS_CHARS),
     claims_tests_passed: turn.response !== null && TESTS_PASSED.test(plainText(turn.response)),
     problems: problemsIn(turn.response),
@@ -302,7 +305,7 @@ export function summarizeConversation(page: ConversationPage, now = Date.now()):
     const until = next === undefined ? '\uffff' : startOf(next);
     const events = timeline.filter((e) => e.at >= from && e.at < until && e.type !== 'prompt_submit');
     const usage = (page.usage ?? []).filter((u) => u.at >= from && u.at < until);
-    return summarizeTurn(turn, events, next === undefined, ended, usage);
+    return summarizeTurn(turn, events, next === undefined, ended, usage, conversation.provider);
   });
   const asked = perTurn.filter((t) => t.asked !== null);
   const objective = asked[0]?.asked ?? null;
@@ -318,7 +321,7 @@ export function summarizeConversation(page: ConversationPage, now = Date.now()):
     objective,
     latest_instruction: latest,
     instruction_changed: asked.length > 1 && objective !== latest,
-    observed: { ...observe(timeline), tools: sumTools(perTurn) },
+    observed: { ...observe(timeline, conversation.provider), tools: sumTools(perTurn) },
     reported: perTurn.filter((t) => t.agent_says !== null).slice(-3).map((t) => ({ seq: t.seq, text: t.agent_says as string })),
     problems,
     last_activity: lastEvent === null ? null : { at: lastEvent.at, text: describeEvent(lastEvent) },

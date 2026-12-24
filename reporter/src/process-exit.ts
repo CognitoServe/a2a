@@ -100,3 +100,28 @@ export function createExitTracker(maxSessions = 1_000) {
     },
   };
 }
+
+/**
+ * Antigravity (D-073): it has no session-end hook and one program serves many conversations, so the only thing that can
+ * be observed is that no Antigravity program runs any more. Two scans in a row must agree, because the app replaces its
+ * processes when it updates itself.
+ */
+export function createClosedAppTracker(maxSessions = 500) {
+  const open = new Set<string>();
+  let empty = 0;
+  return {
+    saw(sessionId: string): void {
+      if (open.size >= maxSessions) open.delete(open.values().next().value as string);
+      open.add(sessionId);
+      empty = 0;
+    },
+    /** `running`: Antigravity programs found by a successful scan. Returns the conversations that were open, each once. */
+    scan(running: number): string[] {
+      empty = running === 0 ? empty + 1 : 0;
+      if (empty < 2) return [];
+      const closed = [...open];
+      open.clear();
+      return closed;
+    },
+  };
+}

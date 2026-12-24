@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 
 import type { AuthApi, Person } from '../api/auth.ts';
-import { elapsedSince } from '../format.ts';
+import { PROVIDER_KEY, PROVIDERS } from '../api/types.ts';
+import { elapsedSince, PROVIDER_LABEL } from '../format.ts';
 import { Problem } from './ui.tsx';
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -50,9 +51,10 @@ export function TeamView({ auth, teamId, now, refreshMs }: { auth: AuthApi; team
                   {p.me && !p.shares && '. You share nothing here: only you see this.'}
                 </p>
                 <p className="text-body">
-                  {(p.claude_code ?? 0) + (p.codex ?? 0) === 0
-                    ? 'No open agent sessions'
-                    : [(p.claude_code ?? 0) > 0 ? `Claude Code: ${plural(p.claude_code ?? 0, 'session')}` : '', (p.codex ?? 0) > 0 ? `Codex: ${plural(p.codex ?? 0, 'session')}` : ''].filter(Boolean).join(' · ')}
+                  {PROVIDERS.map((provider) => [provider, p[PROVIDER_KEY[provider]] ?? 0] as const)
+                    .filter(([, n]) => n > 0)
+                    .map(([provider, n]) => `${PROVIDER_LABEL[provider]}: ${plural(n, 'session')}`)
+                    .join(' · ') || 'No open agent sessions'}
                 </p>
                 {((p.working ?? 0) > 0 || (p.needs_attention ?? 0) > 0) && (
                   <p className="flex gap-2 text-meta">

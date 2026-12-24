@@ -6,7 +6,7 @@
  * Elapsed or active time is not work done, and a quiet session is not called stuck: only "no event for N minutes".
  */
 
-import type { Provider } from './event.js';
+import { isToolRun, type Provider } from './event.js';
 import type { TimelineEvent } from './personal-store.js';
 
 export interface SessionActivity {
@@ -74,7 +74,7 @@ export function analyzeSession(input: ActivityInput, idleMs: number, now: number
       if (gap <= idleMs) active += gap;
       else periods += 1;
     }
-    if (e.type === 'tool_use_start') tools[e.activity ?? 'other'] = (tools[e.activity ?? 'other'] ?? 0) + 1;
+    if (isToolRun(input.provider, e.type)) tools[e.activity ?? 'other'] = (tools[e.activity ?? 'other'] ?? 0) + 1;
     if (e.type === 'tool_use_failure') {
       toolFailures += 1;
       run += 1;

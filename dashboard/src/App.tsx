@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 
-import type { Provider, SessionStatus, SessionView, StatusApi } from './api/types.ts';
+import { PROVIDERS, type Provider, type SessionStatus, type SessionView, type StatusApi } from './api/types.ts';
 import { Filters, refSearch } from './components/Filters.tsx';
 import { FailureNotice, Notice } from './components/Notice.tsx';
 import { Overview } from './components/Overview.tsx';
@@ -113,7 +113,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
               {view === 'live' && (
                 <>
                   <div role="group" aria-label="Live filters" className="flex flex-wrap items-center gap-2">
-                    <SelectField label="Provider" value={liveProvider} options={(['claude-code', 'codex'] as const).map((p) => [p, PROVIDER_LABEL[p]])} onChange={(v) => setLiveProvider(v as Provider | undefined)} all="All" />
+                    <SelectField label="Provider" value={liveProvider} options={PROVIDERS.map((p) => [p, PROVIDER_LABEL[p]])} onChange={(v) => setLiveProvider(v as Provider | undefined)} all="All" />
                     <LiveSelect label="Device" value={liveDevice} options={choices(loaded, (s) => s.device)} onChange={setLiveDevice} all="All" />
                     <LiveSelect label="Person" value={livePerson} options={choices(loaded, (s) => s.owner)} onChange={setLivePerson} all="All" />
                     <LiveSelect label="Project" value={liveProject} options={choices(loaded, (s) => s.repository)} onChange={setLiveProject} all="All" />

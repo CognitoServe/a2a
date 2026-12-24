@@ -397,14 +397,20 @@ export function buildApp(options: AppOptions): FastifyInstance {
       await recordContact(options.pool, writeTeam(request), reporterId, []);
       if (counts !== undefined) {
         await withTeams(options.pool, [writeTeam(request)], (client) =>
-          client.query('UPDATE reporters SET claude_code_processes = $3, codex_processes = $4, processes_at = now() WHERE team_id = $1 AND reporter_id = $2', [writeTeam(request), reporterId, counts.claude_code, counts.codex]),
+          client.query('UPDATE reporters SET claude_code_processes = $3, codex_processes = $4, antigravity_processes = $5, processes_at = now() WHERE team_id = $1 AND reporter_id = $2', [
+            writeTeam(request),
+            reporterId,
+            counts.claude_code,
+            counts.codex,
+            counts.antigravity,
+          ]),
         );
       }
       if (integrations !== undefined) {
         await withTeams(options.pool, [writeTeam(request)], (client) =>
           client.query(
-            'UPDATE reporters SET claude_code_hooks = $3, codex_hooks = $4, claude_code_version = $5, codex_version = $6, integrations_at = now() WHERE team_id = $1 AND reporter_id = $2',
-            [writeTeam(request), reporterId, integrations.claude_code.hooks, integrations.codex.hooks, integrations.claude_code.version, integrations.codex.version],
+            'UPDATE reporters SET claude_code_hooks = $3, codex_hooks = $4, claude_code_version = $5, codex_version = $6, antigravity_hooks = $7, antigravity_version = $8, integrations_at = now() WHERE team_id = $1 AND reporter_id = $2',
+            [writeTeam(request), reporterId, integrations.claude_code.hooks, integrations.codex.hooks, integrations.claude_code.version, integrations.codex.version, integrations.antigravity?.hooks ?? null, integrations.antigravity?.version ?? null],
           ),
         );
       }
@@ -513,10 +519,11 @@ export function buildApp(options: AppOptions): FastifyInstance {
              WHERE s.team_id = r.team_id AND s.reporter_id = r.reporter_id AND i.provider = '${provider}' AND i.status <> 'ended')`;
         const rows = await client.query(
           `SELECT r.reporter_id::text AS reporter_id, c.label AS device, ${ISO_UTC('r.last_seen_at')} AS last_seen_at,
-             r.claude_code_processes, r.codex_processes, ${ISO_UTC('r.processes_at')} AS processes_at,
-             ${live('claude-code')} AS claude_code_monitored, ${live('codex')} AS codex_monitored,
-             r.claude_code_hooks, r.codex_hooks, r.claude_code_version, r.codex_version, ${ISO_UTC('r.integrations_at')} AS integrations_at,
-             ${ISO_UTC(lastEvent('claude-code'))} AS claude_code_last_event_at, ${ISO_UTC(lastEvent('codex'))} AS codex_last_event_at
+             r.claude_code_processes, r.codex_processes, r.antigravity_processes, ${ISO_UTC('r.processes_at')} AS processes_at,
+             ${live('claude-code')} AS claude_code_monitored, ${live('codex')} AS codex_monitored, ${live('antigravity')} AS antigravity_monitored,
+             r.claude_code_hooks, r.codex_hooks, r.antigravity_hooks, r.claude_code_version, r.codex_version, r.antigravity_version, ${ISO_UTC('r.integrations_at')} AS integrations_at,
+             ${ISO_UTC(lastEvent('claude-code'))} AS claude_code_last_event_at, ${ISO_UTC(lastEvent('codex'))} AS codex_last_event_at,
+             ${ISO_UTC(lastEvent('antigravity'))} AS antigravity_last_event_at
            FROM reporters r LEFT JOIN reporter_credentials c ON c.team_id = r.team_id AND c.reporter_id = r.reporter_id
            WHERE r.team_id = ANY($1::uuid[]) AND ($2::uuid IS NULL OR c.user_id = $2::uuid) AND (c.revoked_at IS NULL)
            ORDER BY r.last_seen_at DESC LIMIT 50`,
@@ -558,6 +565,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
             last_seen_at: m.last_seen_at,
             claude_code: count((s) => s.provider === 'claude-code'),
             codex: count((s) => s.provider === 'codex'),
+            antigravity: count((s) => s.provider === 'antigravity'),
             working: count((s) => s.status === 'working'),
             needs_attention: count((s) => ['needs_approval', 'failed'].includes(s.status)),
           };
@@ -612,13 +620,24 @@ function sameEvent(a: NormalizedEvent, b: NormalizedEvent): boolean {
 
 const isReporterId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(value);
 
-/** `{ claude_code, codex }`, each an integer from 0 to 64; anything else is undefined. */
 const AGENT_VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/;
 
-/** A heartbeat's `integrations`, exactly `{ claude_code: { hooks, version }, codex: { hooks, version } }`. */
-function integrationValues(value: unknown): { claude_code: { hooks: string; version: string | null }; codex: { hooks: string; version: string | null } } | undefined {
-  if (!isPlainObject(value) || Object.keys(value).length !== 2) return undefined;
-  const agent = (entry: unknown, hooks: readonly string[]) =>
+interface AgentReport {
+  readonly hooks: string;
+  readonly version: string | null;
+}
+
+/** Whether `value` names exactly the agents a reporter knows: Claude Code and Codex, and Antigravity since D-073. */
+function agentKeys(value: unknown): value is Record<string, unknown> {
+  if (!isPlainObject(value)) return false;
+  const keys = Object.keys(value).length;
+  return 'claude_code' in value && 'codex' in value && (keys === 2 || (keys === 3 && 'antigravity' in value));
+}
+
+/** A heartbeat's `integrations`: `{ hooks, version }` for each agent; `antigravity` is missing from older reporters. */
+function integrationValues(value: unknown): { claude_code: AgentReport; codex: AgentReport; antigravity?: AgentReport } | undefined {
+  if (!agentKeys(value)) return undefined;
+  const agent = (entry: unknown, hooks: readonly string[]): AgentReport | undefined =>
     isPlainObject(entry) &&
     Object.keys(entry).length === 2 &&
     typeof entry['hooks'] === 'string' &&
@@ -628,13 +647,18 @@ function integrationValues(value: unknown): { claude_code: { hooks: string; vers
       : undefined;
   const claude = agent(value['claude_code'], ['installed', 'none']);
   const codex = agent(value['codex'], ['installed', 'managed', 'none']);
-  return claude === undefined || codex === undefined ? undefined : { claude_code: claude, codex };
+  const antigravity = agent(value['antigravity'], ['installed', 'none']);
+  if (claude === undefined || codex === undefined || (value['antigravity'] !== undefined && antigravity === undefined)) return undefined;
+  return { claude_code: claude, codex, ...(antigravity === undefined ? {} : { antigravity }) };
 }
 
-function processCounts(value: unknown): { claude_code: number; codex: number } | undefined {
-  if (!isPlainObject(value) || Object.keys(value).length !== 2) return undefined;
-  const count = (n: unknown) => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 64;
-  return count(value['claude_code']) && count(value['codex']) ? { claude_code: value['claude_code'] as number, codex: value['codex'] as number } : undefined;
+/** A heartbeat's `processes`: an integer from 0 to 64 for each agent; `antigravity` is null from older reporters. */
+function processCounts(value: unknown): { claude_code: number; codex: number; antigravity: number | null } | undefined {
+  if (!agentKeys(value)) return undefined;
+  const count = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 64;
+  const { claude_code, codex, antigravity } = value;
+  if (!count(claude_code) || !count(codex) || (antigravity !== undefined && !count(antigravity))) return undefined;
+  return { claude_code, codex, antigravity: antigravity ?? null };
 }
 
 const ISO_UTC = (column: string) => `CASE WHEN ${column} IS NULL THEN NULL ELSE to_char(${column} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END`;

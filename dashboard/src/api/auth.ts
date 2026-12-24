@@ -59,6 +59,7 @@ export interface Person {
   readonly last_seen_at?: string | null;
   readonly claude_code?: number;
   readonly codex?: number;
+  readonly antigravity?: number;
   readonly working?: number;
   readonly needs_attention?: number;
 }

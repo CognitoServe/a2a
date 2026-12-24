@@ -9,6 +9,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { antigravityConfigDir, antigravityVersion } from './antigravity-app.js';
 import { managedProgramDir } from './codex-managed.js';
 import { claudeConfigDir, codexConfigDir, codexManagedDir, describeFile, hookSet, targetFile } from './hook-install.js';
 
@@ -17,16 +18,18 @@ export type HookState = 'installed' | 'managed' | 'none';
 export interface Integrations {
   readonly claude_code: { readonly hooks: 'installed' | 'none'; readonly version: string | null };
   readonly codex: { readonly hooks: HookState; readonly version: string | null };
+  readonly antigravity: { readonly hooks: 'installed' | 'none'; readonly version: string | null };
 }
 
 const HOOK = fileURLToPath(new URL('./hook.js', import.meta.url));
 const VERSION = /^\d{1,4}\.\d{1,4}\.\d{1,6}$/;
 
 /** Hook installation for this reporter's data folder, read from the agents' settings files. Never throws. */
-export function hookStates(root: string, env: NodeJS.ProcessEnv = process.env): { claude_code: 'installed' | 'none'; codex: HookState } {
+export function hookStates(root: string, env: NodeJS.ProcessEnv = process.env): { claude_code: 'installed' | 'none'; codex: HookState; antigravity: 'installed' | 'none' } {
   const installed = (file: string, set: ReturnType<typeof hookSet>) => {
     try {
-      return describeFile(file, set).startsWith('installed');
+      const state = describeFile(file, set);
+      return state.startsWith('installed') && !state.includes('turned off');
     } catch {
       return false;
     }
@@ -34,7 +37,8 @@ export function hookStates(root: string, env: NodeJS.ProcessEnv = process.env): 
   const claude = installed(targetFile({ kind: 'user' }, claudeConfigDir(env), 'claude-code'), hookSet('claude-code', root, HOOK));
   const managed = installed(targetFile({ kind: 'managed' }, codexManagedDir(env), 'codex'), hookSet('codex', undefined, join(managedProgramDir(env), 'dist', 'src', 'hook.js')));
   const codex = managed ? 'managed' : installed(targetFile({ kind: 'user' }, codexConfigDir(env), 'codex'), hookSet('codex', root, HOOK)) ? 'installed' : 'none';
-  return { claude_code: claude ? 'installed' : 'none', codex };
+  const antigravity = installed(targetFile({ kind: 'user' }, antigravityConfigDir(env), 'antigravity'), hookSet('antigravity', root, HOOK));
+  return { claude_code: claude ? 'installed' : 'none', codex, antigravity: antigravity ? 'installed' : 'none' };
 }
 
 /** `<cli> --version` without blocking (the reporter serves hooks meanwhile); `null` if not found. Never rejects. */
@@ -65,11 +69,12 @@ export function cliVersion(command: 'claude' | 'codex'): Promise<string | null> 
  * check has finished, so the dashboard never reads a missing version as a missing agent.
  */
 export function createIntegrationWatch(root: string): { latest(): Integrations | undefined; stop(): void } {
-  const versions: { claude_code: string | null; codex: string | null } = { claude_code: null, codex: null };
+  const versions: { claude_code: string | null; codex: string | null; antigravity: string | null } = { claude_code: null, codex: null, antigravity: null };
   let checked = false;
   const refresh = async () => {
     versions.claude_code = await cliVersion('claude');
     versions.codex = await cliVersion('codex');
+    versions.antigravity = await antigravityVersion();
     checked = true;
   };
   void refresh();
@@ -79,7 +84,7 @@ export function createIntegrationWatch(root: string): { latest(): Integrations |
     latest() {
       if (!checked) return undefined;
       const hooks = hookStates(root);
-      return { claude_code: { hooks: hooks.claude_code, version: versions.claude_code }, codex: { hooks: hooks.codex, version: versions.codex } };
+      return { claude_code: { hooks: hooks.claude_code, version: versions.claude_code }, codex: { hooks: hooks.codex, version: versions.codex }, antigravity: { hooks: hooks.antigravity, version: versions.antigravity } };
     },
     stop: () => clearInterval(timer),
   };

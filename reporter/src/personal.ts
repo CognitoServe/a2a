@@ -8,7 +8,7 @@ import { randomBytes } from 'node:crypto';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
-import type { Provider } from './event.js';
+import { PROVIDERS, type Provider } from './event.js';
 import type { StorageProtection } from './key-store-windows.js';
 import { loadOrCreatePersonalKey, type KeyProtector } from './personal-key.js';
 import { HISTORY_FILE_NAME, isRecording, PERSONAL_DIRECTORY_NAME, PERSONAL_KEY_FILE_NAME, readPersonalSettings, serializeSettings, SETTINGS_FILE_NAME, VIEWER_FILE_NAME } from './personal-settings.js';
@@ -50,7 +50,7 @@ export interface PersonalController {
   status(): PersonalStatus;
   content(input: ContentInput): 'stored' | 'duplicate' | 'off' | 'failed';
   /** A stored Level 1 event of a session, for its conversation's timeline (D-057); only while recording. */
-  event(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string }): void;
+  event(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; model?: string }): void;
   /** Deletes every conversation (store open) or the history and its key (store closed). */
   deleteAll(): boolean;
   close(): Promise<void>;
@@ -142,7 +142,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     const withArrivals = () => {
       const last = options.lastEvents?.() ?? {};
       const iso = (at: number | undefined) => (at === undefined ? null : new Date(at).toISOString());
-      return { ...status(), last_event_at: { 'claude-code': iso(last['claude-code']), codex: iso(last.codex) }, dashboard_url: options.dashboardUrl?.() ?? null };
+      return { ...status(), last_event_at: Object.fromEntries(PROVIDERS.map((provider) => [provider, iso(last[provider])])), dashboard_url: options.dashboardUrl?.() ?? null };
     };
     viewer = await startViewer(
       () => store,

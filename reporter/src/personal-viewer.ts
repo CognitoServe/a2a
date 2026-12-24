@@ -17,6 +17,7 @@
 import { timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
+import { isProvider } from './event.js';
 import type { PersonalStore } from './personal-store.js';
 import { activityReport } from './personal-activity.js';
 import { deriveStatus, summarizeConversation, type SessionSummary } from './personal-summary.js';
@@ -164,7 +165,7 @@ export async function startViewer(
       const now = Date.now();
       const found = history.find({
         q: (p.get('q') ?? '').slice(0, 500),
-        ...(provider === 'claude-code' || provider === 'codex' ? { provider } : {}),
+        ...(isProvider(provider) ? { provider } : {}),
         ...(p.get('project') !== null ? { project: (p.get('project') as string).slice(0, 100) } : {}),
         ...(day(p.get('from')) !== undefined ? { from: day(p.get('from')) as string } : {}),
         ...(to !== undefined ? { to: new Date(Date.parse(to) + 86_400_000).toISOString() } : {}),

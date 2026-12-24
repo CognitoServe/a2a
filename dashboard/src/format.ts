@@ -40,7 +40,7 @@ export const STATUS_TONE: Readonly<Record<SessionStatus, { readonly text: string
   ended: { text: 'text-ended', chip: 'font-medium text-ended', lit: 'var(--color-ended)' },
 };
 
-export const PROVIDER_LABEL: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };
+export const PROVIDER_LABEL: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 
 export const EVENT_LABEL: Readonly<Record<EventType, string>> = {
   session_start: 'Session opened',
