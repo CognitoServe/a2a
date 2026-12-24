@@ -7,10 +7,10 @@ owner's server, app, data or agent settings. States: **done**, **in progress**, 
 |---|---|
 | 1 Antigravity integration | done, except a live session (blocked, below) |
 | 2 Daily developer workspace | done; the tray menu itself was not looked at in an installed app |
-| 3 Project intelligence | not started |
-| 4 GitHub integration | not started |
-| 5 Personal knowledge library | not started |
-| 6 Resource and performance intelligence | not started |
+| 3 Project intelligence | done |
+| 4 GitHub integration | done; a private repository with a real token was not tested (needs the owner's token) |
+| 5 Personal knowledge library | done |
+| 6 Resource and performance intelligence | done |
 | 7 Team collaboration | not started |
 | 8 External integrations | not started |
 | 9 Design consistency | not started |
@@ -72,3 +72,54 @@ Automated: reporter 660/660, server 424/424 (3 failures of the first run were WE
 | Desktop shell compiles; tray texts (1 Rust test) | pass |
 
 `reporter/test/live/viewer-preview.ts` serves the viewer with invented data for this kind of check.
+
+Automated, whole reporter suite for this block: 713/713.
+
+## Block 3: projects
+
+| Check | Result |
+|---|---|
+| A folder name is refused without the explicit agreement, for relative, network and missing folders, and with slashes | pass |
+| Overlap: same project and time yes; other project, other branch, or hours apart no; always worded as potential | pass |
+| Report without names has no session title or agent text; day and week limits; one project | pass |
+| Project list, one project, folders and report dialog seen in the browser | pass |
+
+## Block 4: GitHub
+
+| Check | Result |
+|---|---|
+| Classic tokens, other text and header injection refused before any request | pass |
+| Token absent from every answer and unreadable in the database file | pass |
+| Only GET, only `api.github.com`, no redirect followed, one request function in the source | pass |
+| Items with foreign links or missing fields are dropped; e-mail addresses and commit bodies are never kept | pass |
+| No permission, not found, hourly limit, offline: each told apart; known data stays | pass |
+| Associations: branch, number and time rules; confirmed only by the person; dismissed ones do not return | pass |
+| Live, without an account, against GitHub's sample repository (EXP-4.55) | pass |
+| **Private repository with a real token** | **not tested**: needs a token of the owner |
+
+Blocks 3 and 4 together, whole reporter suite: 721/721.
+
+## Block 5: library
+
+| Check | Result |
+|---|---|
+| Save, change, bookmark, filter, search, delete; limits and wrong input explained | pass |
+| Title, text, tags and project unreadable in the database file | pass |
+| Export and import again adds nothing twice; broken items counted, not stored | pass |
+| Stays when all history is deleted in the viewer | pass |
+| Every changing route refuses another origin | pass |
+
+## Block 6: resources
+
+| Check | Result |
+|---|---|
+| Unreported numbers stay unknown in comparisons, budgets and trends | pass |
+| Averages use measured sessions only; Antigravity's models are listed without tokens | pass |
+| Budget at 80% and reached: one alert each per period; unmeasurable budgets refused with the reason | pass |
+| Recurring failures need three in two sessions | pass |
+| Report compares with the period before and names models | pass |
+| Compare, budgets, failures and replay seen in the browser | pass |
+
+Blocks 3 to 6 together, whole reporter suite in five parallel parts: 727 passed, 1 failed. The failure was the timing
+test "serves no request before protection is verified (F2)" (a connection closed after 10.8 s, limit 9 s) while server
+builds ran beside it; alone it passed twice. It has failed under load before (EXP-4.46), so it is recorded as load, not as fixed.

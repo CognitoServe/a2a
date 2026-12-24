@@ -10,6 +10,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import type { Provider } from '../../src/event.js';
+import type { GithubGet } from '../../src/github.js';
+import { saveBudgets } from '../../src/personal-insights.js';
+import type { FolderLabel } from '../../src/labels.js';
 import { DEFAULT_SETTINGS, parseNotifySettings, type NotifySettings } from '../../src/notify.js';
 import { openPersonalStore } from '../../src/personal-store.js';
 import { startViewer } from '../../src/personal-viewer.js';
@@ -98,6 +101,32 @@ const history = mode === 'empty' ? [] : [
   { at: agoIso(30), kind: 'finished', basis: 'observed', provider: 'antigravity', session_ref: '3'.padStart(64, '0'), title: 'Antigravity · Handbook: finished its turn', body: '', outcome: 'shown' },
   { at: agoIso(3), kind: 'approval', basis: 'observed', provider: 'claude-code', session_ref: '4'.padStart(64, '0'), title: 'Claude Code · Web shop: waiting for your approval', body: '', outcome: 'shown' },
 ];
+saveBudgets(store, [
+  { measure: 'tokens', period: 'week', limit: 12_000_000, provider: 'claude-code' },
+  { measure: 'prompts', period: 'day', limit: 14 },
+  { measure: 'cost', period: 'month', limit: 40, provider: 'claude-code' },
+  { measure: 'tokens', period: 'month', limit: 60_000_000 },
+]);
+if (store.library.list().total === 0) {
+  const source = { session_ref: store.conversations(1)[0]?.session_ref ?? '', seq: 1 };
+  for (const item of [
+    { kind: 'finding', title: 'The nightly export asks for order lines twice', body: 'The export loads **orders**, then every order loads its lines again. One joined query is enough.\n\n- before: 41 s\n- after: 6 s', tags: ['postgres', 'performance'], project: 'Mail service', source },
+    { kind: 'prompt', title: 'Review a change for mistakes only', body: 'Review this change. List only mistakes that would break behaviour, each with the input that shows it. No style remarks.', tags: ['review'], bookmarked: true },
+    { kind: 'snippet', title: 'Sum money in cents', body: 'const total = lines.reduce((sum, line) => sum + Math.round(line.price * 100) * line.count, 0);\nreturn total / 100;', tags: ['typescript', 'money'], project: 'Web shop', bookmarked: true, source },
+    { kind: 'solution', title: 'Archived orders are missing from search', body: 'The list used the `active` index. Add `archived` to the filter and to its test.', tags: ['search'], project: 'Web shop' },
+  ]) store.library.save(item);
+}
+/** Invented GitHub answers; nothing is requested. */
+const github: GithubGet = async (path) => {
+  const url = (p: string) => `https://github.com/example/web-shop/${p}`;
+  const times = (minutes: number) => ({ created_at: agoIso(minutes + 300), updated_at: agoIso(minutes) });
+  if (path.includes('/issues')) return { status: 200, body: [{ number: 41, title: 'Basket total is one cent off for three items', state: 'open', user: { login: 'kim' }, html_url: url('issues/41'), ...times(190) }, { number: 38, title: 'Archived orders cannot be found', state: 'closed', user: { login: 'lee' }, html_url: url('issues/38'), ...times(2900) }] };
+  if (path.includes('/pulls')) return { status: 200, body: [{ number: 42, title: 'Sum the basket in cents', state: 'open', head: { ref: 'fix/basket-rounding', sha: 'c'.repeat(40) }, user: { login: 'sam' }, html_url: url('pull/42'), ...times(35) }, { number: 40, title: 'Filter for archived orders', state: 'closed', merged_at: agoIso(2800), head: { ref: 'feature/archive', sha: 'd'.repeat(40) }, user: { login: 'sam' }, html_url: url('pull/40'), ...times(2800) }] };
+  if (path.includes('/commits')) return { status: 200, body: [{ sha: '4be1c0de'.repeat(5), html_url: url('commit/4be1'), author: { login: 'sam' }, commit: { message: 'Round once, at the end', committer: { date: agoIso(1330) } } }] };
+  if (path.includes('/actions')) return { status: 200, body: { workflow_runs: [{ id: 9, name: 'Tests', status: 'in_progress', conclusion: null, head_branch: 'fix/basket-rounding', html_url: url('actions/runs/9'), actor: { login: 'sam' }, ...times(3) }, { id: 8, name: 'Tests', status: 'completed', conclusion: 'failure', head_branch: 'feature/archive', html_url: url('actions/runs/8'), actor: { login: 'sam' }, ...times(2950) }] } };
+  return { status: 200, body: path.startsWith('/user/repos') ? [{ full_name: 'example/web-shop' }] : { login: 'sam' } };
+};
+let folders: FolderLabel[] = [{ folder: 'C:\\code\\shop', repository: 'Web shop', branch: true }, { folder: 'C:\\code\\handbook', repository: 'Handbook', branch: false }];
 let settings: NotifySettings = DEFAULT_SETTINGS;
 const viewer = await startViewer(
   () => store,
@@ -106,6 +135,7 @@ const viewer = await startViewer(
   () => true,
   Number(port),
   { read: () => settings, save: (value) => { const next = parseNotifySettings(value); if (next === undefined) return false; settings = next; return true; }, history: () => history },
+  { labels: { list: () => folders, change: (folder, to) => { folders = [...folders.filter((f) => f.folder !== folder), ...(to === null ? [] : [{ folder, ...to }])]; }, shared: () => true }, github },
 );
 if (viewer === undefined) throw new Error('viewer');
 process.stdout.write(`${viewer.link}\n`);

@@ -22,13 +22,13 @@ import type { PersonalStore } from './personal-store.js';
 import { activityReport } from './personal-activity.js';
 import { deriveStatus, summarizeConversation, type SessionSummary } from './personal-summary.js';
 import { VIEWER_ASSETS, viewerScript } from './personal-viewer-assets.js';
-import { answerWorkspace, SEEN, type Answer, type WorkspaceRequest } from './workspace.js';
+import { answerWorkspace, SEEN, type Answer, type ViewerAccess, type WorkspaceRequest } from './workspace.js';
 
 const SESSION_REF = /^[0-9a-f]{64}$/;
 /** The viewer's preferred port (the dashboard links here); another free port is used when it is taken. */
 export const VIEWER_PORT = 8796;
 /** First path parts answered by `workspace.ts`. */
-const WORKSPACE = new Set(['today', 'recovery', 'unread', 'seen', 'everything', 'projects', 'project', 'report']);
+const WORKSPACE = new Set(['today', 'recovery', 'unread', 'seen', 'everything', 'projects', 'project', 'report', 'folders', 'compare', 'patterns', 'budgets', 'library', 'github', 'github-repos', 'github-token', 'github-read', 'github-link']);
 const BODY_BYTES = 256 * 1024;
 const IMPORT_BYTES = 32 * 1024 * 1024;
 const integer = (value: string | null, min: number, max: number): number | undefined => {
@@ -90,6 +90,7 @@ export async function startViewer(
   setPaused: (paused: boolean) => boolean,
   port = VIEWER_PORT,
   notifications?: NotificationAccess,
+  access: ViewerAccess = {},
 ): Promise<Viewer | undefined> {
   const expected = Buffer.from(`Bearer ${token}`);
   let origin = '';
@@ -267,7 +268,7 @@ export async function startViewer(
       const reply = async (body: unknown) => {
         const current = store(); // The body may have arrived after history was closed.
         if (current === undefined) return send(response, 503, { error: 'personal_history_off' });
-        const answer = await answerWorkspace({ history: current, summaryOf: (one) => summaryOf(current, one), notifications }, { ...ask, body });
+        const answer = await answerWorkspace({ ...access, history: current, summaryOf: (one) => summaryOf(current, one), notifications }, { ...ask, body });
         sendAnswer(response, answer ?? { status: 404, body: { error: 'not_found' } });
       };
       const failed = () => send(response, 500, { error: 'internal_error' });

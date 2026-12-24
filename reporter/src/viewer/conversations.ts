@@ -2,6 +2,10 @@
 
 import { $, ago, api, brief, button, clock, copyButton, dialog, download, el, fail, fmt, json, markdown, Missing, NAME, span, STATE, tokText, usd, view, when } from './dom.js';
 
+import { githubItems } from './github.js';
+import { saveButton } from './library.js';
+import { openReplay } from './replay.js';
+
 export async function status() {
   const s = await api('/api/status');
   if (typeof s.dashboard_url === 'string' && (s.dashboard_url.startsWith('https://') || s.dashboard_url.startsWith('http://'))) { const d = $('dash'); d.href = s.dashboard_url; d.hidden = false; }
@@ -82,10 +86,12 @@ function eventList(events) {
   }
   return ol;
 }
-function turnView(t, isLast, ended, events, ts) {
+function turnView(t, isLast, ended, events, ts, conversation) {
+  const save = (kind: string, text: string, part: Node) => saveButton(kind, text, part, { session_ref: conversation.session_ref, seq: t.seq }, conversation.project);
   const box = el('article', 'turn'); box.id = 'turn-' + t.seq; box.append(turnStrip(ts, t.model));
   const p = el('div', 'part'); const pl = el('div', 'label'); pl.append(el('span', 'you', 'You wrote'), el('span', null, when(t.prompt_at)));
   p.append(pl, t.prompt === null ? el('p', 'muted', 'No prompt recorded for this turn. It may have started without a typed prompt (for example after a background task), or its prompt was not observed.') : el('div', 'prompt', t.prompt));
+  if (t.prompt !== null) pl.append(save('prompt', t.prompt, p));
   if (t.prompt_truncated) p.append(el('div', 'cut', 'Cut at 256 KB.'));
   const r = el('div', 'part'); const rl = el('div', 'label'); rl.append(el('span', 'agent', "Agent's final message"), el('span', null, when(t.response_at)));
   r.append(rl);
@@ -93,7 +99,7 @@ function turnView(t, isLast, ended, events, ts) {
     const raw = el('button', null, 'Show as text'); raw.type = 'button'; let plain = false;
     const body = el('div'); body.append(markdown(t.response));
     raw.onclick = () => { plain = !plain; raw.textContent = plain ? 'Show formatted' : 'Show as text'; body.replaceChildren(plain ? el('pre', null, t.response) : markdown(t.response)); };
-    rl.append(raw); r.append(body);
+    rl.append(raw, save('solution', t.response, body)); r.append(body);
     if (t.response_truncated) r.append(el('div', 'cut', 'Cut at 256 KB.'));
   } else if (t.response_status === 'unavailable') r.append(el('p', 'state', 'The turn ended. Antigravity does not give its replies to A2A; read this one in Antigravity.'));
   else if (t.response_status === 'none') r.append(el('p', 'state', 'The agent reported no final message for this turn.'));
@@ -115,7 +121,7 @@ async function open(ref: string, before?: number) {
   const d = $('detail');
   if (!before) {
     view('convos');
-    selected = ref; mark(); current = { ref, turns: [], timeline: [], ended: page.ended };
+    selected = ref; mark(); current = { ref, conversation: page.conversation, turns: [], timeline: [], ended: page.ended };
     d.replaceChildren();
     const c = page.conversation;
     const bar = el('div', 'bar');
@@ -127,7 +133,7 @@ async function open(ref: string, before?: number) {
     ren.onclick = () => { const v = prompt('Name for this session (only on this computer):', c.title || ''); if (v !== null && v.trim()) save('name', v.trim().slice(0, 80)); };
     const proj = el('button', null, c.project ? 'Edit project' : 'Set project'); proj.type = 'button';
     proj.onclick = () => { const v = prompt('Project label for this session (only on this computer; empty to clear):', c.project_source === 'custom' ? c.project : ''); if (v !== null) save('project', v.trim() ? v.trim().slice(0, 60) : null); };
-    const extra: Node[] = [button('Pick up again', () => resume(ref))];
+    const extra: Node[] = [button('Pick up again', () => resume(ref)), button('Replay', () => openReplay(c.title || 'Untitled', current.turns, current.timeline, EVENT))];
     const star = el('button', null, c.bookmarked ? '★ Bookmarked' : '☆ Bookmark'); star.type = 'button'; star.setAttribute('aria-pressed', String(c.bookmarked));
     star.onclick = async () => { await api('/api/conversations/' + ref + '/bookmark', { method: 'PUT', body: JSON.stringify({ value: !c.bookmarked }) }).catch(fail); c.bookmarked = !c.bookmarked; star.textContent = c.bookmarked ? '★ Bookmarked' : '☆ Bookmark'; star.setAttribute('aria-pressed', String(c.bookmarked)); };
     extra.push(star);
@@ -139,7 +145,10 @@ async function open(ref: string, before?: number) {
     if (page.timeline_capped) meta.append(el('span', 'warn', 'Activity list full: later events not kept'));
     const summary = await api('/api/conversations/' + ref + '/summary').catch(() => null);
     current.summary = summary; current.bySeq = new Map((summary ? summary.turns : []).map((x) => [x.seq, x]));
-    d.append(bar, origin, meta, summary ? taskPanel(summary) : el('div'), el('div', null), el('div', null));
+    const task = summary ? taskPanel(summary) : el('div');
+    const gh = await api('/api/github?session=' + ref).catch(() => null);
+    if (gh && gh.items.length) task.append(el('h2', null, 'On GitHub'), githubItems(gh, () => open(ref)));
+    d.append(bar, origin, meta, task, el('div', null), el('div', null));
   }
   current.turns = page.turns.concat(current.turns); current.has_earlier = page.has_earlier;
   current.timeline = page.timeline.concat(current.timeline.filter((e) => !page.timeline.some((p) => p.at === e.at && p.type === e.type)));
@@ -150,7 +159,7 @@ async function open(ref: string, before?: number) {
   const lead = current.turns.length && !page.has_earlier ? current.timeline.filter((e) => e.at < startOf(current.turns[0])) : [];
   if (lead.length) { const pre = el('details'); pre.append(el('summary', null, 'Before the first turn: ' + lead.length + (lead.length === 1 ? ' event' : ' events')), eventList(lead)); turnsBox.append(pre); }
   if (!current.turns.length) turnsBox.append(el('p', 'muted', 'No prompt or final message was recorded for this session. Activity observed:'), eventList(current.timeline));
-  current.turns.forEach((t, i) => turnsBox.append(turnView(t, i === current.turns.length - 1, current.ended, timelineFor(t, current.turns[i + 1], current.timeline), current.bySeq.get(t.seq))));
+  current.turns.forEach((t, i) => turnsBox.append(turnView(t, i === current.turns.length - 1, current.ended, timelineFor(t, current.turns[i + 1], current.timeline), current.bySeq.get(t.seq), current.conversation)));
   if (!before && turnsBox.lastElementChild) turnsBox.lastElementChild.scrollIntoView({ block: 'end' });
 }
 let timer: ReturnType<typeof setTimeout>;

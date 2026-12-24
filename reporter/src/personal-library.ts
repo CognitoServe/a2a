@@ -83,14 +83,14 @@ export function createLibrary({ q, transaction, seal, open }: StoreAccess): Libr
   const toItem = (row: Row): LibraryItem | undefined => {
     const text = open(row['item'], `library|${row['id'] as string}`);
     if (text === undefined) return undefined;
-    const { title, body, tags } = JSON.parse(text) as { title: string; body: string; tags: string[] };
+    const { title, body, tags, project } = JSON.parse(text) as { title: string; body: string; tags: string[]; project: string | null };
     return {
       id: row['id'] as string,
       kind: row['kind'] as LibraryKind,
       title,
       body,
       tags,
-      project: (row['project'] as string | null) ?? null,
+      project,
       bookmarked: Number(row['bookmarked']) === 1,
       source: typeof row['source_ref'] === 'string' ? { session_ref: row['source_ref'], seq: Number(row['source_seq']) } : null,
       created_at: row['created_at'] as string,
@@ -101,8 +101,8 @@ export function createLibrary({ q, transaction, seal, open }: StoreAccess): Libr
   const count = () => (q('SELECT count(*) AS n FROM library').get() as { n: number }).n;
   const write = (id: string, d: Draft, created: string, updated: string) =>
     q(
-      'INSERT INTO library (id, kind, project, item, bookmarked, source_ref, source_seq, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, project = excluded.project, item = excluded.item, bookmarked = excluded.bookmarked, updated_at = excluded.updated_at',
-    ).run(id, d.kind, d.project, seal(JSON.stringify({ title: d.title, body: d.body, tags: d.tags }), `library|${id}`), d.bookmarked ? 1 : 0, d.source?.session_ref ?? null, d.source?.seq ?? null, created, updated);
+      'INSERT INTO library (id, kind, item, bookmarked, source_ref, source_seq, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO UPDATE SET kind = excluded.kind, item = excluded.item, bookmarked = excluded.bookmarked, updated_at = excluded.updated_at',
+    ).run(id, d.kind, seal(JSON.stringify({ title: d.title, body: d.body, tags: d.tags, project: d.project }), `library|${id}`), d.bookmarked ? 1 : 0, d.source?.session_ref ?? null, d.source?.seq ?? null, created, updated);
 
   const library: Library = {
     list(filter = {}, full = false) {

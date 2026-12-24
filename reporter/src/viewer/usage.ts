@@ -2,6 +2,7 @@
 
 import { $, api, bars, button, el, fail, fmt, NAME, split, SUM_HEAD, sumCells, table, usd, view } from './dom.js';
 import { mark, openAt } from './conversations.js';
+import { tabs } from './insights.js';
 
 function fillDays(daily) {
   const byDay = new Map(daily.map((d) => [d.day, d])); const out: any[] = []; const today = new Date();
@@ -12,7 +13,7 @@ export async function usageView(projectFilter?: string) {
   mark(null); view('usage');
   const d = $('detail'); const u = await api('/api/usage'); const st = await api('/api/status');
   const box = el('div', 'usage'); d.replaceChildren(box);
-  const head = el('div', 'bar'); head.append(el('h1', null, 'Usage intelligence')); box.append(head);
+  const head = el('div', 'bar'); head.append(el('h1', null, 'Usage')); box.append(head, tabs('usage'));
   box.append(el('p', 'muted small', 'Token counts the agents themselves export (OpenTelemetry), kept only on this computer and deleted with their conversations. Input excludes cache reads and writes; Codex input is calculated as its reported input minus cached tokens.'));
   if (!u.providers.length) {
     const empty = el('div', 'task'); empty.append(el('h2', null, 'No usage recorded yet'), el('p', null, st.usage_port ? 'A2A is listening for usage on 127.0.0.1:' + st.usage_port + '. Claude Code and Codex only send it once their telemetry export points here: run "a2a usage enable" in a terminal to see the change, then add --yes to apply it.' : 'The usage receiver is not running (its port may be in use).')); box.append(empty); return;

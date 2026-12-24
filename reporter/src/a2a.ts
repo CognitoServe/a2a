@@ -43,7 +43,7 @@ import { installManagedProgram, managedProgramDir, prepareManagedHooksDir, windo
 import { changeHooks, codexManagedDir, configDirFor, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
 import { REPORTER_DIRECTORY_NAME, SECRET_FILE_NAME } from './ipc.js';
 import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME, protectionFor } from './key-store.js';
-import { isNetworkPath, LABELS_FILE_NAME, MAX_LABELS, normalizeFolder, readLabels, samePath, serializeLabels } from './labels.js';
+import { changeLabel, LABELS_FILE_NAME, readLabels, serializeLabels } from './labels.js';
 import { loadOrCreateReporterId, openReporterDirectory, readLastEvents, REPORTER_ID_FILE_NAME, writeAtomically } from './reporter.js';
 import { requestPersonal, requestStatus, requestStop } from './reporter-client.js';
 import {
@@ -545,24 +545,20 @@ function label(io: Io, root: string, words: readonly string[], flags: Flags): nu
   const [given, ...extra] = words;
   const name = flags.get('--name');
   if (given === undefined || extra.length > 0 || (name === undefined) !== flags.has('--remove') || (flags.has('--remove') && flags.has('--branch'))) throw new UsageError(USAGE);
-  const folder = normalizeFolder(resolve(given));
-  if (folder === undefined || isNetworkPath(folder)) throw new Error('the folder must be on this computer');
+  const folder = resolve(given);
   const labels = readLabels(root);
   if (labels === undefined) throw new Error(`${join(root, REPORTER_DIRECTORY_NAME, LABELS_FILE_NAME)} cannot be read; left unchanged`);
-  const others = labels.filter((l) => !samePath(l.folder, folder));
+  const next = changeLabel(labels, folder, name === undefined ? null : { repository: name, branch: flags.has('--branch') });
   const write = flags.has('--yes');
   if (name === undefined) {
-    if (others.length === labels.length) {
+    if (next.length === labels.length) {
       io.say(`${folder} has no label.`);
       return 0;
     }
-    if (write) saveLabels(root, others);
+    if (write) saveLabels(root, next);
     io.say(`${write ? 'Removed' : 'Would remove'} the label of ${folder}. Sessions that already sent it keep it until the server deletes them.`);
   } else {
-    if (!isRepositoryLabel(name)) throw new Error('a label has 1 to 40 characters, no slashes and no invisible characters');
-    if (!(statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false)) throw new Error('that folder does not exist');
-    if (others.length >= MAX_LABELS) throw new Error(`at most ${MAX_LABELS} folders can have a label`);
-    if (write) saveLabels(root, [...others, { folder, repository: name, branch: flags.has('--branch') }]);
+    if (write) saveLabels(root, next);
     io.say(`${write ? 'Labelled' : 'Would label'} ${folder} as "${name}".`);
     io.say('  Everyone who can see your sessions sees this name, from the next event on. The folder path is not sent.');
     if (flags.has('--branch')) io.say('  They also see the name of the current branch, including every branch you create later. Branch names can reveal what you work on.');
@@ -847,6 +843,7 @@ async function personal(io: Io, root: string, words: readonly string[], flags: F
     const files = [HISTORY_FILE_NAME, `${HISTORY_FILE_NAME}-journal`, PERSONAL_KEY_FILE_NAME].map((name) => join(directory, name)).filter((path) => existsSync(path));
     if (!flags.has('--yes')) {
       io.say(`Would delete all personal history on this computer for good${files.length === 0 ? ' (there is none)' : ''}.`);
+      if (files.length > 0) io.say('Your library, budgets and GitHub connection stay if personal history is on now. If it is off, or A2A is not running, they are deleted too: export the library first.');
       io.say(NOTHING_CHANGED);
       return 0;
     }

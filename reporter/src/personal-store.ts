@@ -188,6 +188,8 @@ export interface PersonalStore {
   usageReport(now?: Date): UsageReport;
   /** Usage sums per local day, session and model in [since, until): the base of project and comparison views. */
   usageRows(since: string, until?: string): readonly (UsageSums & { readonly day: string; readonly session_ref: string; readonly provider: Provider; readonly model: string | null; readonly project: string | null })[];
+  /** Models named for turns by the agent's hooks (Antigravity) since `since`, for agents that export no usage. */
+  turnModels(since: string): readonly { readonly session_ref: string; readonly provider: Provider; readonly model: string }[];
   /** The person's own name for a conversation; null resets it to the automatic title. False if unknown or invalid. */
   rename(sessionRef: string, title: string | null): boolean;
   setBookmark(sessionRef: string, on: boolean): boolean;
@@ -375,7 +377,7 @@ function migrateToV7(db: DatabaseSync): void {
       CREATE INDEX timeline_at ON timeline (at);
       CREATE TABLE vault (name TEXT PRIMARY KEY, value BLOB NOT NULL);
       CREATE TABLE library (
-        id TEXT PRIMARY KEY, kind TEXT NOT NULL, project TEXT, item BLOB NOT NULL, bookmarked INTEGER NOT NULL DEFAULT 0,
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, item BLOB NOT NULL, bookmarked INTEGER NOT NULL DEFAULT 0,
         source_ref TEXT, source_seq INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
       CREATE TABLE github_items (
         repo TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, item BLOB NOT NULL, updated_at TEXT NOT NULL,
@@ -867,6 +869,10 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
           `SELECT date(u.at, 'localtime') AS day, u.session_ref, u.provider, u.model, COALESCE(c.custom_project, c.project) AS label, ${SUM_COLUMNS} FROM usage u JOIN conversations c USING (session_ref) WHERE u.at >= ? AND u.at < ? GROUP BY day, u.session_ref, u.model ORDER BY day LIMIT 50000`,
         ).all(since, until) as Row[]
       ).map((r) => ({ day: r['day'] as string, session_ref: r['session_ref'] as string, provider: r['provider'] as Provider, model: (r['model'] as string | null) ?? null, project: (r['label'] as string | null) ?? null, ...toSums(r) }));
+    },
+
+    turnModels(since) {
+      return (q('SELECT DISTINCT t.session_ref, c.provider, t.model FROM turns t JOIN conversations c USING (session_ref) WHERE t.model IS NOT NULL AND c.last_at >= ?').all(since) as Row[]).map((r) => ({ session_ref: r['session_ref'] as string, provider: r['provider'] as Provider, model: r['model'] as string }));
     },
 
     conversations(limit = 200, offset = 0) {

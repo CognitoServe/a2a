@@ -706,6 +706,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Ten blocks; checklist, evidence and bugs: `docs/testing/workspace-expansion/README.md`. Local commits only.
 - Block 1, Antigravity (D-073, EXP-4.54): done with documented payloads; a live session is blocked on the owner's consent.
 - **Critical fix (D-074):** personal history was encrypted with a fixed zero key. The installed 0.2.1 still has this.
+- Block 2, daily workspace (D-075): Today, recovery, one search, notification centre, live tray.
+- Blocks 3 to 6 (D-076 to D-079, EXP-4.55): projects and reports, read-only GitHub, private library, comparisons, budgets and replay.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

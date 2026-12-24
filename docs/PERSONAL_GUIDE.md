@@ -37,6 +37,15 @@ editable names and project labels; search over names, prompts, replies, projects
 failures, per day, per project, per session; thresholds stated); Usage (tokens, cache, cost where the agent reports
 it); Notifications settings and history; export; deletion.
 
+### Workspace pages (D-075 to D-079)
+
+- **Today**: what needs you, what works, what finished, and your calendar. *Pick up again* gives the agent's own resume command.
+- **Projects**: each project across agents, with branches, a timeline, potential overlaps and reports. Give folders their names here.
+- **GitHub** (from Projects or Ctrl K): pull requests, issues, commits and CI of repositories you choose, read-only.
+- **Library**: what you chose to keep, with categories, tags, search, export and import.
+- **Usage**: tokens, plus *Compare*, *Budgets* and *Recurring failures*. *Replay* is in each conversation.
+- **Ctrl K** searches all of it. The bell keeps what A2A told you.
+
 ## Privacy
 
 - Stored only in `~/.a2a/personal/history.db`, encrypted (AES-256-GCM) with a key protected by Windows for your user.

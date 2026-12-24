@@ -9,7 +9,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { after, describe, it } from 'node:test';
 
 import type { Provider } from '../src/event.js';
+import { changeLabel, type FolderLabel } from '../src/labels.js';
 import { createLive, type LiveBoard } from '../src/live.js';
+import { budgetAlerts, budgetStates, compare, compareSessions, failurePatterns, saveBudgets } from '../src/personal-insights.js';
 import { openPersonalStore, type PersonalStore } from '../src/personal-store.js';
 import { dayStart, overlaps, project, projects, recovery, report, reportMarkdown, today } from '../src/personal-report.js';
 import { summarizeConversation } from '../src/personal-summary.js';
@@ -192,7 +194,7 @@ describe('the library', () => {
     assert.equal(s.library.list().total, 2, 'the library is not history');
     s.close();
     const raw = readFileSync(join(BASE, 'lib.db')).toString('latin1');
-    for (const word of ['Debounce', 'debounce', 'mistakes', 'timing']) assert.ok(!raw.includes(word), word);
+    for (const word of ['Debounce', 'debounce', 'mistakes', 'timing', 'Shop']) assert.ok(!raw.includes(word), word);
     const db = new DatabaseSync(join(BASE, 'lib.db'), { readOnly: true });
     assert.equal(db.prepare('SELECT count(*) AS n FROM library').get()?.['n'], 2);
     db.close();
@@ -248,6 +250,129 @@ describe('workspace routes', () => {
     const module = await fetch(`${origin}/viewer/app.js`);
     assert.deepEqual([module.status, module.headers.get('content-type')], [200, 'text/javascript; charset=utf-8']);
     assert.equal((await fetch(`${origin}/viewer/%2e%2e/reporter.js`)).status, 404);
+    await viewer.close();
+  });
+});
+
+describe('comparisons, failures and budgets', () => {
+  const use = (s: PersonalStore, r: string, provider: Provider, minute: number, input: number, output: number, cost: number | null, cacheRead = 0) =>
+    s.addUsage({ provider, sessionRef: r, at: at(minute), requestKey: randomBytes(8).toString('hex'), model: provider === 'codex' ? 'gpt-x' : 'claude-x', promptId: null, input, inputCalculated: false, cacheRead, cacheWrite: 0, output, reasoning: null, costUsd: cost });
+  const filled = async () => {
+    const s = await openStore();
+    session(s, ref('a'), 'claude-code', { project: 'Shop' }, [[-60, 'prompt_submit'], [-59, 'tool_use_start', 'test'], [-58, 'tool_use_failure', 'test'], [-57, 'tool_use_start', 'test'], [-56, 'tool_use_failure', 'test'], [-55, 'agent_stop'], [-50, 'prompt_submit'], [-49, 'agent_stop']], 'One');
+    session(s, ref('b'), 'claude-code', { project: 'Shop' }, [[-40, 'prompt_submit'], [-39, 'tool_use_start', 'test'], [-38, 'tool_use_failure', 'test'], [-37, 'agent_stop']], 'Two');
+    session(s, ref('c'), 'antigravity', {}, [[-30, 'prompt_submit'], [-29, 'tool_use_failure', 'edit']], 'Three');
+    s.addEvent({ provider: 'antigravity', sessionRef: ref('c'), at: at(-28), type: 'agent_stop', model: 'gemini-x' });
+    use(s, ref('a'), 'claude-code', -58, 100, 50, 0.5, 850);
+    use(s, ref('a'), 'claude-code', -49, 500, 500, 0.5);
+    return s;
+  };
+
+  it('keeps what an agent does not report as unknown, and averages only measured sessions', async () => {
+    const c = compare(await filled(), 7, NOON);
+    assert.deepEqual(c.providers.map((p) => p.provider), ['claude-code', 'antigravity']);
+    const [claude, anti] = c.providers;
+    assert.deepEqual([claude?.sessions, claude?.tool_failure_rate, claude?.tokens?.total, claude?.tokens_per_prompt, claude?.tokens?.cost_usd], [2, 1, 2000, 1000, 1]);
+    assert.equal(claude?.output_share, 0.275);
+    assert.deepEqual([anti?.tokens, anti?.tokens_per_prompt, anti?.cache_share], [null, null, null]);
+    assert.deepEqual(c.models.map((m) => [m.model, m.sessions, m.tokens?.total ?? null]), [['claude-x', 1, 2000], ['gemini-x', 1, null]]);
+    assert.equal(c.weeks.length, 12);
+    assert.deepEqual([c.weeks.at(-1)?.providers['claude-code']?.tokens_per_prompt, c.weeks[0]?.providers], [1000, {}]);
+  });
+
+  it('puts two to four known sessions side by side', async () => {
+    const s = await filled();
+    const both = compareSessions(s, [ref('a'), ref('c'), ref('9')], NOON);
+    assert.deepEqual(both?.map((x) => [x.models, x.activity?.prompts, x.tokens?.total ?? null]), [[['claude-x'], 2, 2000], [['gemini-x'], 1, null]]);
+    assert.equal(compareSessions(s, [ref('a')], NOON), undefined);
+  });
+
+  it('calls a failure recurring only from three times in two sessions', async () => {
+    const f = failurePatterns(await filled(), 7, NOON);
+    assert.deepEqual(f.patterns.map((p) => [p.activity, p.project, p.failures, p.runs, p.session_count]), [['test', 'Shop', 3, 3, 2]]);
+  });
+
+  it('budgets: near, reached and unknown; one alert per level and period; never a budget nobody can measure', async () => {
+    const s = await filled();
+    assert.equal(budgetAlerts(s, NOON).length, 0);
+    for (const wrong of [{ measure: 'tokens', period: 'day', limit: 0 }, { measure: 'score', period: 'day', limit: 5 }, { measure: 'tokens', period: 'day', limit: 5, provider: 'antigravity' }, { measure: 'cost', period: 'day', limit: 5, provider: 'codex' }]) assert.equal(typeof saveBudgets(s, [wrong]), 'string');
+    assert.equal(saveBudgets(s, [{ measure: 'tokens', period: 'day', limit: 2400 }, { measure: 'prompts', period: 'week', limit: 4 }, { measure: 'cost', period: 'month', limit: 10 }]), undefined);
+    const states = budgetStates(s, NOON);
+    assert.deepEqual(states.map((b) => [b.used, b.state, b.not_counted]), [[2000, 'near', ['antigravity']], [4, 'over', []], [1, 'ok', ['antigravity']]]);
+    const alerts = budgetAlerts(s, NOON);
+    assert.deepEqual(alerts.map((a) => a.title), ['Budget 83% used: All agents: tokens today', 'Budget reached: All agents: prompts this week']);
+    assert.equal(budgetAlerts(s, NOON).length, 0, 'once');
+    use(s, ref('b'), 'claude-code', -10, 500, 0, 0);
+    assert.deepEqual(budgetAlerts(s, NOON).map((a) => a.title), ['Budget reached: All agents: tokens today']);
+
+    const none = await openStore();
+    session(none, ref('c'), 'codex', {}, [[-30, 'prompt_submit']], 'x');
+    saveBudgets(none, [{ measure: 'tokens', period: 'day', limit: 10 }]);
+    assert.deepEqual(budgetStates(none, NOON).map((b) => [b.used, b.state]), [[null, 'unknown']], 'not reported is not zero');
+  });
+
+  it('a report compares with the period before and names models', async () => {
+    const s = await filled();
+    session(s, ref('d'), 'codex', {}, [[-7 * 1440, 'prompt_submit'], [-7 * 1440 + 1, 'agent_stop']], 'Last week');
+    const text = reportMarkdown(report(s, summaryOf(s), { period: 'week', date: localDay(at(0)), words: false }, NOON));
+    assert.match(text, /The week before: 1 session, 1 prompt/);
+    assert.match(text, /claude-x \(Claude Code\): 2,000 tokens reported by the agents, \$1\.00 API-equivalent estimate/);
+  });
+});
+
+describe('library routes', () => {
+  it('save, change, bookmark, export, import and delete, and say what is wrong', async () => {
+    const s = await openStore();
+    const token = 'c'.repeat(64);
+    const viewer = await startViewer(() => s, token, () => ({}), () => false, 0);
+    assert.ok(viewer !== undefined);
+    const origin = new URL(viewer.link).origin;
+    const call = async (method: string, path: string, body?: unknown, from = origin) => {
+      const r = await fetch(origin + path, { method, headers: { Authorization: `Bearer ${token}`, Origin: from }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+      return { status: r.status, body: (await r.json()) as { id: string; message?: string; items: { title: string }[]; added?: number; library?: { title: string }[] } };
+    };
+    const made = await call('POST', '/api/library', { kind: 'prompt', title: 'Review', body: 'Look for mistakes', tags: ['work'] });
+    assert.equal(made.status, 200);
+    assert.match((await call('POST', '/api/library', { kind: 'prompt', title: 'x', body: '' })).body.message ?? '', /empty/);
+    assert.equal((await call('PATCH', `/api/library/${made.body.id}`, { bookmarked: true })).status, 200);
+    assert.equal((await call('PATCH', '/api/library/none', { bookmarked: true })).status, 404);
+    assert.equal((await call('PATCH', `/api/library/${made.body.id}`, { bookmarked: true }, 'https://evil.example')).status, 403);
+    assert.equal((await call('PUT', `/api/library/${made.body.id}`, { kind: 'prompt', title: 'Review a change', body: 'Look for mistakes', tags: ['work'], bookmarked: true })).status, 200);
+    assert.deepEqual((await call('GET', '/api/library?q=mist&kind=prompt&tag=work&bookmarked=1')).body.items.map((i) => i.title), ['Review a change']);
+    assert.deepEqual((await call('GET', '/api/everything?q=mistakes')).body.library?.map((i) => i.title), ['Review a change']);
+    const file = (await call('GET', '/api/library/export')).body;
+    assert.equal((await call('DELETE', `/api/library/${made.body.id}`)).status, 200);
+    assert.equal((await call('GET', `/api/library/${made.body.id}`)).status, 404);
+    assert.equal((await call('POST', '/api/library/import', file)).body.added, 1);
+    assert.equal((await call('POST', '/api/library/import', { hello: 1 })).status, 400);
+    await viewer.close();
+  });
+});
+
+describe('folder names', () => {
+  it('are saved only after an explicit yes, and say what is wrong', async () => {
+    const s = await openStore();
+    const dir = mkdtempSync(join(BASE, 'folder-'));
+    let labels: readonly FolderLabel[] = [];
+    const access = { labels: { list: () => labels, change: (folder: string, to: { repository: string; branch: boolean } | null) => void (labels = changeLabel(labels, folder, to)), shared: () => true } };
+    const saved = () => labels.map((l) => [l.repository, l.branch]);
+    const token = 'c'.repeat(64);
+    const viewer = await startViewer(() => s, token, () => ({}), () => false, 0, undefined, access);
+    assert.ok(viewer !== undefined);
+    const origin = new URL(viewer.link).origin;
+    const put = async (body: object) => {
+      const r = await fetch(`${origin}/api/folders`, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, Origin: origin }, body: JSON.stringify(body) });
+      return { status: r.status, ...((await r.json()) as { message?: string; shared?: boolean }) };
+    };
+    assert.equal((await put({ folder: dir, project: 'Shop', branch: true })).status, 400);
+    assert.deepEqual(saved(), [], 'not without consent');
+    assert.match((await put({ folder: 'relative', project: 'Shop', agreed: true })).message ?? '', /on this computer/);
+    assert.match((await put({ folder: '\\\\server\\share', project: 'Shop', agreed: true })).message ?? '', /on this computer/);
+    assert.match((await put({ folder: join(dir, 'missing'), project: 'Shop', agreed: true })).message ?? '', /does not exist/);
+    assert.match((await put({ folder: dir, project: 'a/b', agreed: true })).message ?? '', /no slashes/);
+    assert.deepEqual([(await put({ folder: dir, project: 'Shop', branch: true, agreed: true })).shared, saved()], [true, [['Shop', true]]]);
+    assert.equal((await put({ folder: dir, project: null })).status, 200, 'taking a name away needs no agreement');
+    assert.deepEqual(saved(), []);
     await viewer.close();
   });
 });

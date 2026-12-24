@@ -2,6 +2,8 @@
 
 import { ago, api, el, fail, NAME, plural } from './dom.js';
 import { openAt } from './conversations.js';
+import { githubView, KIND_ONE } from './github.js';
+import { kindName, openItem } from './library.js';
 
 export interface Command { readonly label: string; readonly hint?: string; readonly run: () => unknown }
 
@@ -45,6 +47,8 @@ export function openPalette(commands: readonly Command[], projectView: ((name: s
     draw([
       ['Go to', matching],
       ['Projects', projectView ? r.projects.map((p) => ({ label: p, run: () => projectView(p) })) : []],
+      ['Library', r.library.map((i) => ({ label: i.title, hint: [kindName(i.kind), i.project].filter(Boolean).join(' · '), run: () => openItem(i.id) }))],
+      ['GitHub', r.github.map((i) => ({ label: i.title, hint: KIND_ONE[i.kind] + (i.kind === 'commit' || i.kind === 'run' ? '' : ' #' + i.ref) + ' · ' + i.repo, run: () => githubView(i.repo, i.kind) }))],
       ['Conversations', r.conversations.map((c) => ({ label: c.title || 'Untitled', hint: [NAME[c.provider], c.project, plural(c.turns, 'turn'), ago(c.last_at)].filter(Boolean).join(' · '), run: () => openAt(c.session_ref, c.seq) }))],
     ]);
   };

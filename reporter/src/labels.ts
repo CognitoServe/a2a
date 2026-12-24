@@ -13,7 +13,7 @@
  * - Every failure means "no label"; nothing here throws.
  */
 
-import { closeSync, fstatSync, lstatSync, openSync, readSync } from 'node:fs';
+import { closeSync, fstatSync, lstatSync, openSync, readSync, statSync } from 'node:fs';
 import { lstat, open } from 'node:fs/promises';
 import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 
@@ -93,6 +93,18 @@ export function readLabels(root: string): FolderLabel[] | undefined {
 }
 
 export const serializeLabels = (labels: readonly FolderLabel[]): string => `${JSON.stringify({ version: 1, labels }, null, 2)}\n`;
+
+/** The labels after giving `folder` a name, or taking it away (`null`). Throws an `Error` that says what is wrong. */
+export function changeLabel(labels: readonly FolderLabel[], given: string, to: { readonly repository: unknown; readonly branch: boolean } | null): FolderLabel[] {
+  const folder = normalizeFolder(given);
+  if (folder === undefined || isNetworkPath(folder)) throw new Error('the folder must be on this computer');
+  const others = labels.filter((l) => !samePath(l.folder, folder));
+  if (to === null) return others;
+  if (!isRepositoryLabel(to.repository)) throw new Error('a label has 1 to 40 characters, no slashes and no invisible characters');
+  if (!(statSync(folder, { throwIfNoEntry: false })?.isDirectory() ?? false)) throw new Error('that folder does not exist');
+  if (others.length >= MAX_LABELS) throw new Error(`at most ${MAX_LABELS} folders can have a label`);
+  return [...others, { folder, repository: to.repository, branch: to.branch }];
+}
 
 /** The labels for an event of a session whose hook payload is `payload`. Reads `cwd` only if any folder is labelled. */
 export async function labelsFor(root: string, payload: object): Promise<EventLabels> {

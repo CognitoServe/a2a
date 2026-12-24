@@ -1,6 +1,8 @@
 /** Today (D-075): what needs the person, what happened since midnight, the sessions to go back to, and the calendar. */
 
 import { $, ago, api, button, dur, el, fail, facts, NAME, page, plural, STATE, svgEl, view } from './dom.js';
+import { budgetsView, budgetText } from './insights.js';
+import { openReport } from './reports.js';
 import { mark, openAt, resume, showFiltered } from './conversations.js';
 
 /** Sessions as rows: state, name, where, when. The whole row opens the conversation. */
@@ -19,7 +21,7 @@ export function sessionRows(rows, { actions = true } = {}) {
   return ul;
 }
 
-const dayKey = (d: Date) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+export const dayKey = (d: Date) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 export const dayName = (key: string, long = false) => new Date(key + 'T00:00:00').toLocaleDateString([], long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
 export const todayKey = () => dayKey(new Date());
 
@@ -60,7 +62,7 @@ export async function todayView() {
   mark(null); view('today');
   const [t, s] = await Promise.all([api('/api/today'), api('/api/status')]);
   setUnread(t.unread);
-  const { box, panel } = page('Today', el('span', 'muted pageside', new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })));
+  const { box, panel } = page('Today', button('Daily report', () => openReport()), el('span', 'muted pageside', new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })));
   const grid = el('div', 'twocol'); const left = el('div'); const right = el('div'); grid.append(left, right); box.append(grid);
   const into = (target: HTMLElement, name: string, ...children: (Node | string)[]) => { const p = panel(name, ...children); target.append(p); return p; };
 
@@ -68,6 +70,7 @@ export async function todayView() {
     into(left, 'Nothing recorded yet', el('p', null, 'Start a session in Claude Code, Codex or Antigravity. What needs you, and what happened today, appears here.'));
   } else {
     if (t.attention.length) into(left, 'Needs you', sessionRows(t.attention)).classList.add('strong');
+    if (t.budgets.length) into(left, 'Budgets', ...t.budgets.map((b) => el('p', b.state === 'over' ? 'attention' : null, budgetText(b))), button('See budgets', budgetsView));
     else into(left, 'Needs you', el('p', 'muted', 'Nothing is waiting for an approval, and nothing has failed or gone quiet in the last two days.'));
     if (t.working.length) into(left, 'Working now', sessionRows(t.working, { actions: false }));
     if (t.your_turn.length) into(left, 'Finished, waiting for your next instruction', sessionRows(t.your_turn));

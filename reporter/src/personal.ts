@@ -53,6 +53,8 @@ export interface PersonalController {
   content(input: ContentInput): 'stored' | 'duplicate' | 'off' | 'failed';
   /** A stored Level 1 event of a session, for its conversation's timeline (D-057); only while recording. */
   event(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; branch?: string; model?: string }): void;
+  /** Budgets that became near or were reached since the last call (D-079). */
+  budgetAlerts(): readonly { readonly id: string; readonly title: string; readonly body: string }[];
   /** Deletes every conversation (store open) or the history and its key (store closed). */
   deleteAll(): boolean;
   close(): Promise<void>;
@@ -71,6 +73,8 @@ export interface PersonalOptions {
   readonly viewerPort?: number;
   /** Desktop notification settings and history for the viewer (D-062). */
   readonly notifications?: import('./personal-viewer.js').NotificationAccess;
+  /** What else the viewer may read or change: folder labels (D-040) and the person's connections. */
+  readonly access?: import('./workspace.js').ViewerAccess;
   /** The usage receiver's port (D-061); `USAGE_PORT` by default, 0 for any free port, null for none. */
   readonly usagePort?: number | null;
   /** The opaque session reference for a provider session ID, with the same key the hooks use. */
@@ -82,6 +86,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
   let store: PersonalStore | undefined;
   let viewer: Viewer | undefined;
   let usage: import('./personal-usage.js').UsageReceiver | undefined;
+  let insights: typeof import('./personal-insights.js') | undefined;
   let purgeTimer: NodeJS.Timeout | undefined;
   let problem: PersonalStatus['problem'];
   let pending: Promise<PersonalStatus> | undefined;
@@ -140,6 +145,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       problem = 'store_unavailable';
       return status();
     }
+    insights = await import('./personal-insights.js');
     const { startViewer } = await import('./personal-viewer.js');
     const withArrivals = () => {
       const last = options.lastEvents?.() ?? {};
@@ -156,6 +162,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       },
       options.viewerPort,
       options.notifications,
+      options.access,
     );
     if (viewer === undefined || !options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link: viewer.link })}\n`)) {
       await shut();
@@ -218,6 +225,13 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         store.addEvent(input);
       } catch {
         // Metadata for the timeline only; never affects the event.
+      }
+    },
+    budgetAlerts() {
+      try {
+        return store === undefined || insights === undefined ? [] : insights.budgetAlerts(store);
+      } catch {
+        return [];
       }
     },
     deleteAll() {

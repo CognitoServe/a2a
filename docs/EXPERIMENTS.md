@@ -2045,3 +2045,11 @@ Full record: `docs/testing/individual-v1/` (report, matrix, bugs, readiness, san
 - **Result:** the hook path works and is silent (about 200 ms per call). The history was **not** encrypted with the person's
   key: 32 zero bytes opened it and the real key did not. After the repair (D-074) it is the other way round.
 - **Not verified:** a live Antigravity session; the IDE; how Antigravity numbers model calls.
+
+## EXP-4.55 — Reading GitHub without an account (2026-12-24)
+- **Question:** do the four lists A2A reads have the documented form, and are failures told apart?
+- **Method:** the built client against GitHub's own sample repository `octocat/Hello-World`, a repository that does not
+  exist, and a made-up fine-grained token. No account, no credential of the owner.
+- **Result:** 27 issues, 50 pull requests, 7 CI runs and 3 commits read; the missing repository was reported as not found
+  and the token as refused. Pull requests that GitHub also lists as issues were left out of the issues. No e-mail address was kept.
+- **Not verified:** a real fine-grained token and a private repository; GitHub Enterprise.

@@ -339,6 +339,15 @@ export function report(history: PersonalStore, summaryOf: (ref: string) => Sessi
     };
   });
   const last = dayStart(to.getTime(), 1);
+  // The same length of time before, for comparison.
+  const earlier = dayStart(from.getTime(), options.period === 'day' ? 1 : 7).toISOString();
+  const mine = (one: { readonly project: string | null }) => options.project === undefined || one.project === options.project;
+  const before = between(history.activityInputs(earlier).filter(mine), earlier, since, now).sessions;
+  const usageBefore = history.usageRows(earlier, since).filter(mine);
+  const models = [...new Set(usage.map((u) => JSON.stringify([u.provider, u.model])))].map((key) => {
+    const [provider, model] = JSON.parse(key) as [Provider, string | null];
+    return { provider, model, tokens: sumOf(usage.filter((u) => u.provider === provider && u.model === model)) };
+  });
   return {
     period: options.period,
     from: localDay(since),
@@ -349,6 +358,9 @@ export function report(history: PersonalStore, summaryOf: (ref: string) => Sessi
     totals: totalsOf(activity.sessions),
     providers: [...new Set(activity.sessions.map((s) => s.provider))].map((provider) => ({ provider, ...totalsOf(activity.sessions.filter((s) => s.provider === provider)), tokens: sumOf(usage.filter((u) => u.provider === provider)) })),
     tokens: sumOf(usage),
+    /** Null when nothing was recorded then. */
+    previous: before.length === 0 ? null : { totals: totalsOf(before), tokens: sumOf(usageBefore) },
+    models: models.sort((a, b) => (b.tokens?.total ?? 0) - (a.tokens?.total ?? 0)),
     projects: groups.sort((a, b) => b.active_ms - a.active_ms),
     overlaps: overlaps(within, latest).length,
   };
@@ -372,10 +384,14 @@ export function reportMarkdown(r: Report): string {
     ...(r.open ? ['_The period is not over yet._', ''] : []),
     `${line(r.totals)}; ${tokens(r.tokens)}.`,
     ...(r.overlaps > 0 ? [`${count(r.overlaps, 'potential overlap')} (two sessions editing the same project at the same time; inferred, not a confirmed conflict).`] : []),
+    ...(r.previous === null ? [] : ['', `The ${r.period} before: ${line(r.previous.totals)}; ${tokens(r.previous.tokens)}.`]),
     '',
     '## Agents',
     '',
     ...(r.providers.length === 0 ? ['No activity recorded.'] : r.providers.map((p) => `- ${PROVIDER_NAME[p.provider]}: ${line(p)}; ${tokens(p.tokens)}`)),
+    ...(r.models.length === 0
+      ? []
+      : ['', '## Models', '', ...r.models.map((m) => `- ${m.model ?? 'Model not reported'} (${PROVIDER_NAME[m.provider]}): ${tokens(m.tokens)}${m.tokens === null || m.tokens.cost_usd === null ? '' : `, $${m.tokens.cost_usd.toFixed(2)} API-equivalent estimate by the agent, not a bill`}`)]),
     ...r.projects.flatMap((p) => [
       '',
       `## ${p.project ?? 'No project'}`,

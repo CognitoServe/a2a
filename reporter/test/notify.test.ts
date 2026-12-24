@@ -63,6 +63,13 @@ describe('notifications', () => {
     assert.deepEqual(h.history().map((e) => [e.kind, e.basis, e.outcome]), [['approval', 'observed', 'shown'], ['approval', 'observed', 'shown']]);
   });
 
+  it('tell about two budgets at the same time, each once per cooldown', async () => {
+    const h = harness({});
+    for (const id of ['one', 'two', 'one']) h.notifier.budget({ id, title: `Budget ${id}`, body: 'x' });
+    await h.flush();
+    assert.deepEqual(h.history().map((e) => [e.kind, e.title]), [['budget', 'Budget one'], ['budget', 'Budget two']]);
+  });
+
   it('infer a stall only while a tool runs without a turn end, once, and say it cannot tell why', async () => {
     const h = harness({ stall_minutes: 10 });
     h.notifier.event({ provider: 'codex', sessionRef: REF, type: 'tool_use_start' });

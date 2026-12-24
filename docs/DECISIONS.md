@@ -739,6 +739,53 @@ Proposed technology choices are never recorded as Accepted.
 - **Alternatives:** Render and Fly.io need changes to how the server recognises its proxy, and cost more with a database.
 - **Status:** Configuration tested locally. Nothing ordered or deployed; the owner decides.
 
+## D-079 — Comparisons, budgets and replay (2026-12-24)
+- **Context:** people want to know what their agents use and where they keep failing, across agents that report different things.
+- **Decision:** every number carries one of five labels: reported (the agent sent it), observed (counted from events),
+  calculated, estimated (Claude Code's own cost figure) or unavailable. A number an agent does not give is `null` and shown
+  as "not reported", never as zero. Averages per prompt use only sessions that exported usage.
+- **Budgets** are the person's own amounts of tokens, prompts or estimated cost per day, week or month, stored encrypted.
+  They inform at 80% and when reached, once per level and period, and never stop an agent. A budget nobody can measure
+  (tokens for Antigravity, cost for Codex) is refused with the reason.
+- **Failure patterns:** three or more failures of one kind of tool in at least two sessions. A2A does not know the errors.
+- **Replay** steps through recorded events in the browser. It runs nothing.
+- **Refused:** productivity scores, task completion, subscription limits, own price tables for models.
+- **Status:** Implemented.
+
+## D-078 — GitHub, read-only and local (2026-12-24)
+- **Context:** sessions end in pull requests, commits and CI runs; A2A should show them side by side without gaining any
+  power over a repository.
+- **Decision:** the reporter reads GitHub for the personal viewer. One function makes requests: GET, to `api.github.com`,
+  following no redirect. Public repositories need no account. For private ones the person pastes a **fine-grained** token;
+  classic tokens are refused because they cannot be limited to reading or to some repositories. The token is encrypted in
+  the history, sent only to that address and never shown again. A2A cannot see which permissions a fine-grained token has,
+  so the page lists the four read permissions to choose and does not claim to have checked them.
+- **When:** on opening the page (if older than 15 minutes) or Refresh. Never in the background.
+- **Associations:** only the person confirms. A2A suggests by same branch (not `main` and the like), by the item's number in
+  the session's name, or for commits by time; each suggestion says why, and one that was dismissed is not repeated.
+- **Not used:** a GitHub App or OAuth (needs a registered client and an owner decision), the `gh` tool's credentials, webhooks.
+- **Kept readable in the database:** repository names and item numbers, like project labels. Titles, authors and links are encrypted.
+- **Status:** Implemented. Private access was tested against invented answers only.
+
+## D-077 — A personal library (2026-12-24)
+- **Decision:** prompts, snippets, solutions, findings and discoveries the person chooses to save, encrypted in the history
+  file but not part of the history: retention, the size limit and "delete all" in the viewer leave them.
+  `a2a personal delete --all` while history is off, or while A2A is not running, deletes the key and so the library too; the command says so first.
+- **Search** decrypts and compares whole words and word beginnings on this computer: no index of the words is stored, no
+  model and no service. At the limit of 5,000 items this is still fast enough to need nothing else.
+- **Export** is plain JSON that the person asks for; **import** checks every item and skips ones already there.
+- **Status:** Implemented.
+
+## D-076 — Projects and reports (2026-12-24)
+- **Decision:** a project is the name the person gave a folder (D-040) or a conversation. Folder names can now be managed in
+  the viewer, with the same rules as `a2a label`: a name is saved only after agreeing to a sentence that says who will see it.
+  The path stays on this computer; the branch is optional and off.
+- **Overlaps** are inferred: two sessions that changed files in one project within half an hour of each other, unless their
+  branches are known to differ. The page says "potential", why, and that A2A does not know the files.
+- **Reports** for a day or a week are made on request and shown before they are copied or saved. Session names and the
+  agents' words are left out unless the person includes them.
+- **Status:** Implemented.
+
 ## D-075 — The daily workspace lives in the local viewer (2026-12-24)
 - **Context:** a briefing, recovery context and one search need prompts and replies, which never leave this computer.
 - **Decision:** these pages are part of the personal viewer, not of the team dashboard. The viewer opens on *Today*.

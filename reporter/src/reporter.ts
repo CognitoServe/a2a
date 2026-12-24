@@ -82,6 +82,7 @@ import { createSender, isValidToken, parseServerUrl, post, type Connection, type
 import { ACTIVITY_EVENT_TYPES, PROVIDERS, type Provider } from './event.js';
 import { createTurnTracker, INVOCATION, isModelName } from './providers/antigravity.js';
 import { isOtherProvider } from './reporter-client.js';
+import { changeLabel, LABELS_FILE_NAME, readLabels, serializeLabels } from './labels.js';
 import { localOnlyReader } from './local-only.js';
 import { createPersonalController, type PersonalController } from './personal.js';
 import { dpapiProtector, type KeyProtector } from './personal-key.js';
@@ -284,6 +285,11 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       if (stats !== undefined) notifier.delivery(stats.consecutive_failures, true);
     }, 60_000);
     notifyTimer.unref();
+    // Budgets (D-079): summed over at most a month of the person's own history, so less often.
+    const budgetTimer = setInterval(() => {
+      for (const alert of personal.budgetAlerts()) notifier.budget(alert);
+    }, 5 * 60_000);
+    budgetTimer.unref();
     // Personal history (Level 2): opened below only if the person turned it on.
     const lastEvents: Partial<Record<Provider, number>> = readLastEvents(directory);
     const personal = createPersonalController({
@@ -299,6 +305,17 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
           return parsed !== undefined && writeAtomically(root, NOTIFY_FILE, `${JSON.stringify(parsed, null, 2)}\n`);
         },
         history: () => notifier.history(),
+      },
+      access: {
+        labels: {
+          list: () => readLabels(root),
+          change: (folder, to) => {
+            const labels = readLabels(root);
+            if (labels === undefined) throw new Error('the labels file cannot be read; it was left unchanged');
+            if (!writeAtomically(directory, LABELS_FILE_NAME, serializeLabels(changeLabel(labels, folder, to)))) throw new Error('the labels could not be stored');
+          },
+          shared: () => !localOnlyReader(directory)() && (delivery !== undefined || (team !== undefined && readCredentials(directory).current !== undefined)),
+        },
       },
       // Usage telemetry names provider session IDs; the same key as the hooks gives the same conversation (D-061).
       sessionRef: (provider, sessionId) => {
@@ -466,6 +483,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     const close = () => {
       closing ??= (async () => {
         clearInterval(notifyTimer);
+        clearInterval(budgetTimer);
         live.stop();
         removeFile(join(directory, LIVE_FILE_NAME));
         discovery?.stop();

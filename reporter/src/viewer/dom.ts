@@ -127,7 +127,7 @@ export const button = (text: string, onclick: (e: MouseEvent) => unknown, cls?: 
 };
 
 // ---------- pages
-const PAGES = ['today', 'convos', 'activity', 'usage', 'notify'];
+const PAGES = ['today', 'convos', 'projects', 'library', 'activity', 'usage', 'notify'];
 /** Shows a page: marks it in the navigation; only conversations keep the list beside them. */
 export function view(id: string) {
   for (const b of PAGES) { const on = b === id; $(b).classList.toggle('on', on); if (on) $(b).setAttribute('aria-current', 'page'); else $(b).removeAttribute('aria-current'); }
@@ -170,5 +170,34 @@ export async function download(path: string, name: string) {
   save(await r.blob(), name);
 }
 export function save(blob: Blob, name: string) { const url = URL.createObjectURL(blob); const a = el('a'); a.href = url; a.download = name; a.click(); URL.revokeObjectURL(url); }
+
+/** A labelled control. */
+export const field = (label: string, control: any) => { const l = el('label', 'field'); l.append(el('span', null, label), control); return l; };
+export const select = (options: [string, string][], value: string) => { const s = el('select'); for (const [v, text] of options) { const o = el('option', null, text); o.value = v; s.append(o); } s.value = value; return s; };
+export const checkbox = (label: string, checked = false) => { const l = el('label', 'opt'); const c = el('input'); c.type = 'checkbox'; c.checked = checked; l.append(c, el('span', null, label)); return { row: l, box: c }; };
+
+/** Each agent keeps its chart colour everywhere, whichever others are shown. */
+export const AGENT_COLOR: Record<string, string> = { 'claude-code': 'var(--c1)', codex: 'var(--c2)', antigravity: 'var(--c3)' };
+/** Bars per day, stacked by agent; the legend names the agents that appear. */
+export function agentBars(days: { day: string }[], valuesOf: (day) => Record<string, number>, unit: string, format: (n: number) => string = String) {
+  const agents = Object.keys(NAME).filter((a) => days.some((d) => valuesOf(d)[a]));
+  const total = (d) => agents.reduce((sum, a) => sum + (valuesOf(d)[a] || 0), 0);
+  const max = Math.max(1, ...days.map(total)); const w = chartWidth(), h = 120; const [bw, x] = slots(days.length, w);
+  const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': unit + ' per day, by agent' });
+  days.forEach((d, i) => {
+    let y = h; const v = valuesOf(d);
+    for (const a of agents) {
+      const bh = ((v[a] || 0) / max) * h; if (bh <= 0) continue; y -= bh;
+      const rect = svgEl('rect', { x: x(i), y, width: bw, height: bh, rx: 2 }); rect.style.fill = AGENT_COLOR[a]; svg.append(rect);
+    }
+    // The whole slot answers to the pointer, so a short bar is as easy to read as a tall one.
+    const hit = svgEl('rect', { x: (i * w) / days.length, y: 0, width: w / days.length, height: h, class: 'hit' });
+    const tip = svgEl('title', {}); tip.textContent = d.day + ': ' + (agents.filter((a) => v[a]).map((a) => NAME[a] + ' ' + format(v[a])).join(', ') || 'none'); hit.append(tip); svg.append(hit);
+  });
+  axis(svg, days, (d) => d.day, w, h);
+  const legend = el('div', 'legend tight'); for (const a of agents) { const s = el('span', null, NAME[a]); s.style.setProperty('--c', AGENT_COLOR[a]); legend.append(s); }
+  const top = days.reduce((a, d) => (total(d) > total(a) ? d : a), days[0]); if (top && total(top)) legend.append(el('em', 'muted', 'Highest: ' + format(total(top)) + ' on ' + top.day));
+  const box = el('div'); box.append(legend, svg); return box;
+}
 
 export const STATE: Record<string, string> = { working: 'Working', needs_approval: 'Needs approval', your_turn: 'Your turn', failed: 'Failed', ended: 'Ended', quiet: 'Quiet, no final message', empty: 'Nothing recorded' };

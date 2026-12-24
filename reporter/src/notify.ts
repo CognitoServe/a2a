@@ -15,7 +15,7 @@ export const NOTIFY_FILE = 'notifications.json';
 export const NOTIFY_HISTORY_FILE = 'notifications-history.json';
 const HISTORY_CAP = 200;
 
-export const KINDS = ['approval', 'finished', 'failure', 'stalled', 'server_lost', 'server_back'] as const;
+export const KINDS = ['approval', 'finished', 'failure', 'stalled', 'server_lost', 'server_back', 'budget'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** Observed: an event said so. Inferred: A2A concluded it from silence or repetition. */
@@ -26,6 +26,7 @@ export const BASIS: Readonly<Record<Kind, 'observed' | 'inferred'>> = {
   stalled: 'inferred',
   server_lost: 'inferred',
   server_back: 'observed',
+  budget: 'observed',
 };
 
 export interface NotifySettings {
@@ -43,7 +44,7 @@ export interface NotifySettings {
 export const DEFAULT_SETTINGS: NotifySettings = {
   enabled: false,
   providers: { 'claude-code': true, codex: true, antigravity: true },
-  kinds: { approval: true, finished: true, failure: true, stalled: true, server_lost: true, server_back: true },
+  kinds: { approval: true, finished: true, failure: true, stalled: true, server_lost: true, server_back: true, budget: true },
   quiet: null,
   cooldown_minutes: 2,
   stall_minutes: 15,
@@ -168,6 +169,8 @@ export interface Notifier {
   event(input: { provider: Provider; sessionRef: string; type: string; project?: string | undefined }): void;
   /** The sender's state: consecutive delivery failures (0 after a success). */
   delivery(consecutiveFailures: number, configured: boolean): void;
+  /** A budget that became near or was reached (D-079). */
+  budget(alert: { readonly id: string; readonly title: string; readonly body: string }): void;
   /** Checks for sessions with no activity; called each minute. */
   tick(): void;
   history(): HistoryEntry[];
@@ -196,10 +199,10 @@ export function createNotifier(options: NotifierOptions): Notifier {
     }
   };
 
-  const fire = (kind: Kind, provider: Provider | null, sessionRef: string | null, title: string, body: string) => {
+  const fire = (kind: Kind, provider: Provider | null, sessionRef: string | null, title: string, body: string, about = sessionRef ?? '') => {
     const s = options.settings();
     if (!s.enabled || !s.kinds[kind] || (provider !== null && !s.providers[provider])) return;
-    const key = `${kind}|${sessionRef ?? ''}`;
+    const key = `${kind}|${about}`;
     const t = now().getTime();
     if (t - (last.get(key) ?? -Infinity) < s.cooldown_minutes * 60_000) return;
     last.set(key, t);
@@ -251,6 +254,7 @@ export function createNotifier(options: NotifierOptions): Notifier {
         fire('server_back', null, null, 'A2A: server reachable again', 'Queued events are being delivered.');
       }
     },
+    budget: ({ id, title, body }) => fire('budget', null, null, title, body, id),
     tick() {
       const s = options.settings();
       const t = now().getTime();
