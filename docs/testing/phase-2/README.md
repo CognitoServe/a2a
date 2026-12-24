@@ -14,7 +14,8 @@ Home x64, the developer's computer. The app ran under a test identity, beside an
 | Reporter suite | 683 of 686, then the other 3 alone: 3 of 3 | `npm test` in `reporter`. The three are time limits, missed while the computer was at full load |
 
 The release installer `A2A_0.2.0_x64-setup.exe` (`SHA256SUMS.txt`) has the same source and bundled files as the tested build.
-It differs in name, optimisation and compression, and was **not itself installed**: that would replace the owner's A2A.
+It differs in name, optimisation and compression. It was then installed over the owner's 0.1.1 at their request: version, hooks,
+history (19 conversations) and delivery were checked afterwards.
 
 ## Requested scenarios
 | Scenario | Result |
@@ -34,7 +35,7 @@ It differs in name, optimisation and compression, and was **not itself installed
 | Public server | **Blocked**: needs approval, a server and a domain |
 | Another physical computer | **Blocked**: none available |
 | Codex approving the hooks itself | **Blocked**: only the owner can do this in Codex |
-| Upgrade from the published 0.1.1 build | **Not run**: it would collide with the owner's installed A2A. The same steps were tested between two test builds |
+| Upgrade from 0.1.1 | Pass: the owner's own installation, after a backup |
 
 ## Screenshots
 `D01`–`D09` desktop app: welcome, choice, approval code, agents, check, home, offline, revoked. `P01`–`P09` browser: sign-in,

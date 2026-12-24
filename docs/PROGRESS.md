@@ -683,7 +683,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Accounts, workspaces, browser-approved connection, guided setup and hosting plan (D-068 to D-071, EXP-4.52,
   `docs/HOSTING.md`, `docs/testing/phase-2/`). Database migration 0012. Built and tested locally only: server 424 of 424,
   reporter 686 of 686 (3 of them only when run alone; the computer was at full load), dashboard 92 of 92.
-- **Not applied to the owner's running server or installed app.** Migration 0012 cannot be undone: back up first.
+- **Applied to the owner's server and installed app on 2026-12-24 (18:15), at the owner's request**, after a verified backup of
+  the database, personal history and agent settings. All sessions, the account and the device were kept; Claude Code and
+  Codex events arrive. The previous server image is kept as `a2a-server:before-phase2`.
 - Waiting for the owner: hosting, domain, mail provider, Google and GitHub clients, code signing, privacy notice.
 
 ## Next step
