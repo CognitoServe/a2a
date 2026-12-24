@@ -696,7 +696,10 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Tests: dashboard 97 of 97; reporter 687 of 687 (one search speed limit only when run alone; the computer was at full load).
   The server did not change and its suite was not run.
 - Screenshots with synthetic data, before and after: `docs/testing/design-block-1/`.
-- **Not yet on the owner's server or in the installed app.** Remaining polish: the desktop app's own windows still have the old
+- **Applied to the owner's server and installed app (0.2.1) on 2026-12-24 (20:35), at the owner's request**, after a backup of the
+  database, personal history and agent settings. No database change; data, hooks and enrolment were kept and events arrive.
+  The previous server image is kept as `a2a-server:before-design`.
+- Remaining polish: the desktop app's own windows still have the old
   look; no typeface of our own; a screen reader and high-contrast mode are untested.
 
 ## Next step
