@@ -339,6 +339,7 @@ describe('connecting a computer', () => {
     await screen.findByText(/Approve only if you started this yourself/);
     fireEvent.click(screen.getByRole('button', { name: 'Approve' }));
     await screen.findByText(/Go back to the A2A app/);
+    expect(localStorage.getItem('a2a-pending'), 'a reload does not offer the used code again').toBeNull();
     expect(seen.at(-1)).toEqual(['/device/decide', { user_code: 'BCDF-GHJK', decision: 'approve', team_id: 't1' }]);
     fireEvent.click(screen.getByRole('button', { name: 'Open the dashboard' }));
     await screen.findByRole('heading', { name: 'Overview' });

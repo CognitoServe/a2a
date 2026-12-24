@@ -176,7 +176,7 @@ export function DevicesView({ devices, now }: { devices: Loadable<readonly Devic
   if (devices.state === 'loading') return <Notice title="Loading devices…" />;
   if (devices.state === 'failed') return <FailureNotice failure={devices.failure} />;
   if (devices.value.length === 0) {
-    return <Notice title="No devices yet" detail="A device appears once its reporter has contacted the server. Install the A2A app on your computer and choose Join my team." />;
+    return <Notice title="No devices yet" detail="A device appears once its reporter has contacted the server. Install the A2A app on your computer and choose With a team." />;
   }
   return (
     <div className="space-y-3">

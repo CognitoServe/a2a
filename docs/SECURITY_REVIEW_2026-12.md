@@ -67,3 +67,41 @@ records kept those fake conversations "newest", so the 200 MB size cap deleted r
 - Dependencies: `npm audit` reports 0 vulnerabilities in reporter, server and dashboard.
 
 **Not verified:** colour contrast, live uninstall, backup restore against real data, Codex (no hook events).
+
+## Addendum: Phase 2, accounts and workspaces (2026-12-24)
+By the developer of the code, not independent. "Tested" names an automated test in `server/test/accounts.test.ts`,
+`workspaces.test.ts` or `device-command.test.ts`.
+
+| Area | Threat | Protection | Checked |
+|---|---|---|---|
+| Sign-up | Prepare an account with someone else's address | Nothing exists, and no password is set, before the mailed link is opened | Tested |
+| Sign-up, reset | Find out who has an account | Same answer; mail is prepared after answering | Tested |
+| Mail links | Point a victim's link at another site | Built from the configured address, never from the request | Tested |
+| Providers | Take over an account with a matching address | Never joined by address; connecting needs a recent sign-in | Tested |
+| Providers | Callback in another browser, reuse, wrong state | Single-use state tied to a browser cookie, PKCE | Tested |
+| Sessions | Stolen session turned into lasting control | Email, provider, owner and deletion changes need a sign-in or password within 10 minutes | Tested |
+| Invitations | Guess, reuse, forward or outlive the inviter | 256-bit, limited uses also when used at once, revocable, tied to an address when mailed, cancelled with the inviter's role | Tested |
+| Roles | Raise one's own role; act in an owner's name | Checked inside the locking transaction; admins cannot enroll a device for owners | Tested |
+| Isolation | Read another workspace | Membership check, query filter and row-level security; same answer as "does not exist" | Tested |
+| Sharing | Infer what someone hides | Team view counts use the same filtered rows | Tested |
+| Connection | Steal the approval | The short code is useless without the app's secret; handed out once | Tested |
+| Local data | Conversations reach the server | No such field exists; a dump was searched for a planted prompt, file and folder | Tested |
+| Proxy | Fake address to escape limits; bypass the proxy | Caddy replaces the header; the server refuses every other sender | Tested by hand |
+
+**Found and fixed in this review**
+- S-7 (Medium): an admin could create an enrollment code for an owner, and so report in the owner's name. Existed before.
+- S-8 (Low): login names were made from the email address, showing part of it to admins.
+- S-9 (Low): workspace and display names could put links into invitation mails; such mails also had no limit per recipient.
+- S-10 (Low): the enrollment routes had no limit per address. Existed before.
+- S-11 (Medium): the first nightly backup ran before the tables existed.
+
+**Remaining, accepted or for later**
+- No two-step sign-in. An account is as safe as its password and mailbox. Recommended before a large public launch.
+- Someone can be persuaded to approve a stranger's computer (D-070). It could send false activity, not read anything.
+- Rate limits are per process and in memory: a restart clears them, and a second process would double them. Enough mails
+  requested from many addresses would use up the hourly total for everyone.
+- Fifteen minutes of wrong passwords can keep someone locked out; Google, GitHub or a reset still work.
+- The mail provider sees addresses and the links it delivers. The server's operator can read addresses, names and shared
+  activity, though no conversations.
+- After deletion the audit log keeps a random account ID for up to a year, and backups keep the rest until they expire.
+- Real Google, GitHub and mail services were not used.

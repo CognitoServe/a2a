@@ -13,7 +13,7 @@
  */
 
 import { createHash, randomBytes } from 'node:crypto';
-import { rmSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
@@ -21,6 +21,7 @@ import { authorizationFor, checkCaPem, CREDENTIAL_FILE_NAME, isDeviceLabel, NEXT
 import { enroll } from './enroll-main.js';
 import { REPORTER_DIRECTORY_NAME } from './ipc.js';
 import { setLocalOnly } from './local-only.js';
+import { writeAtomically } from './reporter.js';
 import { post, type ServerTarget } from './sender.js';
 
 /** What `link` reports while it runs; with `--progress` one JSON object per line for the desktop app. Never a secret. */
@@ -30,6 +31,18 @@ export type LinkStep =
   | { readonly step: 'failed'; readonly reason: LinkFailure };
 
 export type LinkFailure = 'invalid_server' | 'invalid_label' | 'invalid_ca' | 'already_connected' | 'server_unreachable' | 'certificate_not_trusted' | 'not_an_a2a_server' | 'too_many_requests' | 'denied' | 'expired' | 'enrollment_failed';
+
+/** The workspace's name as it was when this computer was connected; for display only. */
+const WORKSPACE_FILE_NAME = 'workspace.json';
+
+export function workspaceName(directory: string): string | null {
+  try {
+    const name = (JSON.parse(readFileSync(join(directory, WORKSPACE_FILE_NAME), 'utf8')) as Record<string, unknown>)['name'];
+    return typeof name === 'string' && name.length <= 100 ? name : null;
+  } catch {
+    return null;
+  }
+}
 
 const CERTIFICATE_ERRORS = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY|HOSTNAME/;
 const REQUEST_MS = 15_000;
@@ -110,6 +123,7 @@ export async function link(options: LinkOptions, stats: Readonly<Record<string, 
     if (enrolled.code !== 0) return failed('enrollment_failed');
     setLocalOnly(join(options.root, REPORTER_DIRECTORY_NAME), false);
     const workspace = typeof claim['team_name'] === 'string' ? claim['team_name'].replace(/[\p{Cc}\p{Cf}]/gu, '').slice(0, 100) : '';
+    writeAtomically(join(options.root, REPORTER_DIRECTORY_NAME), WORKSPACE_FILE_NAME, `${JSON.stringify({ name: workspace })}\n`);
     options.report({ step: 'connected', workspace, server: server.origin });
     return true;
   }
@@ -133,6 +147,6 @@ export async function unlink(root: string): Promise<boolean | undefined> {
   if (!setLocalOnly(directory, true)) throw new Error('the setting could not be saved');
   let confirmed = false;
   for (const credential of credentials) confirmed = (await endOnServer(credential)) || confirmed;
-  for (const name of [NEXT_CREDENTIAL_FILE_NAME, CREDENTIAL_FILE_NAME]) rmSync(join(directory, name), { force: true, maxRetries: 5, retryDelay: 100 });
+  for (const name of [NEXT_CREDENTIAL_FILE_NAME, CREDENTIAL_FILE_NAME, WORKSPACE_FILE_NAME]) rmSync(join(directory, name), { force: true, maxRetries: 5, retryDelay: 100 });
   return confirmed;
 }

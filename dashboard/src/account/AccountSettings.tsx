@@ -24,7 +24,7 @@ export function Computers({ auth, account, team, origin }: { auth: AuthApi; acco
   const teamName = (id: string) => account.teams.find((t) => t.team_id === id)?.name ?? '';
   return (
     <Panel title="Computers" label="Devices">
-      <p className="text-sm text-zinc-300">To add a computer, install A2A on it and choose <b>Join my team</b>. It opens this site and asks you to approve.</p>
+      <p className="text-sm text-zinc-300">To add a computer, install A2A on it and choose <b>With a team</b>. It opens this site and asks you to approve.</p>
       {devices !== undefined && devices.length === 0 && <p className="text-sm text-zinc-500">No computers yet.</p>}
       {devices !== undefined && devices.length > 0 && (
         <ul className="divide-y divide-zinc-800/70 text-sm">

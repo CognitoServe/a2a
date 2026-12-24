@@ -76,7 +76,7 @@ function SharingPanel({ auth, team }: { auth: AuthApi; team: Team }) {
           ))}
         </fieldset>
       )}
-      <p className="text-xs text-zinc-500">Never shared, whatever you choose: prompts, replies, conversation history, session names, summaries, searches and usage. They are not on this server.</p>
+      <p className="text-xs text-zinc-500">Never on this server: your prompts, replies, conversation history, the names in your personal history, summaries, searches and usage. A name you give a session here in the dashboard is stored here, but only you see it.</p>
       <Problem code={problem} />
     </Panel>
   );

@@ -106,7 +106,7 @@ export function FirstWorkspace({ auth, options, onChanged, onInvitation, onSignO
 }
 
 /** Approves a computer that shows a code in the A2A app. */
-export function ConnectComputer({ auth, account, code, onDone }: { auth: AuthApi; account: Account; code: string; onDone: () => void }) {
+export function ConnectComputer({ auth, account, code, onSettled, onDone }: { auth: AuthApi; account: Account; code: string; /** The code was used, refused or is no longer valid: there is nothing to come back to. */ onSettled: () => void; onDone: () => void }) {
   const [found, setFound] = useState<{ user_code: string; label: string | null } | undefined>();
   const [problem, setProblem] = useState<string | undefined>();
   const [team, setTeam] = useState(account.teams[0]?.team_id ?? '');
@@ -117,18 +117,24 @@ export function ConnectComputer({ auth, account, code, onDone }: { auth: AuthApi
     void auth.act<{ user_code: string; label: string | null }>('/device/request', { user_code: code }).then((result) => {
       if (!live) return;
       if (result.ok) setFound(result.data);
-      else setProblem(result.code);
+      else {
+        setProblem(result.code);
+        if (result.code === 'device_request_expired') onSettled();
+      }
     });
     return () => {
       live = false;
     };
+    // `onSettled` only clears what was remembered.
   }, [auth, code]);
   const decide = async (decision: 'approve' | 'deny') => {
     setBusy(true);
     const result = await auth.act('/device/decide', { user_code: code, decision, ...(decision === 'approve' ? { team_id: team } : {}) });
     setBusy(false);
-    if (result.ok) setDecided(decision);
-    else setProblem(result.code);
+    if (result.ok) {
+      setDecided(decision);
+      onSettled();
+    } else setProblem(result.code);
   };
   return (
     <section aria-label="Connect a computer" className="flex flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-6">

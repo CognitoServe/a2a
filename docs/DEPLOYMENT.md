@@ -35,7 +35,7 @@ The server listens on port 8443. Optional settings go in a file named `.env` bes
 Database passwords are created on the first start and kept in Docker volumes; you never need them. The database has no
 port on the host.
 
-## 3. First admin
+## 3. First owner
 ```powershell
 docker compose exec server node dist/server/scripts/admin.js bootstrap "<team name>" --url https://a2a.example.com:8443
 ```
@@ -112,7 +112,7 @@ A new major version of PostgreSQL needs a backup, an empty volume and a restore;
 `docker compose down` stops everything and keeps the data. **`docker compose down -v` also deletes all data.**
 
 ## Limits
-- One server. No reverse-proxy setup is provided: the server must receive HTTPS itself (a proxy in front has not been
-  tested).
+- One server process (rate limits are in its memory). For a public server with a proxy, automatic certificates, mail and
+  Google or GitHub sign-in: `docs/HOSTING.md`.
 - `docker compose ps` reports whether the server answers, not whether it can reach the database; the database has its
   own health state.

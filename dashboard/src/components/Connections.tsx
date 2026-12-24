@@ -76,7 +76,7 @@ export function Connections({ devices, now, addComputer }: { devices: Loadable<r
       {devices.state === 'loading' && <p className="mt-3 text-zinc-500">Checking your computers…</p>}
       {devices.state === 'failed' && <FailureNotice failure={devices.failure} />}
       {devices.state === 'ready' && devices.value.length === 0 && (
-        <p className="mt-3 text-zinc-400">No computer is connected yet. {addComputer ?? 'Install the A2A app on it and choose "Join my team".'}</p>
+        <p className="mt-3 text-zinc-400">No computer is connected yet. {addComputer ?? 'Install the A2A app on it and choose "With a team".'}</p>
       )}
       {devices.state === 'ready' &&
         devices.value.map((device) => (
@@ -89,7 +89,7 @@ export function Connections({ devices, now, addComputer }: { devices: Loadable<r
           </div>
         ))}
       {devices.state === 'ready' && devices.value.length > 0 && (
-        <p className="mt-3 text-xs text-zinc-500">Another computer: install the A2A app on it and choose &quot;Join my team&quot;.</p>
+        <p className="mt-3 text-xs text-zinc-500">Another computer: install the A2A app on it and choose &quot;With a team&quot;.</p>
       )}
     </section>
   );

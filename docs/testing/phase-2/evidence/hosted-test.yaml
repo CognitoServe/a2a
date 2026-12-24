@@ -1,0 +1,6 @@
+# For testing compose.hosted.yaml on a computer: loopback ports, own image names, Caddy's own test certificate.
+#   docker compose -p a2a-hosted-test -f compose.yaml -f compose.hosted.yaml -f docs/testing/phase-2/evidence/hosted-test.yaml ...
+services:
+  server: { image: a2a-server-hosted-test }
+  caddy:
+    ports: !override ["127.0.0.1:18080:80", "127.0.0.1:18443:443"]

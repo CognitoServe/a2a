@@ -6,12 +6,15 @@ set -eu
 umask 077
 random() { od -An -N32 -tx1 /dev/urandom | tr -d ' \n'; }
 
-for file in server.crt server.key; do
-  if [ ! -s "/tls/$file" ]; then
-    echo "a2a-prepare: deploy/tls/$file is missing (see docs/DEPLOYMENT.md)" >&2
-    exit 1
-  fi
-done
+# With a proxy in front (compose.hosted.yaml) the proxy holds the certificate, so none is needed here.
+if [ -z "${A2A_BEHIND_PROXY:-}" ]; then
+  for file in server.crt server.key; do
+    if [ ! -s "/tls/$file" ]; then
+      echo "a2a-prepare: deploy/tls/$file is missing (see docs/DEPLOYMENT.md)" >&2
+      exit 1
+    fi
+  done
+fi
 
 if [ ! -s /db-secrets/app-password ]; then
   random > /db-secrets/superuser-password
@@ -20,8 +23,14 @@ if [ ! -s /db-secrets/app-password ]; then
 fi
 rm -f /server-secrets/*
 printf 'postgres://a2a:%s@db:5432/a2a' "$(cat /db-secrets/app-password)" > /server-secrets/database-url
-cat /tls/server.crt > /server-secrets/server.crt
-cat /tls/server.key > /server-secrets/server.key
+if [ -z "${A2A_BEHIND_PROXY:-}" ]; then
+  cat /tls/server.crt > /server-secrets/server.crt
+  cat /tls/server.key > /server-secrets/server.key
+fi
+# Mail and sign-in secrets (docs/HOSTING.md): each file in deploy/secrets, by fixed name.
+for name in smtp-url google-client-secret github-client-secret; do
+  if [ -s "/provided/$name" ]; then cat "/provided/$name" > "/server-secrets/$name"; fi
+done
 
 # The images' own users: postgres in the database image, node in the server image.
 chown -R postgres:postgres /db-secrets

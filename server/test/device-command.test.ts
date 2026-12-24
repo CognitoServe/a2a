@@ -267,7 +267,7 @@ describe('device command', { skip: !WINDOWS }, () => {
         }
         child.on('close', (exit) => resolve({ code: exit, steps: text.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>), text, args: child.spawnargs.join(' ') }));
       });
-    const state = async () => JSON.parse((await a2a('status', '--json')).text) as { mode: string; server: { credential: string; label: string } | null; running: boolean; agents: { provider: string; found: boolean; hooks: string; last_event_at: string | null }[] };
+    const state = async () => JSON.parse((await a2a('status', '--json')).text) as { mode: string; server: { credential: string; label: string; workspace: string } | null; running: boolean; agents: { provider: string; found: boolean; hooks: string; last_event_at: string | null }[] };
 
     const untrusted = await link(true);
     assert.deepEqual([untrusted.code, untrusted.steps], [1, [{ step: 'failed', reason: 'certificate_not_trusted' }]], 'an unknown certificate is never accepted');
@@ -288,7 +288,7 @@ describe('device command', { skip: !WINDOWS }, () => {
     // Connected is not yet verified: that takes an event.
     assert.equal((await a2a('connect', '--no-autostart', '--yes')).code, 0);
     const configured = await state();
-    assert.deepEqual([configured.mode, configured.running, configured.server?.label], ['team', true, 'Desk']);
+    assert.deepEqual([configured.mode, configured.running, configured.server?.label, configured.server?.workspace], ['team', true, 'Desk', 'Team A']);
     assert.deepEqual(configured.agents.map((a) => [a.provider, a.found, a.hooks, a.last_event_at]), [['claude-code', true, 'installed', null], ['codex', true, 'installed', null]]);
     const command = (json(codexFile).hooks['SessionStart'] as { hooks: { command: string }[] }[])[0]?.hooks[0]?.command ?? '';
     spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { input: JSON.stringify({ session_id: randomUUID(), hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8', windowsHide: true });

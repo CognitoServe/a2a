@@ -2013,3 +2013,14 @@ Full record: `docs/testing/individual-v1/` (report, matrix, bugs, readiness, san
   27 MB (reporter) idle; about 160 MB more once a window has been opened. An interrupted upgrade can leave a 0-byte
   `node.exe` under live hooks until the installer is run again.
 - **Not verified:** a clean computer, a Windows restart, the tray by eye, joining a real server from the window, SmartScreen.
+
+## EXP-4.52 — Accounts, onboarding and teams end to end (2026-12-24)
+- **Question:** can people register, connect a computer, invite each other and see each other's agents without a terminal,
+  with conversations staying on their computers?
+- **Method:** the real server over TLS with a throwaway database, separate browser profiles, the real desktop app and
+  synthetic agents (`docs/testing/phase-2/`). Google, GitHub and mail were local stand-ins.
+- **Result:** 51 of 51 end-to-end checks and 19 of 19 installer checks. A database dump held the activity but no prompt, file
+  or folder name, password or device secret. The hosted configuration ran locally with Caddy.
+- **Found by testing:** a mailed sign-up link lost the invitation; a used approval code was offered again; the first nightly
+  backup was of an empty database; the workspace name was lost when the app was killed.
+- **Not verified:** real Google, GitHub and mail; a public server; another physical computer; load.

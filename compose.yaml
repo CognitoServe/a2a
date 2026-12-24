@@ -2,6 +2,7 @@
 # Needs deploy/tls/server.crt and deploy/tls/server.key. Optional settings, in the environment or a .env file:
 #   A2A_PORT            port on this machine (default 8443)
 #   A2A_RETENTION_DAYS  days that activity is kept (default 30)
+#   A2A_PUBLIC_URL, A2A_SIGNUP, mail and Google/GitHub sign-in: docs/HOSTING.md
 name: a2a
 
 x-common: &common
@@ -19,6 +20,7 @@ services:
     volumes:
       - ./deploy/prepare.sh:/prepare.sh:ro
       - ./deploy/tls:/tls:ro
+      - ./deploy/secrets:/provided:ro
       - db-secrets:/db-secrets
       - server-secrets:/server-secrets
     # The image declares this path a volume; without this every run would leave an unnamed volume behind.
@@ -61,6 +63,14 @@ services:
       A2A_TLS_KEY: /run/a2a/server.key
       A2A_DATABASE_URL_FILE: /run/a2a/database-url
       A2A_RETENTION_DAYS: ${A2A_RETENTION_DAYS:-30}
+      A2A_PUBLIC_URL: ${A2A_PUBLIC_URL:-}
+      A2A_SIGNUP: ${A2A_SIGNUP:-invite}
+      A2A_MAIL_FROM: ${A2A_MAIL_FROM:-}
+      A2A_SMTP_URL_FILE: ${A2A_SMTP_URL_FILE:-}
+      A2A_GOOGLE_CLIENT_ID: ${A2A_GOOGLE_CLIENT_ID:-}
+      A2A_GOOGLE_CLIENT_SECRET_FILE: ${A2A_GOOGLE_CLIENT_SECRET_FILE:-}
+      A2A_GITHUB_CLIENT_ID: ${A2A_GITHUB_CLIENT_ID:-}
+      A2A_GITHUB_CLIENT_SECRET_FILE: ${A2A_GITHUB_CLIENT_SECRET_FILE:-}
     volumes:
       - server-secrets:/run/a2a:ro
     networks: [database, public]

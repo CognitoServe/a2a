@@ -679,5 +679,11 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   on it: 684 of 686; both failures are time limits on a fully loaded computer and pass alone.
 - Before distributing: code signing, publisher name, a test on a clean computer.
 
+## Phase 2: accounts, onboarding and teams (2026-12-24)
+- Accounts, workspaces, browser-approved connection, guided setup and hosting plan (D-068 to D-071, EXP-4.52,
+  `docs/HOSTING.md`, `docs/testing/phase-2/`). Database migration 0012. Built and tested locally only.
+- **Not applied to the owner's running server or installed app.** Migration 0012 cannot be undone: back up first.
+- Waiting for the owner: hosting, domain, mail provider, Google and GitHub clients, code signing, privacy notice.
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

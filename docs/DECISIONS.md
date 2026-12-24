@@ -697,6 +697,48 @@ Proposed technology choices are never recorded as Accepted.
 - **Trade-offs:** WebView2 holds about 160 MB once a window has been opened; Node.js security releases become A2A's to ship.
 - **Status:** Implemented; owner review pending. Signing, update hosting and publisher name are undecided.
 
+## D-068 — Accounts: extend our own sign-in, add email and providers (2026-12-24)
+- **Context:** strangers must be able to create accounts, and teams must still be able to host A2A themselves.
+- **Decision:** keep the existing sign-in (scrypt from Node.js, random sessions stored as hashes) and add:
+  - sign-up by email, where nothing exists and no password is asked for until the mailed link is opened;
+  - password reset, "keep me signed in" (30 idle days, 90 at most), a list of sign-ins, account deletion;
+  - Google and GitHub through the OAuth authorization-code flow with PKCE. Who signed in is read from the provider's own
+    address over TLS, so no token is parsed here and none is stored.
+  - A provider sign-in never joins an existing account because the address matches. The person connects it in Settings.
+  - `A2A_SIGNUP=invite` stays the default; `open` is for a public server.
+- **New dependency:** `nodemailer` 11.1.0 (no dependencies of its own): any SMTP provider works.
+- **Alternatives:** hosted sign-in (Auth0, Clerk, …) puts people's data in a second place and cannot be self-hosted;
+  Keycloak or Ory can, but add a second server to run; an authentication library would replace working, tested code.
+- **Trade-offs:** no two-step sign-in and no company single sign-on yet.
+- **Status:** Implemented; owner review pending. Not tried with real Google, GitHub or mail credentials.
+
+## D-069 — Workspace roles and sharing (2026-12-24)
+- **Decision:** a team is a workspace with owners, admins and members. Owners manage everything; admins invite and remove
+  members only; one owner always remains. The first admin of each existing team became its owner; **other admins keep their
+  role but can no longer invite or remove admins.**
+- Invitations go by link (1 to 50 uses, members only when shared) or by email. A mailed invitation proves the address, so
+  its link is never shown to the inviter.
+- Each person chooses per workspace: nothing, status (default), or status and activity categories (new, opt-in; changes
+  D-047, under which categories were for the owner only). They can also hide single projects, from owners too.
+- Members see a Team view built from the same rows as the session list. Someone who shares nothing appears by name only.
+- **Status:** Implemented; owner review pending.
+
+## D-070 — Connecting a computer by approving it in the browser (2026-12-24)
+- **Context:** people had to copy a code into a command, where it was visible as a program argument.
+- **Decision:** like the OAuth device flow (RFC 8628). The app keeps a 256-bit secret, shows a short code and opens the
+  browser; a signed-in person compares the code and approves for one workspace. The app then receives the existing one-time
+  enrollment code inside the reporter's process and uses it at once. The app never holds a login session.
+- `a2a.js link`, `unlink` and `status --json` serve the app. `unlink` returns to this computer only and keeps history.
+- **Trade-offs:** as with every device flow, someone can be talked into approving a stranger's computer. The page warns
+  about it, and such a computer could only report in that person's name, never read.
+- **Status:** Implemented; owner review pending.
+
+## D-071 — Hosting: one small server with Docker Compose (2026-12-24)
+- **Decision (proposed):** a virtual server with 2 GB running `compose.hosted.yaml`: Caddy, the A2A server, PostgreSQL and
+  nightly backups. Comparison and costs (about €8–10 a month): `docs/HOSTING.md`.
+- **Alternatives:** Render and Fly.io need changes to how the server recognises its proxy, and cost more with a database.
+- **Status:** Configuration tested locally. Nothing ordered or deployed; the owner decides.
+
 ## D-064 — Activity analytics without scores (2026-12-24)
 - **Decision:** observed counts and derived durations from the timeline; thresholds are parameters (idle gap,
   "no event" minutes) shown with every result; agent claims are quoted, never scored. No productivity score, completion

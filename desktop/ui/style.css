@@ -19,3 +19,12 @@ button.link{background:none;border:0;padding:0;color:var(--cyan);text-decoration
 pre{white-space:pre-wrap;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;font:12px/1.45 Consolas,monospace;color:#c8d3e6}
 details summary{cursor:pointer;color:var(--muted);margin-top:10px}
 #message{min-height:20px;color:var(--amber);white-space:pre-wrap}#message.ok{color:var(--green)}
+form.card label{margin:0}.plain{padding-left:18px;margin:8px 0}.plain li{margin:6px 0}.mono{font-family:Consolas,monospace;user-select:all}
+.steps{list-style:none;display:flex;gap:8px;padding:0;margin:0 0 20px;font-size:12px;color:var(--muted)}.steps li{flex:1;border-top:3px solid var(--line);padding-top:6px}
+.steps li.done{border-color:#0e7490}.steps li.now{border-color:var(--cyan);color:var(--text)}
+.code{font:600 30px Consolas,monospace;letter-spacing:.2em;text-align:center;color:var(--cyan);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;margin:12px 0}
+.agent{display:flex;align-items:flex-start;gap:12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;margin:10px 0}
+.agent .grow{flex:1}.agent p{margin:2px 0 0}.agent b{font-weight:600;color:var(--text);font-size:14px}.tag{font-size:12px;font-weight:600;border-radius:999px;padding:2px 10px;white-space:nowrap}
+.tag.verified{background:rgba(52,211,153,.15);color:var(--green)}.tag.waiting{background:rgba(251,191,36,.15);color:var(--amber)}.tag.none{background:rgba(138,153,181,.15);color:var(--muted)}
+.notice{border:1px solid rgba(251,191,36,.4);background:rgba(251,191,36,.08);border-radius:8px;padding:10px 14px;margin:12px 0;display:flex;gap:12px;align-items:center}.notice span{flex:1}
+.ok{color:var(--green)}[hidden]{display:none!important}

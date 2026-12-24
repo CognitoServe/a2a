@@ -1,22 +1,25 @@
 //! A2A desktop client (D-067): a tray icon, one small status window and the bundled reporter.
 //!
 //! The reporter is the same Node.js program as before, shipped with its own `node.exe` under `runtime\`. This shell never
-//! reads conversation content: it runs fixed `a2a.js` commands (status, start, stop, local-only, connect, setup, personal)
+//! reads conversation content: it runs fixed `a2a.js` commands (status, start, stop, local-only, link, unlink, connect, personal)
 //! and opens the local personal-history viewer in a second window. Closing a window does not stop monitoring; the
 //! tray stays until "Exit A2A", which also stops the reporter.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command, Stdio};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_opener::OpenerExt;
 
 /// CREATE_NO_WINDOW: the CLI runs without a console window flashing up.
 const NO_WINDOW: u32 = 0x0800_0000;
@@ -97,13 +100,17 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
     tauri::async_runtime::spawn_blocking(f).await.map_err(|_| "interrupted".to_string())
 }
 
+/// What the window shows: the reporter's own `status --json` (fixed values, no conversation content) and two settings.
 #[derive(serde::Serialize)]
 struct State {
     version: String,
-    running: bool,
-    configured: bool,
     autostart: bool,
-    status: String,
+    status: serde_json::Value,
+}
+
+fn status_json(rt: &Runtime) -> Result<serde_json::Value, String> {
+    let (_, text) = cli(rt, &["status", "--json"])?;
+    text.lines().rev().find_map(|line| serde_json::from_str(line).ok()).ok_or_else(|| "the bundled reporter gave no status; reinstall A2A".to_string())
 }
 
 #[tauri::command]
@@ -111,11 +118,14 @@ async fn state(app: AppHandle) -> Result<State, String> {
     let rt = runtime(&app)?;
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
     let version = app.package_info().version.to_string();
-    blocking(move || {
-        let status = cli(&rt, &["status"]).map(|(_, t)| t).unwrap_or_else(|e| e);
-        State { version, running: reporter_running(&rt), configured: configured(&rt), autostart, status }
-    })
-    .await
+    blocking(move || status_json(&rt).map(|status| State { version, autostart, status })).await?
+}
+
+/// The full text status, for "Details".
+#[tauri::command]
+async fn details(app: AppHandle) -> Result<String, String> {
+    let rt = runtime(&app)?;
+    blocking(move || cli(&rt, &["status"]).map(|(_, text)| text)).await?
 }
 
 /// The fixed actions the window may ask for; nothing else reaches the command line.
@@ -125,10 +135,12 @@ async fn action(app: AppHandle, name: String) -> Result<String, String> {
     let steps: Vec<Vec<&'static str>> = match name.as_str() {
         "start" => vec![vec!["start"]],
         "stop" => vec![vec!["stop"]],
-        // No team server: keep events on this computer. History goes on (and is waited for) before the hooks:
-        // a turn that arrives while it is still opening would not be recorded.
-        "local_only" => vec![vec!["local-only", "on"], vec!["personal", "on", "--yes"], vec!["connect", "--no-autostart", "--yes"]],
-        "connect" => vec![vec!["connect", "--no-autostart", "--yes"]],
+        // No team server: events stay on this computer. Agents and history are separate choices.
+        "local_only" => vec![vec!["local-only", "on"]],
+        "connect_claude" => vec![vec!["connect", "--claude", "--no-autostart", "--yes"]],
+        "connect_codex" => vec![vec!["connect", "--codex", "--no-autostart", "--yes"]],
+        "connect_both" => vec![vec!["connect", "--claude", "--codex", "--no-autostart", "--yes"]],
+        "unlink" => vec![vec!["unlink", "--yes"]],
         "personal_on" => vec![vec!["personal", "on", "--yes"]],
         "personal_off" => vec![vec!["personal", "off"]],
         _ => return Err("unknown action".into()),
@@ -150,22 +162,90 @@ async fn action(app: AppHandle, name: String) -> Result<String, String> {
     .await?
 }
 
-/// Join a team server with the address and one-time code from its dashboard. Validated here as well as by the CLI.
+/// The running `a2a.js link`, so that it can be cancelled; at most one.
+#[derive(Default)]
+struct Linking(Mutex<Option<Child>>);
+
+fn stop_linking(app: &AppHandle) {
+    if let Some(mut child) = app.state::<Linking>().0.lock().ok().and_then(|mut slot| slot.take()) {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+}
+
+fn https_origin(address: &str) -> Option<String> {
+    let url: tauri::Url = address.trim().parse().ok()?;
+    let plain = url.scheme() == "https" && url.username().is_empty() && url.password().is_none() && url.path() == "/" && url.query().is_none() && url.fragment().is_none();
+    (plain && url.host_str().is_some()).then(|| url.origin().ascii_serialization())
+}
+
+/// The person's own browser. `A2A_DESKTOP_NO_BROWSER` (automated tests) leaves it alone.
+fn open_in_browser(app: &AppHandle, url: &str) -> Result<(), String> {
+    if std::env::var_os("A2A_DESKTOP_NO_BROWSER").is_some() {
+        return Ok(());
+    }
+    app.opener().open_url(url, None::<&str>).map_err(|_| "the browser could not be opened".to_string())
+}
+
+/// Connects this computer: starts `a2a.js link`, opens the approval page in the person's own browser, and passes each
+/// step on to the window. The secret and the enrollment code stay inside the reporter's process: neither its arguments
+/// nor its output contain them.
 #[tauri::command]
-async fn join_team(app: AppHandle, server: String, code: String) -> Result<String, String> {
-    let server = server.trim().to_string();
-    let code = code.trim().to_string();
-    let server_ok = server.starts_with("https://") && server.len() <= 200 && !server.chars().any(|c| c.is_whitespace() || c == '"');
-    let code_ok = !code.is_empty() && !code.starts_with('-') && code.len() <= 128 && code.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
-    if !server_ok || !code_ok {
-        return Err("Enter the https:// address and the code exactly as your team's dashboard shows them.".into());
+async fn link(app: AppHandle, server: String, label: String) -> Result<(), String> {
+    let Some(origin) = https_origin(&server) else { return Err("invalid_server".into()) };
+    let label = label.trim().to_string();
+    if label.chars().count() > 40 || label.starts_with('-') || label.chars().any(char::is_control) {
+        return Err("invalid_label".into());
     }
     let rt = runtime(&app)?;
-    blocking(move || {
-        let (code_out, text) = cli(&rt, &["setup", &server, &code, "--keep-queued", "--yes"])?;
-        if code_out == 0 { Ok(text) } else { Err(text) }
-    })
-    .await?
+    stop_linking(&app);
+    let mut command = Command::new(&rt.node);
+    command.arg(&rt.cli).args(["link", &origin, "--progress"]);
+    if !label.is_empty() {
+        command.args(["--label", &label]);
+    }
+    if let Some(root) = &rt.root {
+        command.arg("--root").arg(root);
+    }
+    command.env_remove("A2A_DEV_TOKEN").creation_flags(NO_WINDOW).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
+    let mut child = command.spawn().map_err(|_| "enrollment_failed".to_string())?;
+    let Some(output) = child.stdout.take() else { return Err("enrollment_failed".into()) };
+    if let Ok(mut slot) = app.state::<Linking>().0.lock() {
+        *slot = Some(child);
+    }
+    std::thread::spawn(move || {
+        let mut ended = false;
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            let Ok(step) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            if step["step"] == "code" {
+                // Only the approval page of the address the person entered is ever opened.
+                if let Some(url) = step["url"].as_str().filter(|url| url.starts_with(&format!("{origin}/#connect="))) {
+                    let _ = open_in_browser(&app, url);
+                }
+            } else {
+                ended = true;
+            }
+            let _ = app.emit_to("main", "link", step);
+        }
+        if !ended {
+            let _ = app.emit_to("main", "link", serde_json::json!({ "step": "failed", "reason": "stopped" }));
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_link(app: AppHandle) {
+    stop_linking(&app);
+}
+
+/// Opens the dashboard of the server this computer is connected to, in the person's browser.
+#[tauri::command]
+async fn open_dashboard(app: AppHandle) -> Result<(), String> {
+    let rt = runtime(&app)?;
+    let status = blocking(move || status_json(&rt)).await??;
+    let Some(origin) = status["server"]["url"].as_str().and_then(https_origin) else { return Err("not connected to a server".into()) };
+    open_in_browser(&app, &origin)
 }
 
 #[tauri::command]
@@ -224,6 +304,7 @@ fn show_main(app: &AppHandle) {
 
 /// "Exit A2A": stops monitoring, then the app. (Closing a window does neither.)
 fn quit(app: &AppHandle) {
+    stop_linking(app);
     if let Ok(rt) = runtime(app) {
         let _ = cli(&rt, &["stop"]);
     }
@@ -233,8 +314,10 @@ fn quit(app: &AppHandle) {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(tauri_plugin_opener::init())
+        .manage(Linking::default())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_ARG])))
-        .invoke_handler(tauri::generate_handler![state, action, join_team, set_autostart, open_history, exit_app])
+        .invoke_handler(tauri::generate_handler![state, details, action, link, cancel_link, open_dashboard, set_autostart, open_history, exit_app])
         .setup(|app| {
             let handle = app.handle().clone();
             let open = MenuItem::with_id(app, "open", "Open A2A", true, None::<&str>)?;

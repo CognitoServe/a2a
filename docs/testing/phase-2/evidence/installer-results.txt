@@ -1,0 +1,20 @@
+﻿PASS  no Node.js, npm, Git or Docker on PATH
+PASS  installs silently
+PASS  first run opens at the welcome page
+PASS  this computer only, without account or internet address
+PASS  no hook before consent
+PASS  agents and private history after consent
+PASS  a conversation is recorded and the agent shown as reporting
+PASS  setup ends at the home page
+PASS  upgrade over the running app
+PASS  monitoring resumes by itself
+PASS  history, hooks and choice survive
+PASS  setup is not repeated
+PASS  uninstall removes program, hooks and reporter
+PASS  and keeps personal data
+PASS  reinstall
+PASS  finds the kept data and offers to connect the agents again
+PASS  uninstall with "Also delete my A2A data" deletes it
+PASS  nothing of the test is left in Windows
+PASS  an installed A2A kept running untouched
+19 of 19 pass

@@ -1,0 +1,75 @@
+# For a public server: adds a Caddy front with automatic certificates, and nightly backups (docs/HOSTING.md).
+#
+#   docker compose -f compose.yaml -f compose.hosted.yaml up -d --build --wait
+#
+# Needs in .env:  A2A_DOMAIN=a2a.example.com   (its DNS record must already point here; ports 80 and 443 open)
+# The server itself is reachable only from Caddy: no published port, and it refuses every other address.
+services:
+  prepare:
+    environment:
+      A2A_BEHIND_PROXY: "1"
+
+  server:
+    environment:
+      A2A_SERVER_HOST: 172.30.80.3
+      A2A_TRUSTED_PROXY: 172.30.80.2
+      A2A_TLS_CERT: ""
+      A2A_TLS_KEY: ""
+      A2A_PUBLIC_URL: https://${A2A_DOMAIN:?set A2A_DOMAIN in .env}
+    ports: !reset []
+    networks: !override
+      database: {}
+      public: { ipv4_address: 172.30.80.3 }
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    depends_on:
+      server: { condition: service_healthy }
+    environment:
+      A2A_DOMAIN: ${A2A_DOMAIN}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    ports: ["80:80", "443:443", "443:443/udp"]
+    networks:
+      public: { ipv4_address: 172.30.80.2 }
+    logging:
+      driver: json-file
+      options: { max-size: 10m, max-file: "3" }
+
+  backup:
+    image: postgres:18-bookworm
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    entrypoint: ["sh", "/backup.sh"]
+    cap_drop: [ALL]
+    cap_add: [DAC_OVERRIDE]
+    # After the server has created its tables: a backup of an empty database would look like a good one.
+    depends_on:
+      server: { condition: service_healthy }
+    environment:
+      A2A_BACKUP_DAYS: ${A2A_BACKUP_DAYS:-14}
+    volumes:
+      - ./deploy/backup.sh:/backup.sh:ro
+      - db-secrets:/run/a2a:ro
+      - backups:/backups
+    tmpfs: [/tmp, /var/lib/postgresql]
+    networks: [database]
+    logging:
+      driver: json-file
+      options: { max-size: 1m, max-file: "2" }
+
+networks:
+  public:
+    ipam:
+      config: [{ subnet: 172.30.80.0/29 }]
+
+volumes:
+  caddy-data: {}
+  caddy-config: {}
+  backups: {}

@@ -1,0 +1,26 @@
+{
+  "productName": "A2A Test",
+  "mainBinaryName": "A2ATest",
+  "identifier": "app.a2a.desktop.test",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "A2A Test",
+        "width": 920,
+        "height": 700,
+        "minWidth": 380,
+        "minHeight": 480,
+        "create": false,
+        "center": true
+      }
+    ]
+  },
+  "bundle": {
+    "windows": {
+      "nsis": {
+        "compression": "none"
+      }
+    }
+  }
+}

@@ -36,7 +36,7 @@ import { askAtTerminal, enroll } from './enroll-main.js';
 import type { Provider } from './event.js';
 import { QUEUE_DIRECTORY } from './event-queue.js';
 import { hookStates } from './integrations.js';
-import { link, unlink, type LinkStep } from './link.js';
+import { link, unlink, workspaceName, type LinkStep } from './link.js';
 import { isLocalOnly, setLocalOnly } from './local-only.js';
 import { installManagedProgram, managedProgramDir, prepareManagedHooksDir, windowsMachine, type Machine } from './codex-managed.js';
 import { changeHooks, claudeConfigDir, codexConfigDir, codexManagedDir, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
@@ -405,7 +405,7 @@ async function statusJson(io: Io, root: string): Promise<number> {
       status_version: 1,
       running: answer.ok,
       mode: enrolled !== undefined ? 'team' : isLocalOnly(directory) ? 'local' : 'none',
-      server: enrolled === undefined ? null : { url: enrolled.server_url, label: enrolled.label, credential: typeof stats?.['credential'] === 'string' ? stats['credential'] : 'unknown' },
+      server: enrolled === undefined ? null : { url: enrolled.server_url, label: enrolled.label, workspace: workspaceName(directory), credential: typeof stats?.['credential'] === 'string' ? stats['credential'] : 'unknown' },
       waiting: answer.ok ? answer.queued : null,
       delivery_failures: typeof stats?.['consecutive_failures'] === 'number' ? stats['consecutive_failures'] : 0,
       agents: [agent('claude-code', hooks.claude_code), agent('codex', hooks.codex)],

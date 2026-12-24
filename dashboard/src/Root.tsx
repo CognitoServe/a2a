@@ -189,7 +189,7 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
     signedOut();
   };
   if (team === undefined) return <Centered><FirstWorkspace auth={auth} options={options} onChanged={reload} onInvitation={(invite) => setPurpose({ ...purpose, invite })} onSignOut={() => void signOut()} /></Centered>;
-  if (purpose.connect !== undefined) return <Centered><ConnectComputer auth={auth} account={account} code={purpose.connect} onDone={() => setPurpose({})} /></Centered>;
+  if (purpose.connect !== undefined) return <Centered><ConnectComputer auth={auth} account={account} code={purpose.connect} onSettled={() => remember({})} onDone={() => setPurpose({})} /></Centered>;
 
   if (purpose.failed !== undefined) {
     // Connecting Google or GitHub in Settings did not work; the person is still signed in.

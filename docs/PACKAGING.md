@@ -39,8 +39,10 @@ Electron's real advantage is one language and one bundled Node.js. It lost on ha
 
 ## Behaviour
 - Closing a window never stops monitoring. **Exit A2A** (window or tray) stops the reporter and the app.
-- First run offers *Just this computer* or *Join my team*. Hooks are added only after that click. History is recording
-  before hooks are added, so the first turn is not missed.
+- First run: *Just this computer* or *With a team* (approved in the browser, D-070), then which agents to connect, then a
+  check. Hooks and private history are separate choices; history is off unless ticked. It is recording before hooks are
+  added, so the first turn is not missed. An interrupted setup resumes where it stopped.
+- *Set up* means A2A's hooks are in the agent's settings. *Reporting* appears only after a real event from that agent.
 - **Upgrade:** closes A2A, stops the reporter, replaces files, starts A2A again. Data, settings and hooks stay.
 - **Interrupted upgrade:** data and hooks stay, but monitoring is off and the hooks may point to an incomplete program
   until the installer is run again, which repairs it.
@@ -58,7 +60,8 @@ cd ..\desktop; npm ci; npm run build; npm run checksums
 
 Output: `desktop\src-tauri\target\release\bundle\nsis\A2A_<version>_x64-setup.exe` and `SHA256SUMS.txt`. Set the version in
 `tauri.conf.json`, `Cargo.toml` and `package.json`. The bundled Node.js is pinned in `desktop/node-runtime.json`: the build
-downloads that version once from nodejs.org and refuses it unless the SHA-256 and the publisher's signature match. When only
+downloads that version once from nodejs.org and refuses it unless the SHA-256 and the publisher's signature match. `npm run build:test` makes a quick build that runs beside an
+installed A2A. When only
 the bundled files changed, `npm run stage` and `npx tauri bundle` repackage without compiling. Silent install: `/S`; without shortcuts: `/NS`; folder: `/D=<path>` (last).
 
 ## Before distributing
@@ -83,18 +86,15 @@ ends updates, leaking it lets someone else ship them. Hosting choices are GitHub
 storage (cheap, own domain) or a team's own server (private, but every team maintains it). An update check also tells the
 host that a computer runs A2A, so it should be a visible setting.
 
-## Hosting a team server for non-technical teams (undecided)
-Someone must run the team server. The choices are self-hosting (works today), a server hosted by us (needs multi-tenant
-review, an operator and legal terms) or one-click cloud templates. The desktop client works with any of them. A self-signed
-server certificate is not accepted by *Join my team*; use a publicly trusted one, or `a2a.js setup --ca`.
+## Hosting a team server for non-technical teams
+See `docs/HOSTING.md`. The desktop client works with any A2A server. A self-signed
+server certificate is not accepted by *With a team*; use a publicly trusted one, or `a2a.js setup --ca`.
 
 ## Security notes
 - **Pages have no power.** The history window shows the local viewer and is refused every app command (tested). The status
-  window can call six fixed commands and never sees conversation content.
+  window can call a few fixed commands and never sees conversation content, passwords or credentials.
 - **Install folder.** The default folder is writable by the user, as with any per-user program. A folder such as `D:\A2A`
   can inherit write access for other users of the computer, who could then replace the program. Keep the default.
-- **One-time team code.** It is passed to the bundled reporter as a command-line argument, so other programs of the same
-  user could see it briefly. It works once.
 - **Checksums** detect a damaged download. They do not prove who made it; only signing does.
 - **WebView2** is part of Windows 11. If it is missing, the installer downloads it from Microsoft.
 - This was reviewed by its developer, not by an independent auditor.
@@ -105,5 +105,5 @@ server certificate is not accepted by *Join my team*; use a publicly trusted one
   WebView2, which stays until Exit.
 - First setup takes 10 to 40 seconds, mostly creating and checking protected folders.
 - Codex needs its own one-time trust step for hooks; A2A cannot do it.
-- Leaving a team, or moving from a team back to this computer only, has no button.
+- A computer reports to one workspace at a time. To change it, disconnect and connect again.
 - `A2A_DESKTOP_ROOT` moves the data folder for tests. Without it, any copy of the app uses the real one.

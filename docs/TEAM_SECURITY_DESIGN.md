@@ -3,6 +3,10 @@
 Status: **Accepted 2026-12-20** with D1–D9 as recommended (§10). Nothing implemented yet; steps 7a–7f (§11)
 are implemented one approved step at a time.
 
+**Changed in Phase 2 (2026-12-24):** open sign-up, email, Google and GitHub (D-068), owners and finer sharing (D-069), and
+connecting computers by browser approval (D-070). Where this document differs, those decisions apply. In particular, one
+deployment can now hold unrelated workspaces; the review of that is in `docs/SECURITY_REVIEW_2026-12.md`.
+
 ## 1. Today (verified, D-025, D-031, P-020)
 - One static development token (`A2A_DEV_TOKEN`) authenticates every reporter and every API read.
 - The server refuses non-loopback binding because there is no TLS.

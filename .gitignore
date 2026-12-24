@@ -22,3 +22,7 @@ graphify-out/
 # Acceptance-test screenshots of the real deployment (real metadata; never commit)
 docs/testing/individual-v1/screenshots/private/
 docs/testing/individual-v1/*.zip
+
+# Mail and sign-in secrets of a deployment (docs/HOSTING.md)
+deploy/secrets/*
+!deploy/secrets/README.md

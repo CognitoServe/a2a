@@ -10,38 +10,86 @@
 <body>
 <header><span class="dot"></span><b>A2A</b><span class="muted">Agent monitor</span><span id="version" class="muted small"></span></header>
 <main>
-  <section id="welcome" hidden>
+  <ol id="steps" class="steps" aria-label="Setup steps" hidden><li>Welcome</li><li>Where</li><li>Agents</li><li>Check</li></ol>
+
+  <section id="s-welcome" hidden>
     <h1>Welcome to A2A</h1>
-    <p>A2A shows what your Claude Code and Codex agents are doing, keeps a private history of your prompts and their answers on this computer, and can notify you when an agent needs you. It never controls an agent.</p>
+    <p>A2A shows what your Claude Code and Codex agents are doing: working, waiting for you, or finished.</p>
+    <ul class="plain">
+      <li><b>It only watches.</b> It never sends prompts, approves requests or stops an agent.</li>
+      <li><b>Your conversations stay on this computer.</b> No account or team ever receives them.</li>
+      <li><b>You decide.</b> Nothing is connected before you agree to it on the next pages.</li>
+    </ul>
+    <button id="welcome-next" class="primary">Get started</button>
+  </section>
+
+  <section id="s-where" hidden>
+    <h1>How do you want to use A2A?</h1>
     <div class="choices">
       <div class="card">
         <h2>Just this computer</h2>
-        <p>No server and no account. Everything stays on this computer.</p>
-        <p class="small muted">A2A adds its hooks to the Claude Code and Codex settings for your Windows account, so the agents tell A2A what they do. Remove them any time by uninstalling A2A.</p>
+        <p>No account and no internet needed. Everything stays here.</p>
         <button id="local" class="primary">Use on this computer</button>
       </div>
-      <div class="card">
-        <h2>Join my team</h2>
-        <p>Your team's A2A server shows everyone's agents. Your administrator gives you the address and a one-time code (Settings &gt; Connections &gt; Add this computer).</p>
-        <label>Server address<input id="server" placeholder="https://a2a.example.com" autocomplete="off" spellcheck="false"></label>
-        <label>One-time code<input id="code" autocomplete="off" spellcheck="false"></label>
-        <button id="join">Join team</button>
-      </div>
+      <form class="card" id="team-form">
+        <h2>With a team</h2>
+        <p>Teammates see each other's agent status. Your browser opens so you can sign in or create an account.</p>
+        <label>Address of your A2A server<input id="server" placeholder="https://a2a.example.com" autocomplete="off" spellcheck="false" required></label>
+        <label>Name for this computer (your team sees it)<input id="label" maxlength="40" placeholder="My laptop" autocomplete="off"></label>
+        <button id="join" type="submit">Continue in the browser</button>
+      </form>
     </div>
-    <label class="check"><input type="checkbox" id="autostart-first" checked> Start A2A when I sign in to Windows</label>
+    <p id="keep-local" class="small muted" hidden><button id="back-home" class="link">Back</button></p>
   </section>
 
-  <section id="home" hidden>
-    <div class="state"><span id="pill" class="pill"></span><span id="summary"></span></div>
-    <div class="row">
-      <button id="history" class="primary">Open personal history</button>
-      <button id="toggle"></button>
-      <button id="connect">Connect agents found here</button>
+  <section id="s-approve" hidden>
+    <h1>Approve this computer in your browser</h1>
+    <p>Sign in on the page that opened and check that it shows this code:</p>
+    <p id="code" class="code" aria-label="Code"></p>
+    <p id="approve-status" class="muted" role="status">Waiting for your approval…</p>
+    <p class="small muted">No page opened? Go to this address yourself: <span id="approve-url" class="mono"></span></p>
+    <button id="cancel-link">Cancel</button>
+  </section>
+
+  <section id="s-agents" hidden>
+    <h1>Connect your agents</h1>
+    <p id="connected-to" class="ok" hidden></p>
+    <div id="agent-choices"></div>
+    <div class="card">
+      <h2>What this changes and what A2A then sees</h2>
+      <ul class="plain small">
+        <li>A2A adds its hooks to the settings of the agents you tick. Your other settings stay, and uninstalling A2A removes the hooks.</li>
+        <li>The agents then tell A2A when a session starts, works, waits for permission, finishes or fails, and what kind of work it was (reading, editing, a command…).</li>
+        <li id="sent-team" hidden>Your team's server receives only that. Never prompts, replies, commands, file names or contents.</li>
+        <li id="sent-local" hidden>Nothing is sent anywhere.</li>
+      </ul>
     </div>
+    <label class="check"><input type="checkbox" id="personal"> Also keep a private history of my prompts and the agents' answers <b>on this computer</b> (encrypted, 30 days; you can change this any time)</label>
+    <label class="check"><input type="checkbox" id="autostart-first" checked> Start A2A when I sign in to Windows</label>
+    <div class="row"><button id="agents-next" class="primary">Agree and connect</button><button id="agents-skip">Not now</button></div>
+  </section>
+
+  <section id="s-check" hidden>
+    <h1>Check that it works</h1>
+    <p>Start a new session in each agent and send any message. A2A shows here when it really hears from it.</p>
+    <div id="agent-checks"></div>
+    <div class="row"><button id="check-done" class="primary">Finish</button></div>
+  </section>
+
+  <section id="s-home" hidden>
+    <div class="state"><span id="pill" class="pill"></span><span id="summary"></span></div>
+    <div id="notices"></div>
+    <div class="row">
+      <button id="dashboard" class="primary" hidden>Open team dashboard</button>
+      <button id="history">Open personal history</button>
+      <button id="toggle"></button>
+    </div>
+    <h2>Agents</h2>
+    <div id="agents"></div>
     <label class="check"><input type="checkbox" id="autostart"> Start A2A when I sign in to Windows</label>
     <p class="small muted">Closing this window keeps monitoring in the background (A2A icon in the taskbar's notification area). To stop everything use <button id="exit" class="link">Exit A2A</button>.</p>
-    <p id="join-later" class="small muted" hidden>Using A2A with a team? <button id="show-join" class="link">Join my team</button></p>
-    <details><summary>Details</summary><pre id="status"></pre></details>
+    <p class="small muted" id="team-line"></p>
+    <details id="details"><summary>Details</summary><pre id="status"></pre></details>
   </section>
   <p id="message" role="status"></p>
 </main>

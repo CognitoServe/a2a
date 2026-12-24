@@ -1,2 +1,3 @@
 # Run inside Linux containers: must keep LF endings on a Windows checkout.
 deploy/*.sh text eol=lf
+deploy/Caddyfile text eol=lf

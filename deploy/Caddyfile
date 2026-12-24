@@ -1,0 +1,18 @@
+# The public front (compose.hosted.yaml). Caddy gets and renews the certificate for A2A_DOMAIN by itself, sends plain HTTP
+# visitors to HTTPS, and replaces any X-Forwarded-* header a visitor sends, so the server sees the real address.
+# No access log: addresses and paths of visitors are not kept.
+{
+	admin off
+}
+
+{$A2A_DOMAIN} {
+	request_body {
+		max_size 2MB
+	}
+	reverse_proxy 172.30.80.3:8443 {
+		transport http {
+			dial_timeout 5s
+			response_header_timeout 30s
+		}
+	}
+}
