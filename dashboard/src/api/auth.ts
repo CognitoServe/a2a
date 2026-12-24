@@ -5,6 +5,8 @@
  * the development proxy these routes do not exist (404): the dashboard then runs without sign-in.
  */
 
+import type { Provider } from './types.ts';
+
 export type Role = 'owner' | 'admin' | 'member';
 export type ProviderName = 'google' | 'github';
 
@@ -62,6 +64,70 @@ export interface Person {
   readonly antigravity?: number;
   readonly working?: number;
   readonly needs_attention?: number;
+}
+/** What is new in a workspace for the reader, as far as they want to hear of it, and their choices (D-080). */
+export interface TeamNotices {
+  readonly handoffs: number;
+  readonly posts: number;
+  readonly overlaps: number;
+  readonly notify: readonly string[];
+  readonly share_usage: boolean;
+}
+export interface Overlap {
+  readonly repository: string;
+  readonly me: boolean;
+  readonly sessions: readonly { readonly owner: string; readonly me: boolean; readonly provider: Provider; readonly branch: string | null; readonly session_ref: string; readonly last_event_at: string }[];
+}
+export interface TeamFeed {
+  readonly feed: readonly { readonly at: string; readonly what: string; readonly who: string; readonly me: boolean; readonly provider: Provider | null; readonly repository: string | null; readonly session_ref: string | null; readonly title: string | null }[];
+  readonly overlaps: readonly Overlap[];
+  readonly projects: readonly { readonly repository: string; readonly sessions: number; readonly open: number; readonly people: readonly string[]; readonly providers: readonly Provider[]; readonly last_event_at: string }[];
+}
+/** A text its author wrote and shared. */
+export interface Post {
+  readonly post_id: string;
+  readonly kind: 'handoff' | 'summary' | 'standup';
+  readonly title: string;
+  readonly body: string;
+  readonly author: string;
+  readonly mine: boolean;
+  readonly recipient: string | null;
+  readonly to_me: boolean;
+  readonly repository: string | null;
+  readonly session_ref: string | null;
+  readonly state: string;
+  readonly state_by: string | null;
+  readonly i_answered: boolean;
+  readonly created_at: string;
+}
+export interface SharedProject {
+  readonly people: readonly { readonly name: string; readonly sessions: number; readonly last_event_at: string; readonly branches: readonly string[] }[];
+  readonly days: readonly { readonly day: string; readonly provider: Provider; readonly sessions: number }[];
+  readonly sessions: readonly { readonly session_ref: string; readonly owner: string; readonly provider: Provider; readonly status: string; readonly branch: string | null; readonly last_event_at: string }[];
+  readonly overlaps: readonly Overlap[];
+  readonly posts: readonly Post[];
+}
+export interface Standup {
+  readonly people: readonly {
+    readonly name: string;
+    readonly me: boolean;
+    readonly waiting: number;
+    readonly projects: readonly { readonly repository: string | null; readonly sessions: number; readonly providers: readonly Provider[] }[];
+    readonly notes: readonly { readonly kind: string; readonly title: string; readonly body: string; readonly repository: string | null }[];
+  }[];
+}
+export interface TeamUsage {
+  readonly days: number;
+  readonly members: number;
+  readonly sharing: number;
+  readonly i_share: boolean;
+  readonly usage: readonly { readonly name: string; readonly me: boolean; readonly provider: Provider; readonly day: string; readonly sessions: number; readonly prompts: number; readonly tool_runs: number; readonly failures: number }[];
+}
+export interface HistoryEntry {
+  readonly at: string;
+  readonly action: string;
+  readonly actor: string | null;
+  readonly person: string | null;
 }
 export interface SignIn {
   readonly session_id: string;

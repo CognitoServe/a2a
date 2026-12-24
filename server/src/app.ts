@@ -190,7 +190,7 @@ export function buildApp(options: AppOptions): FastifyInstance {
   });
 
   app.setNotFoundHandler((_request, reply) => fail(reply, 404, 'not_found'));
-  const web = options.web === undefined ? undefined : registerWeb(app, { ...options.web, pool: options.pool });
+  const web = options.web === undefined ? undefined : registerWeb(app, { now: options.now, ...options.web, pool: options.pool });
 
   app.get('/health', async () => ({ status: 'ok' }));
 

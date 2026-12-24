@@ -708,6 +708,7 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **Critical fix (D-074):** personal history was encrypted with a fixed zero key. The installed 0.2.1 still has this.
 - Block 2, daily workspace (D-075): Today, recovery, one search, notification centre, live tray.
 - Blocks 3 to 6 (D-076 to D-079, EXP-4.55): projects and reports, read-only GitHub, private library, comparisons, budgets and replay.
+- Block 7, team space (D-080, migration 0014): feed, shared projects, handoffs, standup, opt-in usage, history, notices.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

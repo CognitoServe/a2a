@@ -304,6 +304,7 @@ export function SettingsView({ account, onDevices }: { account: ReactNode; /** O
           <li>How many Claude Code, Codex and Antigravity processes run on each device, every minute. Counts only.</li>
           <li>That a monitored Claude Code session&apos;s process exited without reporting an end (process IDs stay on your computer).</li>
           <li>Folder and branch labels you chose, and names you give sessions.</li>
+          <li>In a workspace: handoffs and notes you write and share there.</li>
         </ul>
         <p className="text-base text-muted">The server never receives prompts, responses, commands, tool arguments, file contents, paths or secrets. A2A observes only: it cannot send prompts, approve requests or stop agents.</p>
         <p className="text-base text-muted">Process counts and session names are shown to you only, never to teammates. Activity categories are too, unless you choose to share them.</p>

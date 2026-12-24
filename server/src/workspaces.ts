@@ -33,7 +33,7 @@ export async function createWorkspace(pool: pg.Pool, userId: string, name: strin
     if ((owned.rows[0]?.n ?? 0) >= MAX_OWNED_WORKSPACES) return undefined;
     await client.query('INSERT INTO teams (team_id, name) VALUES ($1, $2)', [teamId, name]);
     await client.query("INSERT INTO memberships (team_id, user_id, role, sharing) VALUES ($1, $2, 'owner', 'status_only')", [teamId, userId]);
-    await audit(client, userId, 'team_created', teamId);
+    await audit(client, userId, 'team_created', teamId, teamId);
     return { teamId };
   });
 }
@@ -89,7 +89,7 @@ export async function removeMember(pool: pg.Pool, actorId: string, teamId: strin
     if (lastOwner(members, target.user_id)) return 'last_owner';
     if (target.user_id !== actorId && !manages(actor.role, target.role)) return 'forbidden';
     await endMembership(client, teamId, target.user_id);
-    await audit(client, actorId, 'member_removed', target.user_id);
+    await audit(client, actorId, 'member_removed', target.user_id, teamId);
     return 'removed';
   });
 }
@@ -102,7 +102,7 @@ export async function leaveWorkspace(pool: pg.Pool, userId: string, teamId: stri
     if (lastOwner(members, userId)) return 'last_owner';
     await endMembership(client, teamId, userId);
     if (deleteActivity) await deleteUserActivity(client, teamId, userId);
-    await audit(client, userId, 'member_left', teamId);
+    await audit(client, userId, 'member_left', teamId, teamId);
     return 'left';
   });
 }
@@ -121,7 +121,7 @@ export async function setRole(pool: pg.Pool, actorId: string, teamId: string, lo
     // An invitation carries its creator's authority only while they have it.
     if (role === 'member') await client.query('UPDATE invitations SET used_at = now() WHERE team_id = $1 AND created_by = $2 AND used_at IS NULL', [teamId, target.user_id]);
     if (role === 'admin') await client.query("UPDATE invitations SET used_at = now() WHERE team_id = $1 AND created_by = $2 AND role <> 'member' AND used_at IS NULL", [teamId, target.user_id]);
-    await audit(client, actorId, `role_${role}`, target.user_id);
+    await audit(client, actorId, `role_${role}`, target.user_id, teamId);
     return 'changed';
   });
 }
@@ -134,6 +134,7 @@ export async function deleteUserActivity(client: Queryable, teamId: string, user
     await client.query(`DELETE FROM ${table} WHERE team_id = $1 AND session_ref IN (${owned})`, values);
   }
   await client.query('DELETE FROM session_owners WHERE team_id = $1 AND user_id = $2', values);
+  await client.query('DELETE FROM team_posts WHERE team_id = $1 AND author_id = $2', values);
   const devices = 'SELECT reporter_id FROM reporter_credentials WHERE team_id = $1 AND user_id = $2';
   await client.query(`DELETE FROM contact_gaps WHERE team_id = $1 AND reporter_id IN (${devices})`, values);
   await client.query(`DELETE FROM reporters WHERE team_id = $1 AND reporter_id IN (${devices})`, values);
@@ -141,7 +142,7 @@ export async function deleteUserActivity(client: Queryable, teamId: string, user
 }
 
 /** Every table with a team's rows, children first. */
-const TEAM_TABLES = ['events', 'session_index', 'session_reporters', 'session_names', 'session_owners', 'contact_gaps', 'reporters', 'hidden_projects', 'invitations', 'enrollment_codes', 'device_requests', 'reporter_credentials', 'memberships', 'teams'];
+const TEAM_TABLES = ['team_posts', 'events', 'session_index', 'session_reporters', 'session_names', 'session_owners', 'contact_gaps', 'reporters', 'hidden_projects', 'invitations', 'enrollment_codes', 'device_requests', 'reporter_credentials', 'memberships', 'teams'];
 
 /** Deletes a workspace and everything stored for it. Run inside a transaction scoped to the team. */
 async function deleteTeamRows(client: Queryable, teamId: string): Promise<void> {
@@ -196,7 +197,7 @@ export async function deleteAccount(pool: pg.Pool, userId: string): Promise<{ re
     ).rows.map((row) => row.team_id);
     for (const teamId of alone) await deleteTeamRows(client, teamId);
     const touched = await client.query<{ team_id: string }>(
-      'SELECT team_id::text AS team_id FROM session_owners WHERE user_id = $1 UNION SELECT team_id::text FROM reporter_credentials WHERE user_id = $1 UNION SELECT team_id::text FROM hidden_projects WHERE user_id = $1',
+      'SELECT team_id::text AS team_id FROM session_owners WHERE user_id = $1 UNION SELECT team_id::text FROM reporter_credentials WHERE user_id = $1 UNION SELECT team_id::text FROM hidden_projects WHERE user_id = $1 UNION SELECT team_id::text FROM team_posts WHERE author_id = $1',
       [userId],
     );
     for (const { team_id: teamId } of touched.rows) await deleteUserActivity(client, teamId, userId);
@@ -253,7 +254,7 @@ export async function revokeInvitation(pool: pg.Pool, actorId: string, actorRole
   return withTeams(pool, [], async (client) => {
     const result = await client.query("UPDATE invitations SET used_at = now() WHERE team_id = $1 AND invitation_id = $2 AND used_at IS NULL AND ($3 OR role = 'member')", [teamId, invitationId, actorRole === 'owner']);
     if ((result.rowCount ?? 0) === 0) return false;
-    await audit(client, actorId, 'invitation_revoked', teamId);
+    await audit(client, actorId, 'invitation_revoked', teamId, teamId);
     return true;
   });
 }

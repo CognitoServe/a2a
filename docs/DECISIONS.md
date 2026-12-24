@@ -739,6 +739,23 @@ Proposed technology choices are never recorded as Accepted.
 - **Alternatives:** Render and Fly.io need changes to how the server recognises its proxy, and cost more with a database.
 - **Status:** Configuration tested locally. Nothing ordered or deployed; the owner decides.
 
+## D-080 — The shared part of a workspace (2026-12-24)
+- **Context:** a team wants activity, handoffs, summaries, standups and usage in one place. Until now the server held no
+  text that a person wrote, and conversations must stay on each computer.
+- **Decision:** the server stores a text only when its author writes it into the Team page, sees who will read it, and
+  confirms (`agreed: 'yes'`). Nothing is taken from conversations: the personal viewer still sends nothing to the server;
+  people copy and paste themselves. A text that looks like it contains a key is held back in the browser; this is help, not a guarantee.
+- **Handoffs** go to everyone or to one member. Only author and recipient see the latter; owners and admins do not, and it
+  is absent from the workspace history. A handoff can refer only to the author's own session.
+- **Feed, projects, standup and overlaps** are computed from sessions the reader may already see (`loadIndexedSessions`,
+  unchanged). An overlap means the same project label within half an hour and no known difference in branch, and is worded as potential.
+- **Usage** (prompts, tool runs, failures per day) is off for each person until they turn it on per workspace. Alphabetical, never ranked.
+- **Workspace history** is for owners and admins: membership, computers and shared notes, without anybody's personal choices.
+- **Notices** are a number beside *Team*, three kinds, each can be switched off. No mail.
+- **Texts are deleted** by their author, with the workspace, and after the retention period of the server.
+- **Refused:** automatic summaries, sending from the personal viewer, comments and reactions, rankings.
+- **Status:** Implemented. Migration 0014.
+
 ## D-079 — Comparisons, budgets and replay (2026-12-24)
 - **Context:** people want to know what their agents use and where they keep failing, across agents that report different things.
 - **Decision:** every number carries one of five labels: reported (the agent sent it), observed (counted from events),

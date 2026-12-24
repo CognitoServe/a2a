@@ -95,7 +95,7 @@ export async function createInvitation(db: Queryable, teamId: string, role: Role
      RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at`,
     [sha256(token), teamId, role, createdBy ?? null, (options.ttlMs ?? INVITATION_TTL_MS) / 1000, options.email ?? null, options.maxUses ?? 1],
   );
-  await audit(db, createdBy ?? null, 'invitation_created', teamId);
+  await audit(db, createdBy ?? null, 'invitation_created', teamId, teamId);
   return { token, expiresAt: result.rows[0]?.expires_at ?? '' };
 }
 
@@ -175,7 +175,7 @@ export async function acceptInvitation(
       [invitation.team_id, userId, invitation.role],
     );
     await client.query('UPDATE invitations SET uses = uses + 1, used_at = CASE WHEN uses + 1 >= max_uses THEN now() END WHERE token_hash = $1', [sha256(token)]);
-    await audit(client, userId, 'invitation_accepted', invitation.team_id);
+    await audit(client, userId, 'invitation_accepted', invitation.team_id, invitation.team_id);
     await client.query('COMMIT');
     return { ok: true, userId };
   } catch (error) {

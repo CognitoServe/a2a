@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import type { Account, AuthApi, AuthOptions, AuthState, Team } from './api/auth.ts';
+import type { Account, AuthApi, AuthOptions, AuthState, Team, TeamNotices } from './api/auth.ts';
 import type { StatusApi } from './api/types.ts';
 import { AccountSettings, Computers } from './account/AccountSettings.tsx';
 import { AcceptForm, ConfirmEmail, ConnectComputer, FirstWorkspace } from './account/Join.tsx';
 import { CompleteSignup, ResetPassword, SignInScreens } from './account/SignIn.tsx';
-import { TeamView } from './account/TeamView.tsx';
+import { TeamSpace } from './account/TeamSpace.tsx';
 import { Centered, link as linkStyle, message } from './account/ui.tsx';
 import { WorkspaceSettings } from './account/WorkspaceSettings.tsx';
 import { App, type AppProps } from './App.tsx';
@@ -74,6 +74,29 @@ function remember(purpose: Purpose): void {
   }
 }
 
+/** What is new in the workspace for the signed-in person, and a way to read it again now. */
+function useTeamNotices(auth: AuthApi, teamId: string | undefined, refreshMs: number): [TeamNotices | undefined, () => void] {
+  const [state, setState] = useState<{ teamId: string; notices: TeamNotices } | undefined>();
+  const [turn, setTurn] = useState(0);
+  useEffect(() => {
+    if (teamId === undefined) return undefined;
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const load = async () => {
+      const result = await auth.read<TeamNotices>(`/teams/${encodeURIComponent(teamId)}/notices`);
+      if (!live) return;
+      setState(result.ok ? { teamId, notices: result.data } : undefined);
+      if (refreshMs > 0) timer = setTimeout(() => void load(), refreshMs);
+    };
+    void load();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [auth, teamId, refreshMs, turn]);
+  return [state?.teamId === teamId ? state?.notices : undefined, useCallback(() => setTurn((n) => n + 1), [])];
+}
+
 /**
  * Chooses what to show: the dashboard alone in development mode (no sign-in exists behind the proxy), or, in team
  * mode, signing in and whatever the page was opened for, then the dashboard of one workspace. A session that ends while
@@ -137,6 +160,7 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
   const account = state?.mode === 'signed_in' ? state.account : undefined;
   const team: Team | undefined = account?.teams.find((t) => t.team_id === workspace) ?? account?.teams[0];
   const teamId = team?.team_id;
+  const [notices, readNotices] = useTeamNotices(auth, teamId, rest.refreshMs ?? TEAM_REFRESH_MS);
 
   // In team mode, an API answer of 401 means the login session ended, and lists are those of the chosen workspace.
   const guarded = useMemo<StatusApi>(() => {
@@ -203,10 +227,11 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
       api={guarded}
       refreshMs={TEAM_REFRESH_MS}
       {...rest}
-      team={<TeamView auth={auth} teamId={team.team_id} now={rest.now ?? Date.now} refreshMs={rest.refreshMs ?? TEAM_REFRESH_MS} />}
+      teamNews={(notices?.handoffs ?? 0) + (notices?.posts ?? 0) + (notices?.overlaps ?? 0)}
+      team={(sessions, onOpen) => <TeamSpace auth={auth} team={team} now={rest.now ?? Date.now} refreshMs={rest.refreshMs ?? TEAM_REFRESH_MS} notices={notices} onNotices={readNotices} sessions={sessions} onOpen={onOpen} />}
       account={
         <div className="space-y-5">
-          <WorkspaceSettings auth={auth} account={account} team={team} origin={origin} emailAvailable={options.email} mayCreate={mayCreate} onChanged={reload} />
+          <WorkspaceSettings auth={auth} account={account} team={team} origin={origin} emailAvailable={options.email} mayCreate={mayCreate} notices={notices} onNotices={readNotices} onChanged={reload} />
           <Computers auth={auth} account={account} team={team} origin={origin} />
           <AccountSettings auth={auth} account={account} options={options} onChanged={reload} onSignedOut={signedOut} />
         </div>

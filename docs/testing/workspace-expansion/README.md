@@ -11,7 +11,7 @@ owner's server, app, data or agent settings. States: **done**, **in progress**, 
 | 4 GitHub integration | done; a private repository with a real token was not tested (needs the owner's token) |
 | 5 Personal knowledge library | done |
 | 6 Resource and performance intelligence | done |
-| 7 Team collaboration | not started |
+| 7 Team collaboration | done |
 | 8 External integrations | not started |
 | 9 Design consistency | not started |
 | 10 Integrated validation | not started |
@@ -123,3 +123,20 @@ Blocks 3 and 4 together, whole reporter suite: 721/721.
 Blocks 3 to 6 together, whole reporter suite in five parallel parts: 727 passed, 1 failed. The failure was the timing
 test "serves no request before protection is verified (F2)" (a connection closed after 10.8 s, limit 9 s) while server
 builds ran beside it; alone it passed twice. It has failed under load before (EXP-4.46), so it is recorded as load, not as fixed.
+
+## Block 7: team
+
+| Check | Result |
+|---|---|
+| Another workspace's member gets 404 on every read and change; row-level security on the new table | pass |
+| A handoff to one person is invisible to everyone else, owners included, in lists, feed, standup and history | pass |
+| Sessions, overlaps and projects follow each person's existing sharing choice | pass |
+| Usage appears only after the person turns it on, and goes when they turn it off | pass |
+| Nothing is stored without the confirmation field; control and direction characters, long text and unknown fields refused | pass |
+| The form holds back texts that look like credentials; shows the exact text and readers before sending | pass |
+| Text of others is shown as text; Markdown export escapes it | pass |
+| All seven pages, form and settings at 1360 px, activity at 420 px, no console errors besides the 401 before signing in | pass |
+
+Automated: server 434/434 (two tests first still expected 13 migrations), dashboard 108/108.
+
+`server/test/live/team-preview.ts` serves the dashboard with an invented workspace for this kind of check.

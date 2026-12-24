@@ -33,6 +33,7 @@ export async function purgeExpiredActivity(pool: pg.Pool, days: number, stop?: A
   for (const teamId of teams) {
     const refs = await withTeams(pool, [teamId], async (client) => {
       await client.query('DELETE FROM contact_gaps WHERE team_id = $1 AND restored_at < now() - make_interval(days => $2)', [teamId, days]);
+      await client.query('DELETE FROM team_posts WHERE team_id = $1 AND created_at < now() - make_interval(days => $2)', [teamId, days]);
       const found = await client.query<{ session_ref: string }>(
         `SELECT session_ref FROM events WHERE team_id = $1 AND ${EXPIRED}
          UNION ${WITHOUT_EVENTS('session_owners')} UNION ${WITHOUT_EVENTS('session_reporters')} ORDER BY 1`,

@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
-import type { Account, AuthApi, Invitation, Member, Project, Role, Sharing, Team } from '../api/auth.ts';
+import type { Account, AuthApi, Invitation, Member, Project, Role, Sharing, Team, TeamNotices } from '../api/auth.ts';
 import { button, danger, Field, link, Panel, Problem, secondary, select, useProof } from './ui.tsx';
 
 export const SHARING_LABEL: Readonly<Record<Sharing, string>> = {
@@ -11,15 +11,50 @@ export const SHARING_LABEL: Readonly<Record<Sharing, string>> = {
   nothing: 'Nothing (only you see your sessions)',
 };
 
-export function WorkspaceSettings({ auth, account, team, origin, emailAvailable, mayCreate, onChanged }: { auth: AuthApi; account: Account; team: Team; origin: string; emailAvailable: boolean; mayCreate: boolean; onChanged: (teamId?: string) => Promise<void> }) {
+export function WorkspaceSettings({ auth, account, team, origin, emailAvailable, mayCreate, notices, onNotices, onChanged }: { auth: AuthApi; account: Account; team: Team; origin: string; emailAvailable: boolean; mayCreate: boolean; notices: TeamNotices | undefined; onNotices: () => void; onChanged: (teamId?: string) => Promise<void> }) {
   const manages = team.role !== 'member';
   return (
     <>
       <SharingPanel key={`share-${team.team_id}`} auth={auth} team={team} />
+      {notices !== undefined && <NoticePanel auth={auth} team={team} notices={notices} onNotices={onNotices} />}
       {manages && <People key={`people-${team.team_id}`} auth={auth} team={team} account={account} />}
       {manages && <Invitations key={`invite-${team.team_id}`} auth={auth} team={team} origin={origin} emailAvailable={emailAvailable} />}
       <WorkspacePanel key={`ws-${team.team_id}`} auth={auth} account={account} team={team} mayCreate={mayCreate} onChanged={onChanged} />
     </>
+  );
+}
+
+const NOTICE_LABEL = [
+  ['handoff', 'Handoffs for me that I have not answered'],
+  ['post', 'New notes and summaries for everyone'],
+  ['overlap', 'Someone else is active in a project I am working in'],
+] as const;
+
+/** What the number beside Team counts. Nothing is mailed. */
+function NoticePanel({ auth, team, notices, onNotices }: { auth: AuthApi; team: Team; notices: TeamNotices; onNotices: () => void }) {
+  const [problem, setProblem] = useState<string | undefined>();
+  return (
+    <Panel title={`What you hear from ${team.name}`} label="Team notices">
+      <fieldset className="space-y-1">
+        <legend className="text-meta text-faint">Counted beside Team in the menu.</legend>
+        {NOTICE_LABEL.map(([id, text]) => (
+          <label key={id} className="flex items-center gap-2 text-base text-body">
+            <input
+              type="checkbox"
+              checked={notices.notify.includes(id)}
+              onChange={async (e) => {
+                const next = NOTICE_LABEL.map(([n]) => n).filter((n) => (n === id ? e.target.checked : notices.notify.includes(n)));
+                const result = await auth.act(`/teams/${encodeURIComponent(team.team_id)}/preferences`, { notify: next.join(',') });
+                setProblem(result.ok ? undefined : result.code);
+                onNotices();
+              }}
+            />
+            {text}
+          </label>
+        ))}
+      </fieldset>
+      <Problem code={problem} />
+    </Panel>
   );
 }
 
@@ -76,7 +111,7 @@ function SharingPanel({ auth, team }: { auth: AuthApi; team: Team }) {
           ))}
         </fieldset>
       )}
-      <p className="text-meta text-faint">Never on this server: your prompts, replies, conversation history, the names in your personal history, summaries, searches and usage. A name you give a session here in the dashboard is stored here, but only you see it.</p>
+      <p className="text-meta text-faint">Never on this server, unless you write it into a handoff or note yourself: your prompts, replies, conversation history, the names in your personal history, summaries, searches and usage. A name you give a session here in the dashboard is stored here, but only you see it.</p>
       <Problem code={problem} />
     </Panel>
   );

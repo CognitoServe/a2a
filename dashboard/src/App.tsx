@@ -27,8 +27,10 @@ export interface AppProps {
   readonly account?: React.ReactNode;
   /** Team mode: the signed-in person and Sign out, shown in every header. */
   readonly user?: React.ReactNode;
-  /** Team mode: the people of the workspace. */
-  readonly team?: React.ReactNode;
+  /** Team mode: the page of the workspace, given the loaded sessions and a way to open one. */
+  readonly team?: (sessions: readonly SessionView[], onOpen: (ref: string) => void) => React.ReactNode;
+  /** Team mode: what is new there for this person. */
+  readonly teamNews?: number;
   /** The view shown first (default Overview). */
   readonly initialView?: View;
 }
@@ -36,14 +38,14 @@ export interface AppProps {
 const VIEW_INTRO: Readonly<Record<View, string>> = {
   overview: 'What your agents are doing, from observed events only.',
   live: 'Every open agent, grouped by what it needs. Read-only.',
-  team: 'Who is connected and what their agents are doing, as far as each person shares it.',
+  team: 'What this workspace works on, as far as each person shares it. Read-only towards agents.',
   history: 'All sessions, running and ended, with search and filters.',
   personal: 'Your own prompts and agent replies, kept on your computer only.',
   devices: 'Your reporters, their contact with the server, and the agents counted on each device.',
   settings: 'Your account and what A2A records.',
 };
 
-export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS, account, user, team, initialView = 'overview' }: AppProps) {
+export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS, account, user, team, teamNews = 0, initialView = 'overview' }: AppProps) {
   const [view, setView] = useState<View>(initialView);
   const [liveProvider, setLiveProvider] = useState<Provider | undefined>();
   const [liveDevice, setLiveDevice] = useState<string | undefined>();
@@ -97,7 +99,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
   // Below 768 px the navigation sits above the content instead of beside it (BUG-07: a fixed 960 px minimum cut the page off).
   return (
     <div className="flex h-screen flex-col overflow-hidden md:flex-row">
-      <Sidebar sessions={sessions} devices={devices} view={view} onView={setView} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} hidden={team === undefined ? ['team'] : []} />
+      <Sidebar sessions={sessions} devices={devices} view={view} onView={setView} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} teamNews={teamNews} hidden={team === undefined ? ['team'] : []} />
       <main id="sessions" className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-line px-4 py-3 md:min-h-[4.75rem] md:px-8">
           <div className="min-w-0">
@@ -121,7 +123,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
                   <LiveView sessions={sessions} devices={devices} filters={{ provider: liveProvider, device: liveDevice, person: livePerson, project: liveProject }} {...rows} />
                 </>
               )}
-              {view === 'team' && team}
+              {view === 'team' && team?.(loaded ?? [], setSelected)}
               {view === 'devices' && <DevicesView devices={devices} now={time} />}
               {view === 'personal' && <PersonalView />}
               {view === 'settings' && <SettingsView account={account} onDevices={() => setView('devices')} />}

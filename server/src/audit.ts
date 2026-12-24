@@ -36,12 +36,20 @@ export type AuditAction =
   | 'reporter_revoked'
   | 'sharing_nothing'
   | 'sharing_status_only'
-  | 'sharing_activity';
+  | 'sharing_activity'
+  | 'usage_shared'
+  | 'usage_private'
+  | 'post_shared'
+  | 'post_deleted'
+  | 'handoff_accepted'
+  | 'handoff_declined'
+  | 'handoff_done';
 
 export const AUDIT_RETENTION_DAYS = 365;
 
-export async function audit(db: Queryable, actor: string | null, action: AuditAction, target: string | null): Promise<void> {
-  await db.query('INSERT INTO audit_log (actor_user_id, action, target_id) VALUES ($1, $2, $3)', [actor, action, target]);
+/** `teamId`: makes the entry part of that workspace's history, which its owners and admins may read (D-080). */
+export async function audit(db: Queryable, actor: string | null, action: AuditAction, target: string | null, teamId: string | null = null): Promise<void> {
+  await db.query('INSERT INTO audit_log (actor_user_id, action, target_id, team_id) VALUES ($1, $2, $3, $4)', [actor, action, target, teamId]);
 }
 
 export async function purgeAuditLog(db: Queryable): Promise<number> {

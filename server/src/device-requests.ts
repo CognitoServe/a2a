@@ -58,7 +58,7 @@ export async function decideDeviceRequest(pool: pg.Pool, code: string, userId: s
       teamId === undefined ? [sha256(code), 'denied', null, null] : [sha256(code), 'approved', userId, teamId],
     );
     if ((decided.rowCount ?? 0) === 0) return false;
-    await audit(client, userId, teamId === undefined ? 'device_denied' : 'device_approved', teamId ?? null);
+    await audit(client, userId, teamId === undefined ? 'device_denied' : 'device_approved', teamId ?? null, teamId ?? null);
     return true;
   });
 }

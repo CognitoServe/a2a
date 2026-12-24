@@ -38,7 +38,7 @@ export async function createEnrollmentCode(db: Queryable, teamId: string, userId
      RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at`,
     [sha256(code), teamId, userId, createdBy, ENROLLMENT_CODE_TTL_MS / 1000],
   );
-  await audit(db, createdBy, 'enrollment_code_created', userId);
+  await audit(db, createdBy, 'enrollment_code_created', userId, teamId);
   return { code, expiresAt: result.rows[0]?.expires_at ?? '' };
 }
 
@@ -95,7 +95,7 @@ export async function enrollReporter(db: Queryable & { query: Queryable['query']
       [input.reporterId, code.team_id, code.user_id, input.label ?? null, sha256(input.secret)],
     );
     await db.query('UPDATE enrollment_codes SET used_at = now() WHERE code_hash = $1', [sha256(input.code)]);
-    await audit(db, code.user_id, 'reporter_enrolled', input.reporterId);
+    await audit(db, code.user_id, 'reporter_enrolled', input.reporterId, code.team_id);
     await db.query('COMMIT');
     return { ok: true };
   } catch (error) {
@@ -181,13 +181,13 @@ export async function listReporters(db: Queryable, userId: string, adminOf: read
 
 /** Revokes a reporter the user owns or administers; false if there is none they may revoke (or it already is). */
 export async function revokeReporter(db: Queryable, reporterId: string, userId: string, adminOf: readonly string[]): Promise<boolean> {
-  const result = await db.query(
+  const result = await db.query<{ team_id: string }>(
     `UPDATE reporter_credentials SET revoked_at = now()
      WHERE reporter_id = $1 AND revoked_at IS NULL
-       AND ((user_id = $2 AND team_id IN (SELECT team_id FROM memberships WHERE user_id = $2)) OR team_id = ANY($3::uuid[]))`,
+       AND ((user_id = $2 AND team_id IN (SELECT team_id FROM memberships WHERE user_id = $2)) OR team_id = ANY($3::uuid[])) RETURNING team_id::text AS team_id`,
     [reporterId, userId, adminOf],
   );
   const revoked = (result.rowCount ?? 0) === 1;
-  if (revoked) await audit(db, userId, 'reporter_revoked', reporterId);
+  if (revoked) await audit(db, userId, 'reporter_revoked', reporterId, result.rows[0]?.team_id ?? null);
   return revoked;
 }

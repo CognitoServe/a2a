@@ -60,6 +60,7 @@ import { ENDPOINTS, type OAuthClient, type OAuthEndpoints, type OAuthProvider } 
 import { createRateLimiter, RateLimitedError, REQUESTS_PER_MINUTE, ROTATIONS_PER_MINUTE, sourceKey } from './rate-limit.js';
 import { describeClient } from './signup.js';
 import { registerAccountRoutes } from './web-accounts.js';
+import { registerTeamRoutes } from './web-team.js';
 import { registerWorkspaceRoutes } from './web-workspaces.js';
 import { withTeams, type Scope } from './scope.js';
 
@@ -87,6 +88,8 @@ const MAX_PER_SOURCE = 3;
 
 export interface WebOptions {
   readonly pool: pg.Pool;
+  /** The clock; replaceable in tests. */
+  readonly now?: (() => number) | undefined;
   /** Built dashboard (`dashboard/dist`); without it only the API is served. */
   readonly dashboardDir?: string | undefined;
   /** Waits before answering a throttled sign-in; replaceable in tests. */
@@ -469,6 +472,7 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
 
   registerAccountRoutes(kit);
   registerWorkspaceRoutes(kit);
+  registerTeamRoutes(kit, options.now ?? Date.now);
 
   // Open to anyone, so limited per address. The codes are too long to guess; this bounds the work.
   const enrolling = createRateLimiter(30);

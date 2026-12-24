@@ -52,6 +52,7 @@ export function Sidebar({
   onView,
   attention,
   now,
+  teamNews = 0,
   hidden = [],
 }: {
   sessions: Loadable<unknown>;
@@ -60,6 +61,8 @@ export function Sidebar({
   onView?: (view: View) => void;
   attention?: number;
   now?: number;
+  /** Handoffs, notes and overlaps the person has not seen. */
+  teamNews?: number;
   /** Views that do not exist here (Team, without a workspace). */
   hidden?: readonly View[];
 }) {
@@ -97,6 +100,11 @@ export function Sidebar({
             >
               <Icon name={v} className={current ? 'text-ink' : 'text-faint'} />
               {VIEW_LABEL[v]}
+              {v === 'team' && teamNews > 0 && (
+                <span className="ml-auto min-w-5 rounded-full bg-line-strong px-1.5 text-center text-meta font-semibold text-ink tabular-nums" aria-label={`${teamNews} new`}>
+                  {teamNews}
+                </span>
+              )}
               {v === 'live' && (attention ?? 0) > 0 && (
                 <span className="ml-auto min-w-5 rounded-full bg-approval px-1.5 text-center text-meta font-semibold text-canvas tabular-nums" aria-label={`${attention} need attention`}>
                   {attention}
