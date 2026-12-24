@@ -35,3 +35,35 @@ Scope: `reporter/src/personal-usage.ts`, `usage-config.ts`, `notify.ts`, `person
 - **Agent isolation:** the receiver answers 200 before storing; storage errors are swallowed; a dead endpoint was
   shown to leave Claude Code unaffected (EXP-4.41).
 - **Dependencies:** none added.
+
+---
+
+## Addendum — acceptance test, 2026-12-24 (commits `477be51`, `aee326e`)
+
+Still internal; still not an independent audit. Method: the `/a2a-security-review` checklist applied to the whole
+individual-V1 product, plus live probes and experiments (`docs/testing/individual-v1/`).
+
+**Correction to S-3.** S-3 said a local process "can only add token counts for a session whose id it knows". That was
+wrong. The acceptance test (BUG-01) showed that a made-up session id *created* a conversation, and future-dated
+records kept those fake conversations "newest", so the 200 MB size cap deleted real history first.
+
+| ID | Severity | Area | Finding | Status |
+|----|----------|------|---------|--------|
+| S-5 | Medium | Network, integrity | Unauthenticated usage receiver: fabricated exports created conversations, evicted real history through the size cap and added arbitrary token totals. Reproduced: 80,000 records → 49 fake conversations, real one deleted, 4.46 × 10¹² fake tokens. | Fixed (`477be51`, D-065): usage only for an existing conversation of the same provider, no timestamps more than 10 min ahead, ≤ 20,000 rows per conversation. Re-test: 0 conversations created, real one kept, 0 tokens. |
+| S-6 | Low | Integrity (residual of S-5) | A local process that knows a real session id can still add made-up token counts to that session, up to the cap. | Accepted for now. Exporter authentication needs agent setting changes (owner approval); usage export is not enabled. |
+| S-3 | Info | — | Superseded by S-5 and S-6. | Closed. |
+
+**Verified by probe or experiment (no issue):**
+- Viewer access: no token, wrong token and token-in-query → 401; foreign Host → 421; state change from a foreign
+  Origin → 403 (also observed live when a script omitted the Origin); 1 MB body refused; no CORS headers; CSP on
+  static files (`evidence/security-probe.json`).
+- Usage receiver (live, port 8797): GET, browser Origin and foreign Host → 403; protobuf → 415.
+- Malicious Markdown: `<script>`, `javascript:` links and `onerror` images rendered as inert text; 0 script elements,
+  0 `javascript:` links, 0 event-handler attributes in the conversation pane.
+- Privacy boundary: 6 unique test words, 0 matches in the server `pg_dump` (1.8 MB), server and database logs, the
+  reporter folder outside `personal/` and the encrypted `history.db`. The server received category-only events.
+- Storage: a garbage `history.db` is refused and left untouched; a store opened with the wrong key is refused.
+- Token rotation: a new random 32-byte viewer token at every start (code review, `personal.ts`).
+- Dependencies: `npm audit` reports 0 vulnerabilities in reporter, server and dashboard.
+
+**Not verified:** colour contrast, live uninstall, backup restore against real data, Codex (no hook events).

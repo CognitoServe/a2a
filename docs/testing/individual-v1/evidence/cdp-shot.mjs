@@ -32,6 +32,7 @@ const results = [];
 let size = [1920, 1080];
 for (const step of steps) {
   if (step.viewport) { size = step.viewport; await send('Emulation.setDeviceMetricsOverride', { width: size[0], height: size[1], deviceScaleFactor: 1, mobile: size[0] < 500 }); }
+  if (step.media) await send('Emulation.setEmulatedMedia', { media: step.media });
   if (step.url) { await send('Page.navigate', { url: step.url }); await sleep(step.wait ?? 1500); }
   if (step.eval) { const r = await send('Runtime.evaluate', { expression: step.eval, awaitPromise: true, returnByValue: true }); results.push({ step: step.name ?? step.eval.slice(0, 60), value: r.result?.result?.value ?? r.result?.exceptionDetails?.text }); await sleep(step.wait ?? 800); }
   if (step.shot) { const r = await send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: !!step.full }); writeFileSync(join(outDir, step.shot), Buffer.from(r.result.data, 'base64')); results.push({ shot: step.shot, viewport: size.join('x') }); }
