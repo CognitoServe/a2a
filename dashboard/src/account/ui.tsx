@@ -1,35 +1,33 @@
 import { useState, type ReactNode } from 'react';
 
 import { AUTH_MESSAGE, type AuthApi, type AuthResult } from '../api/auth.ts';
+import { Mark } from '../components/Sidebar.tsx';
+import { CAUTION } from '../components/ui.tsx';
+
+export { Panel } from '../components/ui.tsx';
 
 export const message = (code: string) => AUTH_MESSAGE[code] ?? 'Something went wrong. Try again.';
 
-export const input = 'mt-1 w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-zinc-400 focus:outline-none';
-export const button = 'rounded-md bg-zinc-100 px-3 py-2 text-sm font-medium text-zinc-900 hover:bg-white disabled:opacity-50';
-export const secondary = 'rounded-md border border-zinc-700 px-3 py-2 text-sm text-zinc-200 hover:border-zinc-500 disabled:opacity-50';
-export const danger = 'rounded-md border border-red-900/70 px-3 py-1.5 text-sm text-red-300 hover:border-red-500 disabled:opacity-50';
-export const link = 'text-zinc-400 underline underline-offset-2 hover:text-zinc-200';
-export const select = 'rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-200';
+export const button = 'btn-primary';
+export const secondary = 'btn';
+export const danger = 'btn-danger';
+export const link = 'link';
+export const select = 'select';
 
 export function Centered({ children }: { children: ReactNode }) {
   return (
-    <main className="flex min-h-screen items-center justify-center bg-zinc-950 px-4 py-8">
+    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-8">
+      <div className="mb-6 flex items-center gap-2.5">
+        <Mark />
+        <span className="font-display text-heading font-semibold tracking-tight text-ink">A2A</span>
+      </div>
       <div className="w-full max-w-sm">{children}</div>
     </main>
   );
 }
 
 export function Problem({ code }: { code: string | undefined }) {
-  return code === undefined ? null : <p role="alert" className="text-sm text-red-300">{message(code)}</p>;
-}
-
-export function Panel({ title, label, children }: { title: string; label?: string; children: ReactNode }) {
-  return (
-    <section aria-label={label ?? title} className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-900/70 p-4">
-      <h2 className="text-xs font-semibold tracking-[0.12em] text-zinc-400 uppercase">{title}</h2>
-      {children}
-    </section>
-  );
+  return code === undefined ? null : <p role="alert" className="text-base text-failed">{message(code)}</p>;
 }
 
 /** A card with a form: runs `submit`, shows its problem, and stays disabled meanwhile. */
@@ -39,7 +37,7 @@ export function FormCard({ label, title, submitLabel, busyLabel, submit, childre
   return (
     <form
       aria-label={label}
-      className="flex flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-6"
+      className="panel flex flex-col gap-4 p-6"
       onSubmit={async (e) => {
         e.preventDefault();
         setBusy(true);
@@ -49,7 +47,7 @@ export function FormCard({ label, title, submitLabel, busyLabel, submit, childre
         setProblem(failed);
       }}
     >
-      <h1 className="text-lg font-semibold text-zinc-100">{title}</h1>
+      <h1 className="font-display text-heading font-semibold tracking-tight text-ink">{title}</h1>
       {children}
       <Problem code={problem} />
       <button type="submit" className={button} disabled={busy}>{busy ? busyLabel : submitLabel}</button>
@@ -60,10 +58,10 @@ export function FormCard({ label, title, submitLabel, busyLabel, submit, childre
 
 export function Field({ label, value, onChange, type = 'text', autoComplete, hint }: { label: string; value: string; onChange: (value: string) => void; type?: 'text' | 'password' | 'email'; autoComplete?: string; hint?: string }) {
   return (
-    <label className="block text-sm text-zinc-400">
+    <label className="block text-base text-muted">
       {label}
-      <input className={input} type={type} {...(autoComplete === undefined ? {} : { autoComplete })} value={value} onChange={(e) => onChange(e.target.value)} required />
-      {hint !== undefined && <span className="mt-1 block text-xs text-zinc-500">{hint}</span>}
+      <input className="field mt-1.5" type={type} {...(autoComplete === undefined ? {} : { autoComplete })} value={value} onChange={(e) => onChange(e.target.value)} required />
+      {hint !== undefined && <span className="mt-1 block text-meta text-faint">{hint}</span>}
     </label>
   );
 }
@@ -89,7 +87,7 @@ export function useProof(auth: AuthApi, hasPassword: boolean): { run: <T>(action
     waiting === undefined ? null : hasPassword ? (
       <form
         aria-label="Confirm your password"
-        className="flex flex-wrap items-end gap-2 rounded-md border border-amber-900/60 bg-amber-950/20 p-3"
+        className={`flex flex-wrap items-end gap-2 ${CAUTION}`}
         onSubmit={async (e) => {
           e.preventDefault();
           const confirmed = await auth.act('/auth/confirm', { password });
@@ -102,7 +100,7 @@ export function useProof(auth: AuthApi, hasPassword: boolean): { run: <T>(action
         <button type="submit" className={button}>Confirm</button>
       </form>
     ) : (
-      <p role="note" className="rounded-md border border-amber-900/60 bg-amber-950/20 p-3 text-sm text-amber-200">For your safety, sign out and sign in again, then repeat this within ten minutes.</p>
+      <p role="note" className={CAUTION}>For your safety, sign out and sign in again, then repeat this within ten minutes.</p>
     );
   return { run, prompt, problem, setProblem };
 }

@@ -1,13 +1,18 @@
 import type { Failure } from '../data.ts';
 import { ERROR_MESSAGE } from '../format.ts';
 
-/** Neutral message block for loading, empty, disconnected and error states. */
+/** Message block for loading, empty, disconnected and error states. */
 export function Notice({ title, detail, tone = 'neutral', children }: { title: string; detail?: string; tone?: 'neutral' | 'problem'; children?: React.ReactNode }) {
+  const problem = tone === 'problem';
   return (
-    <div role={tone === 'problem' ? 'alert' : 'status'} className={`rounded-md border px-4 py-6 text-center ${tone === 'problem' ? 'border-red-900/60 bg-red-950/20' : 'border-zinc-800 bg-zinc-900/50'}`}>
-      <div className="text-sm font-medium text-zinc-200">{title}</div>
-      {detail !== undefined && <div className="mt-1 text-sm text-zinc-500">{detail}</div>}
-      {children !== undefined && <div className="mt-3">{children}</div>}
+    <div
+      role={problem ? 'alert' : 'status'}
+      className={`px-6 py-12 text-center ${problem ? 'panel-lit' : 'panel'}`}
+      style={problem ? ({ '--lit': 'var(--color-failed)' } as React.CSSProperties) : undefined}
+    >
+      <div className="text-title font-semibold text-ink">{title}</div>
+      {detail !== undefined && <div className="mx-auto mt-1.5 max-w-xl text-base text-pretty text-muted">{detail}</div>}
+      {children !== undefined && <div className="mt-4">{children}</div>}
     </div>
   );
 }

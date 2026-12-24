@@ -59,11 +59,11 @@ describe('repository and branch labels', () => {
   it('shows them on cards and details only where they exist, and filters list and counters', async () => {
     renderApp({ api: labelled });
     const select = await screen.findByLabelText('Repository');
-    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All repositories', 'API', 'Web shop']);
+    expect([...select.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['All', 'API', 'Web shop']);
     expect(cards()[0]?.textContent).toContain('Web shop');
-    expect(cards()[0]?.textContent).toContain('This computer · fix/one');
+    expect(cards()[0]?.textContent).toContain('fix/one');
     expect(cards()[1]?.textContent).toContain('API');
-    expect(cards()[2]?.textContent).not.toMatch(/API|Web shop| · /);
+    expect(cards()[2]?.textContent).not.toMatch(/API|Web shop|fix\//);
     fireEvent.change(select, { target: { value: 'Web shop' } });
     const matching = sessions.filter((s) => s.repository === 'Web shop');
     expect(cards()).toHaveLength(matching.length);

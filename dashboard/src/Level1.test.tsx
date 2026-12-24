@@ -10,7 +10,7 @@ import { App } from './App.tsx';
 import { createFixtureApi, type FixtureData } from './fixtures/fixture-api.ts';
 import responses from './fixtures/responses.json';
 import { describeActivity, describeEvent, sessionTitle } from './format.ts';
-import { liveGroups, overviewCounts, unmonitored } from './views.ts';
+import { liveGroups, headline, overviewCounts, unmonitored } from './views.ts';
 
 const data = responses as FixtureData;
 const NOW = Date.parse(data.reference_time);
@@ -89,7 +89,24 @@ describe('grouping and counters', () => {
   });
 });
 
-describe('settings: connections (D-056)', () => {
+describe('the Overview sentence', () => {
+  const session = (status: SessionView['status'], last = 5) => ({ ...(data.sessions[0] as SessionView), status, last_event_at: at(last) });
+  const say = (...sessions: SessionView[]) => headline(sessions, NOW);
+  it('names the most urgent state first', () => {
+    expect(say(session('working'), session('failed'), session('needs_approval'))).toEqual({ tone: 'needs_approval', text: '1 session needs your approval, 1 failed', detail: undefined });
+    expect(say(session('working'), session('failed'), session('failed'))).toMatchObject({ tone: 'failed', text: '2 sessions failed' });
+    expect(say(session('working'), session('your_turn'))).toMatchObject({ tone: 'working', text: '1 session is working, none needs approval' });
+    expect(say(session('idle'), session('your_turn'), session('ended'))).toMatchObject({ tone: 'your_turn', text: '2 sessions are waiting for you' });
+    expect(say(session('ended'))).toMatchObject({ tone: 'ended', text: 'No agent sessions are open' });
+  });
+  it('says so when a state is not known', () => {
+    expect(say(session('working'), session('working', 900)).detail).toMatch(/^1 session is uncertain/);
+    expect(say(session('your_turn'), session('lost_contact')).detail).toMatch(/uncertain/);
+    expect(say(session('lost_contact'))).toMatchObject({ tone: 'lost_contact', text: '1 session is out of contact' });
+  });
+});
+
+describe('devices and connections (D-056)', () => {
   it('shows each agent per computer: connected, approve in Codex, not connected with a command to copy, not running', async () => {
     const fixture = api();
     const base = { claude_code_processes: 0, codex_processes: 0, processes_at: at(20), claude_code_monitored: 0, codex_monitored: 0, integrations_at: at(20) };
@@ -107,7 +124,8 @@ describe('settings: connections (D-056)', () => {
       }),
     };
     show({ api: connections, view: 'settings' });
-    const region = await screen.findByRole('region', { name: 'Connections' });
+    fireEvent.click(await screen.findByRole('button', { name: 'See connections' }));
+    const region = await screen.findByRole('list', { name: 'Devices' });
     await waitFor(() => expect(within(region).getAllByText('Connected').length).toBe(1));
     expect(within(region).getByText('Approve in Codex')).toBeTruthy();
     expect(within(region).getByText(/Settings > Hooks/)).toBeTruthy();

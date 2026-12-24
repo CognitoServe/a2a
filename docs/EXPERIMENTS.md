@@ -2024,3 +2024,15 @@ Full record: `docs/testing/individual-v1/` (report, matrix, bugs, readiness, san
 - **Found by testing:** a mailed sign-up link lost the invitation; a used approval code was offered again; the first nightly
   backup was of an empty database; the workspace name was lost when the app was killed.
 - **Not verified:** real Google, GitHub and mail; a public server; another physical computer; load.
+
+## EXP-4.53 — Design system checks (2026-12-24)
+- **Question:** is the new design readable, consistent and free of errors on desktop widths?
+- **Method:** contrast computed for every text and state colour on every surface; chart colours run through a colour-vision
+  check; every redesigned screen rendered in Edge with synthetic data at 1024, 1280, 1440 and 1920 px (not every screen at
+  every width), with loading errors, console and horizontal overflow recorded.
+- **Result:** lowest contrast 4.66:1 (`faint` on `control`; WCAG AA needs 4.5). No console errors in the dashboard or the
+  unlocked viewer, and no page wider than its window. The page with 1,000 sessions renders no slower than before in the test
+  environment (16 s against 20 s, one run each on a busy computer).
+- **Found by looking:** the content was out of line with the header at 1920 px; a state name was cut off at narrow widths;
+  navigation on the viewer's locked page did nothing and logged an error. All fixed.
+- **Not verified:** a screen reader, Windows high contrast, browsers other than Edge, real use over days.

@@ -45,6 +45,16 @@ describe('personal history Markdown', () => {
     assert.ok(!/const w = 640/.test(js) && js.includes('chartWidth()'));
   });
 
+  it('the viewer page has every element its script looks up, and only colours its styles define (D-072)', () => {
+    const [html, css, js] = ['/', '/app.css', '/app.js'].map((path) => VIEWER_ASSETS[path]?.body ?? '') as [string, string, string];
+    for (const [, id] of js.matchAll(/\$\('([a-z-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), `missing element ${id}`);
+    const defined = new Set([...css.matchAll(/(--[a-z0-9-]+):/g)].map((m) => m[1]));
+    for (const [, name] of (css + js).matchAll(/var\((--[a-z0-9-]+)\)/g)) assert.ok(name === '--c' || defined.has(name), `undefined ${name}`);
+    assert.ok(css.includes('url(/chevron.svg)') && VIEWER_ASSETS['/chevron.svg'] !== undefined);
+    // Locked, the page has nothing to go to.
+    assert.ok(css.includes('body:has(main.locked) nav'));
+  });
+
   it('the viewer uses its fixed port when free and another free port when it is taken', async () => {
     const blocker = createServer();
     await new Promise<void>((resolve) => blocker.listen(0, '127.0.0.1', resolve));

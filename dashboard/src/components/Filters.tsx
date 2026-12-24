@@ -1,7 +1,6 @@
 import { PROVIDERS, type Provider, type SessionStatus } from '../api/types.ts';
 import { PROVIDER_LABEL, STATUS_LABEL, STATUS_ORDER } from '../format.ts';
-
-const SELECT = 'rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-200';
+import { SelectField } from './ui.tsx';
 
 /** Activity windows offered by the "Active" filter. */
 export const ACTIVE_WINDOWS: readonly { readonly label: string; readonly ms: number }[] = [
@@ -58,93 +57,42 @@ export function Filters({
   onClear: () => void;
 }) {
   const invalid = refSearch(search).invalid;
+  const named = (names: readonly string[]) => names.map((name) => [name, name] as const);
+  const window = ACTIVE_WINDOWS.map((w) => [String(w.ms), w.label] as const);
+  const any = owner !== undefined || repository !== undefined || provider !== undefined || status !== undefined || search !== '' || activeWithinMs !== undefined;
   return (
-    <div className="flex flex-col gap-1">
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
-      <label className="flex items-center gap-2 text-zinc-400">
-        Session
-        <input
-          type="search"
-          value={search}
-          onChange={(e) => onSearch(e.target.value)}
-          placeholder="Reference prefix"
-          spellCheck={false}
-          aria-invalid={invalid}
-          aria-describedby={invalid ? 'ref-search-hint' : undefined}
-          className={`w-40 font-mono ${SELECT} ${invalid ? 'border-amber-600' : ''}`}
-        />
-      </label>
-      {owners.length > 0 && (
-        <label className="flex items-center gap-2 text-zinc-400">
-          Person
-          <select className={`max-w-44 ${SELECT}`} value={owner ?? ''} onChange={(e) => onOwner(e.target.value === '' ? undefined : e.target.value)}>
-            <option value="">Everyone</option>
-            {owners.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
+    <div>
+      <div className="flex flex-wrap items-center gap-2">
+        <label className={`control-group ${invalid ? 'border-approval' : ''}`}>
+          Session
+          <input
+            type="search"
+            value={search}
+            onChange={(e) => onSearch(e.target.value)}
+            placeholder="Reference prefix"
+            spellCheck={false}
+            aria-invalid={invalid}
+            aria-describedby={invalid ? 'ref-search-hint' : undefined}
+            className="w-36 bg-transparent px-2 text-body placeholder:text-faint focus-visible:outline-none"
+          />
         </label>
+        {owners.length > 0 && <SelectField label="Person" value={owner} options={named(owners)} all="All" onChange={onOwner} />}
+        {repositories.length > 0 && <SelectField label="Repository" value={repository} options={named(repositories)} all="All" onChange={onRepository} />}
+        <SelectField label="Provider" value={provider} options={PROVIDERS.map((p) => [p, PROVIDER_LABEL[p]])} all="All" onChange={(v) => onProvider(v as Provider | undefined)} />
+        <SelectField label="Status" value={status} options={STATUS_ORDER.map((s) => [s, STATUS_LABEL[s]])} all="All" onChange={(v) => onStatus(v as SessionStatus | undefined)} />
+        <SelectField label="Active" value={activeWithinMs === undefined ? undefined : String(activeWithinMs)} options={window} all="Any time" onChange={(v) => onActive(v === undefined ? undefined : Number(v))} />
+        {any && (
+          <button type="button" className="link px-1 text-base" onClick={onClear}>
+            Clear filters
+          </button>
+        )}
+        <span className="ml-auto text-base text-muted tabular-nums">{shown === undefined ? '' : `${shown}${truncated ? '+' : ''} ${shown === 1 && !truncated ? 'session' : 'sessions'}${truncated ? ' (truncated)' : ''}`}</span>
+      </div>
+      {invalid && (
+        <p id="ref-search-hint" className="mt-1.5 text-meta text-approval">
+          Not applied: enter 4 or more characters of a session reference (0–9, a–f).
+        </p>
       )}
-      {repositories.length > 0 && (
-        <label className="flex items-center gap-2 text-zinc-400">
-          Repository
-          <select className={`max-w-44 ${SELECT}`} value={repository ?? ''} onChange={(e) => onRepository(e.target.value === '' ? undefined : e.target.value)}>
-            <option value="">All repositories</option>
-            {repositories.map((name) => (
-              <option key={name} value={name}>
-                {name}
-              </option>
-            ))}
-          </select>
-        </label>
-      )}
-      <label className="flex items-center gap-2 text-zinc-400">
-        Provider
-        <select className={SELECT} value={provider ?? ''} onChange={(e) => onProvider(e.target.value === '' ? undefined : (e.target.value as Provider))}>
-          <option value="">All providers</option>
-          {PROVIDERS.map((p) => (
-            <option key={p} value={p}>
-              {PROVIDER_LABEL[p]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex items-center gap-2 text-zinc-400">
-        Status
-        <select className={SELECT} value={status ?? ''} onChange={(e) => onStatus(e.target.value === '' ? undefined : (e.target.value as SessionStatus))}>
-          <option value="">All statuses</option>
-          {STATUS_ORDER.map((s) => (
-            <option key={s} value={s}>
-              {STATUS_LABEL[s]}
-            </option>
-          ))}
-        </select>
-      </label>
-      <label className="flex items-center gap-2 text-zinc-400">
-        Active
-        <select className={SELECT} value={activeWithinMs ?? ''} onChange={(e) => onActive(e.target.value === '' ? undefined : Number(e.target.value))}>
-          <option value="">Any time</option>
-          {ACTIVE_WINDOWS.map((w) => (
-            <option key={w.ms} value={w.ms}>
-              {w.label}
-            </option>
-          ))}
-        </select>
-      </label>
-      {(owner !== undefined || repository !== undefined || provider !== undefined || status !== undefined || search !== '' || activeWithinMs !== undefined) && (
-        <button type="button" className="text-zinc-400 underline-offset-2 hover:text-zinc-200 hover:underline" onClick={onClear}>
-          Clear filters
-        </button>
-      )}
-      <span className="ml-auto text-zinc-500 tabular-nums">{shown === undefined ? '' : `${shown}${truncated ? '+' : ''} ${shown === 1 && !truncated ? 'session' : 'sessions'}${truncated ? ' (truncated)' : ''}`}</span>
-    </div>
-    {invalid && (
-      <p id="ref-search-hint" className="text-xs text-amber-300/80">
-        Not applied: enter 4 or more characters of a session reference (0–9, a–f).
-      </p>
-    )}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 import type { SessionStatus } from '../api/types.ts';
 import { STATUS_DESCRIPTION, STATUS_LABEL, STATUS_ORDER } from '../format.ts';
-import { StatusDot } from './StatusDot.tsx';
+import { StatusGlyph } from './Status.tsx';
 
 /** One counter per status; selecting one filters by it. `counts` is undefined while unknown. */
 export function Overview({
@@ -13,28 +13,31 @@ export function Overview({
   onSelect: (status: SessionStatus | undefined) => void;
 }) {
   return (
-    <section aria-label="Overview" className="grid grid-cols-[repeat(auto-fit,minmax(8.5rem,1fr))] gap-3">
-      {STATUS_ORDER.map((status) => {
-        const active = selected === status;
-        return (
-          <button
-            key={status}
-            type="button"
-            aria-pressed={active}
-            aria-describedby={`status-description-${status}`}
-            onClick={() => onSelect(active ? undefined : status)}
-            className={`rounded-md border px-3 py-2.5 text-left ${active ? 'border-zinc-400 bg-zinc-800/60' : 'border-zinc-800 bg-zinc-900 hover:border-zinc-700'}`}
-          >
-            <div className="flex items-center gap-2 text-xs whitespace-nowrap text-zinc-400">
-              <StatusDot status={status} />
-              <span className="truncate">{STATUS_LABEL[status]}</span>
-            </div>
-            <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-100" data-testid={`count-${status}`}>
-              {counts === undefined ? '–' : counts[status]}
-            </div>
-          </button>
-        );
-      })}
+    <section aria-label="Overview" className="panel @container p-1">
+      <div className="grid grid-cols-2 gap-1 @lg:grid-cols-4 @4xl:grid-cols-7">
+        {STATUS_ORDER.map((status) => {
+          const active = selected === status;
+          const none = counts?.[status] === 0;
+          return (
+            <button
+              key={status}
+              type="button"
+              aria-pressed={active}
+              aria-describedby={`status-description-${status}`}
+              onClick={() => onSelect(active ? undefined : status)}
+              className={`rounded-[0.625rem] px-2.5 py-2.5 text-left transition-colors ${active ? 'bg-control shadow-panel' : 'hover:bg-raised'}`}
+            >
+              <span className={`flex items-center gap-1.5 text-meta whitespace-nowrap ${none && !active ? 'text-faint' : 'text-body'}`}>
+                <StatusGlyph status={status} className={none ? 'opacity-45' : ''} />
+                <span className="truncate">{STATUS_LABEL[status]}</span>
+              </span>
+              <span className={`mt-1 block font-display text-heading font-semibold tabular-nums ${none ? 'text-faint' : 'text-ink'}`} data-testid={`count-${status}`}>
+                {counts === undefined ? '–' : counts[status]}
+              </span>
+            </button>
+          );
+        })}
+      </div>
       {STATUS_ORDER.map((status) => (
         <span key={status} id={`status-description-${status}`} hidden>
           {STATUS_DESCRIPTION[status]}

@@ -3,7 +3,7 @@
  * Overview has one written definition (`COUNTER_DEFINITION`) and no session is counted twice within a group set.
  */
 
-import type { DeviceHealth, Provider, SessionView } from './api/types.ts';
+import type { DeviceHealth, Provider, SessionStatus, SessionView } from './api/types.ts';
 import { unconfirmedFor } from './format.ts';
 
 /** Ended sessions count as "recent" this long after their last event. */
@@ -99,3 +99,32 @@ export const COUNTER_DEFINITION: Readonly<Record<keyof OverviewCounts, { readonl
   troubled: { label: 'Disconnected or failed', text: 'Reporter not heard from for 90 s (Lost contact), or the turn ended with an error.' },
   recentlyEnded: { label: 'Ended today', text: 'Sessions that ended in the last 24 hours.' },
 };
+
+export interface Headline {
+  /** The state the sentence is about; the page is lit in its colour. */
+  readonly tone: SessionStatus;
+  readonly text: string;
+  readonly detail: string | undefined;
+}
+
+const sessionsText = (n: number, one: string, many: string) => (n === 1 ? `1 session ${one}` : `${n} sessions ${many}`);
+
+/**
+ * The Overview's one sentence: the most urgent thing first, from the same statuses the counters use. It never says all
+ * is well while some session's state is unknown; `detail` names those.
+ */
+export function headline(sessions: readonly SessionView[], now: number): Headline {
+  const count = (...statuses: SessionStatus[]) => sessions.filter((s) => statuses.includes(s.status)).length;
+  const approval = count('needs_approval');
+  const failed = count('failed');
+  const working = count('working');
+  const waiting = count('idle', 'your_turn');
+  const uncertain = liveGroups(sessions, now).uncertain.length;
+  const detail = uncertain === 0 ? undefined : `${sessionsText(uncertain, 'is', 'are')} uncertain: out of contact, or working without an event for 10 minutes or more.`;
+  if (approval > 0) return { tone: 'needs_approval', text: `${sessionsText(approval, 'needs', 'need')} your approval${failed === 0 ? '' : `, ${failed} failed`}`, detail };
+  if (failed > 0) return { tone: 'failed', text: sessionsText(failed, 'failed', 'failed'), detail };
+  if (working > 0) return { tone: 'working', text: `${sessionsText(working, 'is', 'are')} working, none needs approval`, detail };
+  if (waiting > 0) return { tone: 'your_turn', text: `${sessionsText(waiting, 'is', 'are')} waiting for you`, detail };
+  if (count('lost_contact') > 0) return { tone: 'lost_contact', text: `${sessionsText(count('lost_contact'), 'is', 'are')} out of contact`, detail: 'Their agents may still be running: A2A cannot tell until the reporter is heard again.' };
+  return { tone: 'ended', text: 'No agent sessions are open', detail: undefined };
+}

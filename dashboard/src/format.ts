@@ -26,15 +26,18 @@ export const STATUS_DESCRIPTION: Readonly<Record<SessionStatus, string>> = {
   ended: 'Session closed.',
 };
 
-/** Restrained status colours: a dot, a text tone and an accent border for statuses needing attention. */
-export const STATUS_TONE: Readonly<Record<SessionStatus, { readonly dot: string; readonly text: string; readonly accent: string }>> = {
-  needs_approval: { dot: 'bg-amber-400', text: 'text-amber-300', accent: 'border-l-amber-400' },
-  failed: { dot: 'bg-red-400', text: 'text-red-300', accent: 'border-l-red-400' },
-  lost_contact: { dot: 'bg-violet-400', text: 'text-violet-300', accent: 'border-l-violet-400' },
-  your_turn: { dot: 'bg-emerald-400', text: 'text-emerald-300', accent: 'border-l-transparent' },
-  idle: { dot: 'bg-teal-300', text: 'text-teal-200', accent: 'border-l-transparent' },
-  working: { dot: 'bg-sky-400', text: 'text-sky-300', accent: 'border-l-transparent' },
-  ended: { dot: 'bg-zinc-500', text: 'text-zinc-400', accent: 'border-l-transparent' },
+/**
+ * How each state looks (D-072). `chip` has three weights: filled for what needs a person, tinted for what is going on,
+ * and no background for what can wait. `lit` is the state's colour for panels that report it.
+ */
+export const STATUS_TONE: Readonly<Record<SessionStatus, { readonly text: string; readonly chip: string; readonly lit: string }>> = {
+  needs_approval: { text: 'text-approval', chip: 'bg-approval/16 font-semibold text-approval', lit: 'var(--color-approval)' },
+  failed: { text: 'text-failed', chip: 'bg-failed/16 font-semibold text-failed', lit: 'var(--color-failed)' },
+  lost_contact: { text: 'text-lost', chip: 'bg-lost/10 font-medium text-lost', lit: 'var(--color-lost)' },
+  your_turn: { text: 'text-turn', chip: 'bg-turn/10 font-medium text-turn', lit: 'var(--color-turn)' },
+  idle: { text: 'text-idle', chip: 'font-medium text-idle', lit: 'var(--color-idle)' },
+  working: { text: 'text-working', chip: 'bg-working/10 font-medium text-working', lit: 'var(--color-working)' },
+  ended: { text: 'text-ended', chip: 'font-medium text-ended', lit: 'var(--color-ended)' },
 };
 
 export const PROVIDER_LABEL: Readonly<Record<Provider, string>> = { 'claude-code': 'Claude Code', codex: 'Codex' };

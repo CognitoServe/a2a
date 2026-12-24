@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { Account, AuthApi, AuthOptions, InvitationInfo } from '../api/auth.ts';
 import { ProviderButtons } from './SignIn.tsx';
 import { button, Field, FormCard, link, Problem, secondary, select } from './ui.tsx';
+import { CAUTION } from '../components/ui.tsx';
 
 const ROLE: Readonly<Record<string, string>> = { owner: 'an owner', admin: 'an admin', member: 'a member' };
 
@@ -39,17 +40,17 @@ export function AcceptForm({ auth, token, signedIn, options, onDone, onSignIn, o
         signedIn === undefined ? (
           <>
             <ProviderButtons auth={auth} options={options} body={{ invitation: token }} />
-            <button type="button" className={`${link} self-start text-sm`} onClick={onSignIn}>I already have an account</button>
+            <button type="button" className={`${link} self-start text-base`} onClick={onSignIn}>I already have an account</button>
           </>
         ) : (
-          <button type="button" className={`${link} self-start text-sm`} onClick={onDismiss}>Not now</button>
+          <button type="button" className={`${link} self-start text-base`} onClick={onDismiss}>Not now</button>
         )
       }
     >
-      {info !== undefined && <p className="text-sm text-zinc-300">You join as {ROLE[info.role]}{info.email === null ? '' : `, with ${info.email}`}.</p>}
-      <p className="text-xs text-zinc-500">Members see each other&apos;s agent status, not prompts, replies or files. You choose what you share, and nothing recorded before you connect a computer is sent.</p>
+      {info !== undefined && <p className="text-base text-body">You join as {ROLE[info.role]}{info.email === null ? '' : `, with ${info.email}`}.</p>}
+      <p className="text-meta text-faint">Members see each other&apos;s agent status, not prompts, replies or files. You choose what you share, and nothing recorded before you connect a computer is sent.</p>
       {signedIn !== undefined ? (
-        <p className="text-sm text-zinc-400">Add this workspace to your account, {signedIn.user.display_name}.</p>
+        <p className="text-base text-muted">Add this workspace to your account, {signedIn.user.display_name}.</p>
       ) : (
         <>
           <Field label="Login" autoComplete="username" value={login} onChange={setLogin} />
@@ -82,7 +83,7 @@ export function FirstWorkspace({ auth, options, onChanged, onInvitation, onSignO
             return undefined;
           }}
         >
-          <p className="text-sm text-zinc-400">A workspace is where you and your teammates see each other&apos;s agents. You can invite people afterwards.</p>
+          <p className="text-base text-muted">A workspace is where you and your teammates see each other&apos;s agents. You can invite people afterwards.</p>
           <Field label="Workspace name" value={name} onChange={setName} />
         </FormCard>
       )}
@@ -97,7 +98,7 @@ export function FirstWorkspace({ auth, options, onChanged, onInvitation, onSignO
           onInvitation(token);
           return undefined;
         }}
-        footer={<button type="button" className={`${link} self-start text-sm`} onClick={onSignOut}>Sign out</button>}
+        footer={<button type="button" className={`${link} self-start text-base`} onClick={onSignOut}>Sign out</button>}
       >
         <Field label="Invitation link" value={pasted} onChange={setPasted} hint="Ask a workspace owner or admin for one." />
       </FormCard>
@@ -137,28 +138,28 @@ export function ConnectComputer({ auth, account, code, onSettled, onDone }: { au
     } else setProblem(result.code);
   };
   return (
-    <section aria-label="Connect a computer" className="flex flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-6">
-      <h1 className="text-lg font-semibold text-zinc-100">Connect this computer</h1>
+    <section aria-label="Connect a computer" className="panel flex flex-col gap-4 p-6">
+      <h1 className="font-display text-heading font-semibold tracking-tight text-ink">Connect this computer</h1>
       {decided !== undefined ? (
-        <p role="status" className="text-sm text-zinc-200">{decided === 'approve' ? 'Approved. Go back to the A2A app: it continues by itself.' : 'Refused. That computer was not connected.'}</p>
+        <p role="status" className="text-base text-body">{decided === 'approve' ? 'Approved. Go back to the A2A app: it continues by itself.' : 'Refused. That computer was not connected.'}</p>
       ) : (
         found !== undefined && (
           <>
-            <p className="text-sm text-zinc-300">Check that the A2A app on your computer shows exactly this code:</p>
-            <p aria-label="Code" className="rounded-md border border-cyan-300/30 bg-cyan-400/5 py-3 text-center font-mono text-2xl tracking-[0.2em] text-cyan-100">{found.user_code}</p>
-            <dl className="grid grid-cols-[6rem_1fr] gap-y-1 text-sm">
-              <dt className="text-zinc-500">Computer</dt>
-              <dd className="text-zinc-200">{found.label ?? 'No name given'}</dd>
-              <dt className="text-zinc-500">Account</dt>
-              <dd className="text-zinc-200">{account.user.display_name}</dd>
+            <p className="text-base text-body">Check that the A2A app on your computer shows exactly this code:</p>
+            <p aria-label="Code" className="rounded-control border border-line-strong bg-canvas py-4 text-center font-mono text-figure tracking-[0.2em] text-ink">{found.user_code}</p>
+            <dl className="grid grid-cols-[6rem_1fr] gap-y-1 text-base">
+              <dt className="text-faint">Computer</dt>
+              <dd className="text-body">{found.label ?? 'No name given'}</dd>
+              <dt className="text-faint">Account</dt>
+              <dd className="text-body">{account.user.display_name}</dd>
             </dl>
-            <label className="flex items-center justify-between gap-2 text-sm text-zinc-400">
+            <label className="flex items-center justify-between gap-2 text-base text-muted">
               Workspace
               <select className={select} value={team} onChange={(e) => setTeam(e.target.value)}>
                 {account.teams.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}
               </select>
             </label>
-            <p className="rounded-md border border-amber-900/60 bg-amber-950/20 p-3 text-xs text-amber-200">Approve only if you started this yourself just now. If someone sent you this link or code, refuse: their computer would report in your name.</p>
+            <p className={CAUTION}>Approve only if you started this yourself just now. If someone sent you this link or code, refuse: their computer would report in your name.</p>
             <div className="flex gap-2">
               <button type="button" className={button} disabled={busy} onClick={() => void decide('approve')}>Approve</button>
               <button type="button" className={secondary} disabled={busy} onClick={() => void decide('deny')}>Refuse</button>
@@ -167,7 +168,7 @@ export function ConnectComputer({ auth, account, code, onSettled, onDone }: { au
         )
       )}
       <Problem code={problem} />
-      {(decided !== undefined || problem !== undefined) && <button type="button" className={`${link} self-start text-sm`} onClick={onDone}>Open the dashboard</button>}
+      {(decided !== undefined || problem !== undefined) && <button type="button" className={`${link} self-start text-base`} onClick={onDone}>Open the dashboard</button>}
     </section>
   );
 }
@@ -187,7 +188,7 @@ export function ConfirmEmail({ auth, token, onDone }: { auth: AuthApi; token: st
         return undefined;
       }}
     >
-      <p className="text-sm text-zinc-400">From now on you can sign in and recover your account with this address.</p>
+      <p className="text-base text-muted">From now on you can sign in and recover your account with this address.</p>
     </FormCard>
   );
 }

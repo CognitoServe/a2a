@@ -43,7 +43,7 @@ export function SignInScreens({ auth, options, onSignedIn, notice, problem, invi
       {screen === 'sign-in' && <SignInForm auth={auth} options={options} onSignedIn={onSignedIn} go={setScreen} invitation={invitation} />}
       {screen === 'register' && <EmailForm auth={auth} path="/auth/register" title="Create your A2A account" label="Create account" submit="Email me a link" sent="We sent you a link. Open it on this computer to choose your name and password." onBack={() => setScreen('sign-in')} extra={<ProviderButtons auth={auth} options={options} {...(invitation === undefined ? {} : { body: { invitation } })} />} />}
       {screen === 'forgot' && <EmailForm auth={auth} path="/auth/forgot" title="Reset your password" label="Reset password" submit="Email me a link" sent="If an account uses this address, a link is on its way. It works for 30 minutes." onBack={() => setScreen('sign-in')} />}
-      <p className="px-1 text-xs text-zinc-500">Using A2A on one computer needs no account: your personal history stays there either way.</p>
+      <p className="px-1 text-meta text-faint">Using A2A on one computer needs no account: your personal history stays there either way.</p>
     </div>
   );
 }
@@ -67,18 +67,18 @@ function SignInForm({ auth, options, onSignedIn, go, invitation }: { auth: AuthA
       }}
       footer={
         <>
-          <div className="flex flex-wrap justify-between gap-2 text-sm">
+          <div className="flex flex-wrap justify-between gap-2 text-base">
             {options.register && <button type="button" className={link} onClick={() => go('register')}>Create an account</button>}
             {options.email && <button type="button" className={link} onClick={() => go('forgot')}>Forgot password</button>}
           </div>
           <ProviderButtons auth={auth} options={options} body={{ ...(remember ? { remember: 'yes' } : {}), ...(invitation === undefined ? {} : { invitation }) }} />
-          {options.signup === 'invite' && <p className="text-xs text-zinc-500">Accounts on this server are created from an invitation.</p>}
+          {options.signup === 'invite' && <p className="text-meta text-faint">Accounts on this server are created from an invitation.</p>}
         </>
       }
     >
       <Field label="Email or login" autoComplete="username" value={login} onChange={setLogin} />
       <Field label="Password" type="password" autoComplete="current-password" value={password} onChange={setPassword} />
-      <label className="flex items-center gap-2 text-sm text-zinc-400">
+      <label className="flex items-center gap-2 text-base text-muted">
         <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} /> Keep me signed in on this computer
       </label>
     </FormCard>
@@ -88,13 +88,13 @@ function SignInForm({ auth, options, onSignedIn, go, invitation }: { auth: AuthA
 function EmailForm({ auth, path, title, label, submit, sent, onBack, extra }: { auth: AuthApi; path: string; title: string; label: string; submit: string; sent: string; onBack: () => void; extra?: ReactNode }) {
   const [email, setEmail] = useState('');
   const [done, setDone] = useState(false);
-  const back = <button type="button" className={`${link} self-start text-sm`} onClick={onBack}>Back to sign in</button>;
+  const back = <button type="button" className={`${link} self-start text-base`} onClick={onBack}>Back to sign in</button>;
   if (done) {
     return (
-      <section aria-label={label} className="flex flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-6">
-        <h1 className="text-lg font-semibold text-zinc-100">Check your email</h1>
-        <p role="status" className="text-sm text-zinc-300">{sent}</p>
-        <p className="text-xs text-zinc-500">Nothing there? Look in the spam folder, or try again in a few minutes.</p>
+      <section aria-label={label} className="flex flex-col gap-3 rounded-lg border border-line bg-canvas p-6">
+        <h1 className="font-display text-heading font-semibold tracking-tight text-ink">Check your email</h1>
+        <p role="status" className="text-base text-body">{sent}</p>
+        <p className="text-meta text-faint">Nothing there? Look in the spam folder, or try again in a few minutes.</p>
         {back}
       </section>
     );
@@ -147,8 +147,8 @@ export function ResetPassword({ auth, token, onDone }: { auth: AuthApi; token: s
   const [done, setDone] = useState(false);
   if (done) {
     return (
-      <section aria-label="Password changed" className="flex flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-6">
-        <p role="status" className="text-sm text-zinc-200">Your password was changed, and every device that was signed in was signed out.</p>
+      <section aria-label="Password changed" className="flex flex-col gap-3 rounded-lg border border-line bg-canvas p-6">
+        <p role="status" className="text-base text-body">Your password was changed, and every device that was signed in was signed out.</p>
         <button type="button" className={button} onClick={onDone}>Sign in</button>
       </section>
     );

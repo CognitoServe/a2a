@@ -245,7 +245,7 @@ async function connectAll(io: Io, root: string, flags: Flags): Promise<number> {
   const enrolled = readCredentials(join(root, REPORTER_DIRECTORY_NAME)).current !== undefined || readCredentials(join(root, REPORTER_DIRECTORY_NAME)).next !== undefined;
   // Local-only use (D-066) also connects the agents: their events stay on this computer.
   if (!enrolled && !isLocalOnly(join(root, REPORTER_DIRECTORY_NAME))) {
-    io.say('This computer is not connected to an A2A server yet. In the dashboard open Settings > Connections > Add this computer, and run the command it shows. Without a server, run "a2a.js local-only on" first.');
+    io.say('This computer is not connected to an A2A server yet. Open the A2A app and choose "With a team", or run "a2a.js link <address of the server>". Without a server, run "a2a.js local-only on" first.');
     return 1;
   }
   const providers = flags.has('--claude') || flags.has('--codex') ? providersOf(flags) : agentsHere(io);
@@ -270,7 +270,7 @@ async function connectAll(io: Io, root: string, flags: Flags): Promise<number> {
     writeFileSync(script.file, script.text);
     io.say('The reporter starts at sign-in.');
   }
-  io.say(enrolled ? 'Done. Settings > Connections in the dashboard shows each agent within a minute.' : 'Done. Events stay on this computer (local-only use).');
+  io.say(enrolled ? 'Done. Devices and connections in the dashboard shows each agent within a minute.' : 'Done. Events stay on this computer (local-only use).');
   return 0;
 }
 

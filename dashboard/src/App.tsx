@@ -4,13 +4,14 @@ import type { Provider, SessionStatus, SessionView, StatusApi } from './api/type
 import { Filters, refSearch } from './components/Filters.tsx';
 import { FailureNotice, Notice } from './components/Notice.tsx';
 import { Overview } from './components/Overview.tsx';
-import { SessionCard } from './components/SessionCard.tsx';
+import { DevicesView } from './components/Devices.tsx';
+import { SessionRows } from './components/SessionCard.tsx';
 import { SessionDetails } from './components/SessionDetails.tsx';
 import { Sidebar, VIEW_LABEL, type View } from './components/Sidebar.tsx';
-import { DevicesView, LiveView, OverviewView, PersonalView, SettingsView } from './components/Views.tsx';
+import { CAUTION, Section, SelectField } from './components/ui.tsx';
+import { LiveView, NO_SESSIONS, OverviewView, PersonalView, SettingsView } from './components/Views.tsx';
 import { MAX_SESSIONS, REFRESH_MS, useDevices, useNow, useSessions } from './data.ts';
-import { PROVIDER_LABEL } from './format.ts';
-import { STATUS_ORDER } from './format.ts';
+import { PROVIDER_LABEL, STATUS_ORDER } from './format.ts';
 
 /** Ended sessions shown before "Show all". */
 const ENDED_PREVIEW = 10;
@@ -91,108 +92,100 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
   const active = shown?.filter((s) => s.status !== 'ended') ?? [];
   const ended = shown?.filter((s) => s.status === 'ended') ?? [];
   const endedShown = allEnded ? ended : ended.slice(0, ENDED_PREVIEW);
-  const card = (s: SessionView) => (
-    <li key={s.session_ref}>
-      <SessionCard session={s} now={time} selected={s.session_ref === selected} onSelect={() => setSelected(s.session_ref)} />
-    </li>
-  );
+  const rows = { now: time, selected, onSelect: setSelected };
 
   // Below 768 px the navigation sits above the content instead of beside it (BUG-07: a fixed 960 px minimum cut the page off).
   return (
     <div className="flex h-screen flex-col overflow-hidden md:flex-row">
-      <Sidebar sessions={sessions} devices={devices} view={view} onView={(v) => { setView(v); }} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} hidden={team === undefined ? ['team'] : []} />
-      <main id="sessions" className="flex min-w-0 flex-1 flex-col">
-        <header className="flex items-center justify-between gap-4 border-b border-zinc-800 px-6 py-3">
-          <div>
-            <h1 className="text-lg font-semibold tracking-tight text-zinc-50">{history ? 'Sessions' : VIEW_LABEL[view]}</h1>
-            <p className="text-sm text-zinc-500">{VIEW_INTRO[view]}</p>
+      <Sidebar sessions={sessions} devices={devices} view={view} onView={setView} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} hidden={team === undefined ? ['team'] : []} />
+      <main id="sessions" className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <header className="flex shrink-0 flex-wrap items-center justify-between gap-x-6 gap-y-2 border-b border-line px-4 py-3 md:min-h-[4.75rem] md:px-8">
+          <div className="min-w-0">
+            <h1 className="font-display text-heading font-semibold tracking-tight text-ink">{VIEW_LABEL[view]}</h1>
+            <p className="text-base text-muted">{VIEW_INTRO[view]}</p>
           </div>
           {user}
         </header>
         <div className="relative flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-5 md:px-6">
-            {view === 'overview' && <OverviewView sessions={sessions} devices={devices} now={time} selected={selected} onSelect={setSelected} />}
-            {view === 'live' && (
-              <>
-                <div role="group" aria-label="Live filters" className="flex flex-wrap items-center gap-3 text-sm">
-                  <LiveSelect label="Provider" value={liveProvider} options={(['claude-code', 'codex'] as const).map((p) => [p, PROVIDER_LABEL[p]])} onChange={(v) => setLiveProvider(v as Provider | undefined)} all="All providers" />
-                  <LiveSelect label="Device" value={liveDevice} options={choices(loaded, (s) => s.device)} onChange={setLiveDevice} all="All devices" />
-                  <LiveSelect label="Person" value={livePerson} options={choices(loaded, (s) => s.owner)} onChange={setLivePerson} all="Everyone" />
-                  <LiveSelect label="Project" value={liveProject} options={choices(loaded, (s) => s.repository)} onChange={setLiveProject} all="All projects" />
-                </div>
-                <LiveView sessions={sessions} devices={devices} filters={{ provider: liveProvider, device: liveDevice, person: livePerson, project: liveProject }} now={time} selected={selected} onSelect={setSelected} />
-              </>
-            )}
-            {view === 'team' && team}
-            {view === 'devices' && <DevicesView devices={devices} now={time} />}
-            {view === 'personal' && <PersonalView />}
-            {view === 'settings' && <SettingsView account={account} devices={devices} now={time} />}
-            {history && (
-            <>
-            <Overview counts={counts} selected={status} onSelect={setStatus} />
-            <Filters
-              provider={provider}
-              owner={owner}
-              owners={owners}
-              onOwner={setOwner}
-              repository={repository}
-              repositories={repositories}
-              onRepository={setRepository}
-              status={status}
-              search={search}
-              activeWithinMs={activeWithinMs}
-              shown={shown?.length}
-              truncated={truncated}
-              onProvider={setProvider}
-              onStatus={setStatus}
-              onSearch={setSearch}
-              onActive={setActiveWithinMs}
-              onClear={clearFilters}
-            />
-            {truncated && (
-              <div role="note" className="rounded-md border border-amber-900/60 bg-amber-950/20 px-4 py-2 text-sm text-amber-200">
-                Results truncated: only the first {MAX_SESSIONS.toLocaleString('en-GB')} sessions are loaded, so counters and the list are incomplete.
-              </div>
-            )}
-            <section aria-label="Sessions list">
-              {sessions.state === 'loading' && <Notice title="Loading sessions…" />}
-              {sessions.state === 'failed' && <FailureNotice failure={sessions.failure} />}
-              {all !== undefined && all.length === 0 && !filtered && <Notice title="No sessions yet" detail="Sessions appear here once an agent on one of your computers is connected. Open the A2A app there: it shows whether Claude Code and Codex are connected. Then start a new session." />}
-              {all !== undefined && (all.length > 0 || filtered) && shown?.length === 0 && (
-                <Notice title="No sessions match these filters">
-                  <button type="button" className="text-sm text-zinc-300 underline underline-offset-2" onClick={clearFilters}>
-                    Clear filters
-                  </button>
-                </Notice>
-              )}
-              {shown !== undefined && shown.length > 0 && (
+          <div className="min-w-0 flex-1 overflow-y-auto">
+            <div className="max-w-[105rem] space-y-6 px-4 py-6 md:px-8">
+              {view === 'overview' && <OverviewView sessions={sessions} devices={devices} {...rows} />}
+              {view === 'live' && (
                 <>
-                  {status !== 'ended' && (
-                    <>
-                      <h2 className="mb-2 text-xs font-medium tracking-wide text-zinc-500 uppercase">Running and waiting ({active.length})</h2>
-                      {active.length === 0 ? (
-                        <p className="mb-4 text-sm text-zinc-500">No session is running or waiting. New sessions appear here when they start.</p>
-                      ) : (
-                        <ul aria-label="Running and waiting sessions" className="mb-5 grid grid-cols-1 gap-2 2xl:grid-cols-2">{active.map(card)}</ul>
-                      )}
-                    </>
-                  )}
-                  {ended.length > 0 && (
-                    <>
-                      <h2 className="mb-2 text-xs font-medium tracking-wide text-zinc-500 uppercase">Ended ({ended.length})</h2>
-                      <ul aria-label="Ended sessions" className="grid grid-cols-1 gap-2 2xl:grid-cols-2">{endedShown.map(card)}</ul>
-                      {ended.length > endedShown.length && (
-                        <button type="button" onClick={() => setAllEnded(true)} className="mt-2 w-full rounded-md border border-zinc-700 px-3 py-1.5 text-sm text-zinc-300 hover:border-zinc-500">
-                          Show all {ended.length} ended sessions
-                        </button>
-                      )}
-                    </>
-                  )}
+                  <div role="group" aria-label="Live filters" className="flex flex-wrap items-center gap-2">
+                    <SelectField label="Provider" value={liveProvider} options={(['claude-code', 'codex'] as const).map((p) => [p, PROVIDER_LABEL[p]])} onChange={(v) => setLiveProvider(v as Provider | undefined)} all="All" />
+                    <LiveSelect label="Device" value={liveDevice} options={choices(loaded, (s) => s.device)} onChange={setLiveDevice} all="All" />
+                    <LiveSelect label="Person" value={livePerson} options={choices(loaded, (s) => s.owner)} onChange={setLivePerson} all="All" />
+                    <LiveSelect label="Project" value={liveProject} options={choices(loaded, (s) => s.repository)} onChange={setLiveProject} all="All" />
+                  </div>
+                  <LiveView sessions={sessions} devices={devices} filters={{ provider: liveProvider, device: liveDevice, person: livePerson, project: liveProject }} {...rows} />
                 </>
               )}
-            </section>
-            </>
-            )}
+              {view === 'team' && team}
+              {view === 'devices' && <DevicesView devices={devices} now={time} />}
+              {view === 'personal' && <PersonalView />}
+              {view === 'settings' && <SettingsView account={account} onDevices={() => setView('devices')} />}
+              {history && (
+                <>
+                  <Overview counts={counts} selected={status} onSelect={setStatus} />
+                  <Filters
+                    provider={provider}
+                    owner={owner}
+                    owners={owners}
+                    onOwner={setOwner}
+                    repository={repository}
+                    repositories={repositories}
+                    onRepository={setRepository}
+                    status={status}
+                    search={search}
+                    activeWithinMs={activeWithinMs}
+                    shown={shown?.length}
+                    truncated={truncated}
+                    onProvider={setProvider}
+                    onStatus={setStatus}
+                    onSearch={setSearch}
+                    onActive={setActiveWithinMs}
+                    onClear={clearFilters}
+                  />
+                  {truncated && (
+                    <div role="note" className={CAUTION}>
+                      Results truncated: only the first {MAX_SESSIONS.toLocaleString('en-GB')} sessions are loaded, so counters and the list are incomplete.
+                    </div>
+                  )}
+                  <section aria-label="Sessions list">
+                    {sessions.state === 'loading' && <Notice title="Loading sessions…" />}
+                    {sessions.state === 'failed' && <FailureNotice failure={sessions.failure} />}
+                    {all !== undefined && all.length === 0 && !filtered && <Notice {...NO_SESSIONS} />}
+                    {all !== undefined && (all.length > 0 || filtered) && shown?.length === 0 && (
+                      <Notice title="No sessions match these filters">
+                        <button type="button" className="btn" onClick={clearFilters}>
+                          Clear filters
+                        </button>
+                      </Notice>
+                    )}
+                    {shown !== undefined && shown.length > 0 && (
+                      <div className="space-y-8">
+                        {status !== 'ended' && (
+                          <Section title="Running and waiting" count={active.length} empty={active.length === 0 ? 'No session is running or waiting. New sessions appear here when they start.' : undefined}>
+                            <SessionRows label="Running and waiting sessions" sessions={active} {...rows} />
+                          </Section>
+                        )}
+                        {ended.length > 0 && (
+                          <Section title="Ended" count={ended.length}>
+                            <SessionRows label="Ended sessions" sessions={endedShown} {...rows} />
+                            {ended.length > endedShown.length && (
+                              <button type="button" onClick={() => setAllEnded(true)} className="btn mt-3">
+                                Show all {ended.length} ended sessions
+                              </button>
+                            )}
+                          </Section>
+                        )}
+                      </div>
+                    )}
+                  </section>
+                </>
+              )}
+            </div>
           </div>
           {selected !== undefined && <SessionDetails key={selected} api={api} sessionRef={selected} now={time} refreshMs={refreshMs} listFailure={sessions.state === 'failed' ? sessions.failure : undefined} onClose={() => setSelected(undefined)} />}
         </div>
@@ -206,19 +199,7 @@ function choices(sessions: readonly SessionView[] | undefined, field: (s: Sessio
   return [...new Set((sessions ?? []).flatMap((s) => { const v = field(s); return v === null ? [] : [v]; }))].sort((a, b) => a.localeCompare(b)).map((v) => [v, v]);
 }
 
-function LiveSelect({ label, value, options, onChange, all }: { label: string; value: string | undefined; options: readonly [string, string][]; onChange: (value: string | undefined) => void; all: string }) {
-  if (options.length === 0 && value === undefined) return null;
-  return (
-    <label className="flex items-center gap-2 text-zinc-400">
-      {label}
-      <select value={value ?? ''} onChange={(e) => onChange(e.target.value === '' ? undefined : e.target.value)} className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-sm text-zinc-200">
-        <option value="">{all}</option>
-        {options.map(([v, text]) => (
-          <option key={v} value={v}>
-            {text}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
+/** A filter that is there only when it could narrow something down. */
+function LiveSelect(props: Parameters<typeof SelectField>[0]) {
+  return props.options.length === 0 && props.value === undefined ? null : <SelectField {...props} />;
 }

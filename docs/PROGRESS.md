@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-22
+Last updated: 2026-12-24
 
 | Item | State |
 |---|---|
@@ -687,6 +687,17 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   the database, personal history and agent settings. All sessions, the account and the device were kept; Claude Code and
   Codex events arrive. The previous server image is kept as `a2a-server:before-phase2`.
 - Waiting for the owner: hosting, domain, mail provider, Google and GitHub clients, code signing, privacy notice.
+
+## Design block 1: product interface (2026-12-24)
+- One design system for the dashboard and the personal history viewer (`docs/DESIGN.md`, D-072, EXP-4.53). Redesigned: shell,
+  Overview, Live agents, Activity history, Devices and connections, Personal history, the viewer; Team, Settings, sign-in and
+  session details moved to the same parts. No new dependency, no new data collected.
+- Behaviour: connection status moved from Settings to Devices and connections. The viewer has a Conversations button.
+- Tests: dashboard 97 of 97; reporter 687 of 687 (one search speed limit only when run alone; the computer was at full load).
+  The server did not change and its suite was not run.
+- Screenshots with synthetic data, before and after: `docs/testing/design-block-1/`.
+- **Not yet on the owner's server or in the installed app.** Remaining polish: the desktop app's own windows still have the old
+  look; no typeface of our own; a screen reader and high-contrast mode are untested.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

@@ -40,7 +40,7 @@ function SharingPanel({ auth, team }: { auth: AuthApi; team: Team }) {
   }, [auth, path]);
   return (
     <Panel title={`What you share with ${team.name}`} label="Sharing">
-      <label className="flex flex-wrap items-center gap-2 text-sm text-zinc-400">
+      <label className="flex flex-wrap items-center gap-2 text-base text-muted">
         Share with {team.name}
         <select
           className={select}
@@ -58,9 +58,9 @@ function SharingPanel({ auth, team }: { auth: AuthApi; team: Team }) {
       </label>
       {projects.length > 0 && level !== 'nothing' && (
         <fieldset className="space-y-1">
-          <legend className="text-xs text-zinc-500">Projects you labelled. Untick one to hide its sessions from everyone else, owners included.</legend>
+          <legend className="text-meta text-faint">Projects you labelled. Untick one to hide its sessions from everyone else, owners included.</legend>
           {projects.map((p) => (
-            <label key={p.repository} className="flex items-center gap-2 text-sm text-zinc-300">
+            <label key={p.repository} className="flex items-center gap-2 text-base text-body">
               <input
                 type="checkbox"
                 checked={p.shared}
@@ -76,7 +76,7 @@ function SharingPanel({ auth, team }: { auth: AuthApi; team: Team }) {
           ))}
         </fieldset>
       )}
-      <p className="text-xs text-zinc-500">Never on this server: your prompts, replies, conversation history, the names in your personal history, summaries, searches and usage. A name you give a session here in the dashboard is stored here, but only you see it.</p>
+      <p className="text-meta text-faint">Never on this server: your prompts, replies, conversation history, the names in your personal history, summaries, searches and usage. A name you give a session here in the dashboard is stored here, but only you see it.</p>
       <Problem code={problem} />
     </Panel>
   );
@@ -97,25 +97,25 @@ function People({ auth, team, account }: { auth: AuthApi; team: Team; account: A
   const owner = team.role === 'owner';
   return (
     <Panel title="People" label="Members">
-      <ul className="divide-y divide-zinc-800/70">
+      <ul className="divide-y divide-line">
         {(members ?? []).map((m) => {
           const self = m.login === account.user.login;
           return (
-            <li key={m.login} className="flex flex-wrap items-center gap-2 py-2 text-sm">
-              <span className="text-zinc-100">{m.display_name}{self && ' (you)'}</span>
-              <span className="text-xs text-zinc-500">@{m.login}</span>
+            <li key={m.login} className="flex flex-wrap items-center gap-2 py-2 text-base">
+              <span className="text-ink">{m.display_name}{self && ' (you)'}</span>
+              <span className="text-meta text-faint">@{m.login}</span>
               <span className="ml-auto flex items-center gap-2">
                 {owner ? (
                   <select aria-label={`Role of ${m.login}`} className={select} value={m.role} onChange={(e) => void run(() => auth.act(`/teams/${encodeURIComponent(team.team_id)}/members/role`, { login: m.login, role: e.target.value }), () => void load())}>
                     {(['owner', 'admin', 'member'] satisfies Role[]).map((r) => <option key={r} value={r}>{r}</option>)}
                   </select>
                 ) : (
-                  <span className="text-xs text-zinc-500">{m.role}</span>
+                  <span className="text-meta text-faint">{m.role}</span>
                 )}
                 {!self && (owner || m.role === 'member') && (
                   <button
                     type="button"
-                    className={`text-xs underline underline-offset-2 hover:text-red-300 ${confirming === m.login ? 'text-red-300' : 'text-zinc-400'}`}
+                    className={`text-meta underline underline-offset-2 hover:text-failed ${confirming === m.login ? 'text-failed' : 'text-muted'}`}
                     aria-label={`${confirming === m.login ? 'Confirm removing' : 'Remove'} ${m.login}`}
                     onClick={async () => {
                       if (confirming !== m.login) return setConfirming(m.login);
@@ -131,7 +131,7 @@ function People({ auth, team, account }: { auth: AuthApi; team: Team; account: A
           );
         })}
       </ul>
-      <p className="text-xs text-zinc-500">Owners manage everything. Admins invite and remove members. Nobody can see what someone chose not to share.</p>
+      <p className="text-meta text-faint">Owners manage everything. Admins invite and remove members. Nobody can see what someone chose not to share.</p>
       {prompt}
       <Problem code={problem} />
     </Panel>
@@ -170,7 +170,7 @@ function Invitations({ auth, team, origin, emailAvailable }: { auth: AuthApi; te
   };
   return (
     <Panel title="Invite people" label="Invitations">
-      <div className="flex flex-wrap items-center gap-3 text-sm text-zinc-400">
+      <div className="flex flex-wrap items-center gap-3 text-base text-muted">
         <label className="flex items-center gap-2">
           As
           <select className={select} value={role} onChange={(e) => setRole(e.target.value as Role)}>
@@ -208,17 +208,17 @@ function Invitations({ auth, team, origin, emailAvailable }: { auth: AuthApi; te
         )}
       </div>
       {created !== undefined && (
-        <div role="note" className="rounded border border-zinc-700 bg-zinc-900 px-3 py-2 text-xs text-zinc-300">
+        <div role="note" className="rounded-control border border-line-strong bg-canvas px-3 py-2 text-meta text-body">
           Shown once. Send it only to people who should join: anyone with the link can.
-          <input aria-label="Invitation link" readOnly className="mt-1 w-full bg-transparent font-mono text-zinc-100" value={created} onFocus={(e) => e.target.select()} />
+          <input aria-label="Invitation link" readOnly className="mt-1 w-full bg-transparent font-mono text-ink" value={created} onFocus={(e) => e.target.select()} />
         </div>
       )}
-      {sentTo !== undefined && <p role="status" className="text-sm text-emerald-300">Invitation sent to {sentTo}.</p>}
+      {sentTo !== undefined && <p role="status" className="text-base text-turn">Invitation sent to {sentTo}.</p>}
       {open.length > 0 && (
-        <ul aria-label="Open invitations" className="divide-y divide-zinc-800/70 text-xs text-zinc-400">
+        <ul aria-label="Open invitations" className="divide-y divide-line text-meta text-muted">
           {open.map((i) => (
             <li key={i.invitation_id} className="flex items-center gap-2 py-1.5">
-              <span className="text-zinc-200">{i.email ?? 'Link'}</span>
+              <span className="text-body">{i.email ?? 'Link'}</span>
               <span>{i.role} · used {i.uses} of {i.max_uses} · until {new Date(i.expires_at).toLocaleDateString()}</span>
               {(team.role === 'owner' || i.role === 'member') && (
                 <button
@@ -254,7 +254,7 @@ function WorkspacePanel({ auth, account, team, mayCreate, onChanged }: { auth: A
   };
   return (
     <Panel title="Workspace">
-      <p className="text-sm text-zinc-300">{team.name}: you are {team.role === 'member' ? 'a member' : `an ${team.role}`}.</p>
+      <p className="text-base text-body">{team.name}: you are {team.role === 'member' ? 'a member' : `an ${team.role}`}.</p>
       <div className="flex flex-wrap gap-3">
         {mayCreate && <button type="button" className={secondary} onClick={() => ask('new')}>New workspace</button>}
         <button type="button" className={secondary} onClick={() => ask('leave')}>Leave</button>
@@ -267,15 +267,15 @@ function WorkspacePanel({ auth, account, team, mayCreate, onChanged }: { auth: A
         </form>
       )}
       {asking === 'leave' && (
-        <div className="space-y-2 text-sm text-zinc-300">
+        <div className="space-y-2 text-base text-body">
           <p>Your computers stop reporting to {team.name}. Personal history on your computers is not affected.</p>
-          <label className="flex items-center gap-2 text-zinc-400"><input type="checkbox" checked={erase} onChange={(e) => setErase(e.target.checked)} /> Also delete my activity from this workspace</label>
+          <label className="flex items-center gap-2 text-muted"><input type="checkbox" checked={erase} onChange={(e) => setErase(e.target.checked)} /> Also delete my activity from this workspace</label>
           <button type="button" className={danger} onClick={() => void run(() => auth.act(`${path}/leave`, { delete_activity: erase ? 'yes' : 'no' }), () => void onChanged())}>Leave {team.name}</button>
         </div>
       )}
       {asking === 'delete' && (
         <form className="space-y-2" aria-label="Delete workspace" onSubmit={(e) => { e.preventDefault(); void run(() => auth.act(`${path}/delete`, { name }), () => void onChanged()); }}>
-          <p className="text-sm text-zinc-300">Everyone loses access, all their computers stop reporting here, and all of its activity is deleted. This cannot be undone.</p>
+          <p className="text-base text-body">Everyone loses access, all their computers stop reporting here, and all of its activity is deleted. This cannot be undone.</p>
           <Field label={`Type ${team.name} to confirm`} value={name} onChange={setName} />
           <button type="submit" className={danger} disabled={name !== team.name}>Delete for good</button>
         </form>

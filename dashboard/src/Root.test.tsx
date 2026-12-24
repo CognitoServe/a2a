@@ -166,17 +166,20 @@ describe('sharing', () => {
     expect(setSharing).toHaveBeenLastCalledWith('t1', 'nothing');
   });
 
-  it('shows the owner and device on cards when the API gives them', async () => {
+  it('shows a teammate and their device on cards; the reader\'s own sessions do not repeat their name', async () => {
     const base = createFixtureApi({ now });
     const api: StatusApi = {
       ...base,
       listSessions: async (q) => {
         const r = await base.listSessions(q);
-        return r.ok ? { ok: true, data: { ...r.data, sessions: r.data.sessions.map((s, i) => (i === 0 ? { ...s, owner: 'Grace', device: 'desktop' } : s)) } } : r;
+        return r.ok ? { ok: true, data: { ...r.data, sessions: r.data.sessions.map((s, i) => (i === 0 ? { ...s, owner: 'Grace', device: 'desktop', mine: false } : i === 1 ? { ...s, owner: 'Ada L.', device: 'laptop' } : s)) } } : r;
       },
     };
     show(fakeAuth({ mode: 'signed_in', account: ACCOUNT }), { api });
-    await waitFor(() => expect([...document.querySelectorAll('button[aria-label^="Session"]')].some((b) => b.textContent?.includes('Grace · desktop'))).toBe(true));
+    const texts = () => [...document.querySelectorAll('button[aria-label^="Session"]')].map((b) => b.textContent ?? '');
+    await waitFor(() => expect(texts().some((t) => t.includes('Grace') && t.includes('desktop'))).toBe(true));
+    expect(texts().some((t) => t.includes('laptop'))).toBe(true);
+    expect(texts().some((t) => t.includes('Ada L.'))).toBe(false);
   });
 });
 

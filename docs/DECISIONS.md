@@ -739,6 +739,17 @@ Proposed technology choices are never recorded as Accepted.
 - **Alternatives:** Render and Fly.io need changes to how the server recognises its proxy, and cost more with a database.
 - **Status:** Configuration tested locally. Nothing ordered or deployed; the owner decides.
 
+## D-072 — One design system for the dashboard and the viewer (2026-12-24)
+- **Decision:** a small set of tokens and shared components; colour is reserved for agent states and everything else is
+  neutral; each state also has its own shape. Rules, tokens and the audit behind them: `docs/DESIGN.md`.
+- **Moved:** connection status and its steps went from Settings to Devices and connections, next to the device they are
+  about. Settings links there. Nothing else was removed.
+- **Alternatives:** a component library (a dependency, and the look of every other dashboard); a web font (a download to
+  bundle for two surfaces with strict content policies; Segoe UI Variable is already on Windows 11).
+- **Trade-offs:** the viewer has no build step, so it repeats the token values; a test compares them. On systems without
+  Segoe UI the fallback font is used.
+- **Status:** Implemented; awaiting the owner's review.
+
 ## D-064 — Activity analytics without scores (2026-12-24)
 - **Decision:** observed counts and derived durations from the timeline; thresholds are parameters (idle gap,
   "no event" minutes) shown with every result; agent claims are quoted, never scored. No productivity score, completion

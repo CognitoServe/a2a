@@ -159,7 +159,7 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
     return (
       <Centered>
         <Notice tone="problem" title="Cannot reach the A2A server" detail="Check your internet connection, then reload the page. Your agents are unaffected, and your personal history keeps working in the A2A app on your computer." />
-        <button type="button" className={`${linkStyle} mt-3 text-sm`} onClick={() => window.location.reload()}>Reload</button>
+        <button type="button" className={`${linkStyle} mt-3 text-base`} onClick={() => window.location.reload()}>Reload</button>
       </Centered>
     );
   }
@@ -176,7 +176,7 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
     }
     const why =
       purpose.invite !== undefined ? 'Sign in or create an account to accept the invitation.' : purpose.connect !== undefined ? 'Sign in or create an account to connect your computer.' : purpose.email !== undefined ? 'Sign in to confirm your new email address.' : undefined;
-    return <Centered><SignInScreens auth={auth} options={options} onSignedIn={signedIn} problem={purpose.failed} invitation={purpose.invite} notice={why === undefined ? undefined : <p role="status" className="rounded-md border border-cyan-300/25 bg-cyan-400/5 px-3 py-2 text-sm text-cyan-100">{why}</p>} /></Centered>;
+    return <Centered><SignInScreens auth={auth} options={options} onSignedIn={signedIn} problem={purpose.failed} invitation={purpose.invite} notice={why === undefined ? undefined : <p role="status" className="panel px-4 py-3 text-base text-body">{why}</p>} /></Centered>;
   }
 
   if (purpose.email !== undefined) return <Centered><ConfirmEmail auth={auth} token={purpose.email} onDone={async () => { setPurpose({}); await reload(); }} /></Centered>;
@@ -193,7 +193,7 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
 
   if (purpose.failed !== undefined) {
     // Connecting Google or GitHub in Settings did not work; the person is still signed in.
-    return <Centered><Notice tone="problem" title="Not connected" detail={message(purpose.failed)} /><button type="button" className={`${linkStyle} mt-3 text-sm`} onClick={() => setPurpose({})}>Continue</button></Centered>;
+    return <Centered><Notice tone="problem" title="Not connected" detail={message(purpose.failed)} /><button type="button" className={`${linkStyle} mt-3 text-base`} onClick={() => setPurpose({})}>Continue</button></Centered>;
   }
 
   const mayCreate = options.signup === 'open' || account.teams.some((t) => t.role === 'owner');
@@ -205,23 +205,23 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
       {...rest}
       team={<TeamView auth={auth} teamId={team.team_id} now={rest.now ?? Date.now} refreshMs={rest.refreshMs ?? TEAM_REFRESH_MS} />}
       account={
-        <div className="space-y-6">
+        <div className="space-y-5">
           <WorkspaceSettings auth={auth} account={account} team={team} origin={origin} emailAvailable={options.email} mayCreate={mayCreate} onChanged={reload} />
           <Computers auth={auth} account={account} team={team} origin={origin} />
           <AccountSettings auth={auth} account={account} options={options} onChanged={reload} onSignedOut={signedOut} />
         </div>
       }
       user={
-        <div className="flex flex-wrap items-center gap-3 text-sm">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-base">
           {account.teams.length > 1 ? (
-            <select aria-label="Workspace" className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200" value={team.team_id} onChange={(e) => setWorkspace(e.target.value)}>
+            <select aria-label="Workspace" className="select max-w-56" value={team.team_id} onChange={(e) => setWorkspace(e.target.value)}>
               {account.teams.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}
             </select>
           ) : (
-            <span className="text-zinc-500">{team.name}</span>
+            <span className="text-faint">{team.name}</span>
           )}
-          <span className="text-zinc-300">{account.user.display_name}</span>
-          <button type="button" className={linkStyle} onClick={() => void signOut()}>Sign out</button>
+          <span className="font-medium text-body">{account.user.display_name}</span>
+          <button type="button" className="-ml-2 rounded-control px-2.5 py-1.5 text-muted hover:bg-raised hover:text-ink" onClick={() => void signOut()}>Sign out</button>
         </div>
       }
     />

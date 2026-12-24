@@ -1,23 +1,60 @@
 @import 'tailwindcss';
 
 /*
- * Command-center theme (Level 1): the neutral scale is tinted toward deep navy, so every surface, border and
- * secondary text shares one palette; cyan is the single accent. Status colours keep their own hues.
+ * A2A design system (D-072, docs/DESIGN.md). Three rules carry it:
+ *   1. Colour means state. Navigation, buttons, selection and focus are neutral, so any colour on screen is an
+ *      agent telling you something.
+ *   2. Depth comes from light: four surface steps and one hairline along the top edge, never a glow.
+ *   3. One vocabulary. Components use these tokens and utilities only; tokens.test.ts checks that, their contrast,
+ *      and that the personal history viewer uses the same values.
  */
 @theme {
   --font-sans: 'Segoe UI Variable Text', 'Segoe UI', ui-sans-serif, system-ui, Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: 'Segoe UI Variable Display', 'Segoe UI', ui-sans-serif, system-ui, Roboto, 'Helvetica Neue', Arial, sans-serif;
   --font-mono: 'Cascadia Mono', ui-monospace, 'Segoe UI Mono', Consolas, 'Liberation Mono', monospace;
-  --color-zinc-50: #f3f6fb;
-  --color-zinc-100: #e4eaf4;
-  --color-zinc-200: #cbd4e3;
-  --color-zinc-300: #aab6ca;
-  --color-zinc-400: #8392ab;
-  --color-zinc-500: #63718a;
-  --color-zinc-600: #48546b;
-  --color-zinc-700: #2a3650;
-  --color-zinc-800: #1a2540;
-  --color-zinc-900: #0e1628;
-  --color-zinc-950: #070c18;
+
+  /* Type: five sizes. Anything smaller than `meta` is not used. */
+  --text-meta: 0.78125rem;
+  --text-meta--line-height: 1.125rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.25rem;
+  --text-title: 0.9375rem;
+  --text-title--line-height: 1.375rem;
+  --text-heading: 1.25rem;
+  --text-heading--line-height: 1.75rem;
+  --text-figure: 1.75rem;
+  --text-figure--line-height: 2.125rem;
+
+  /* Radius: control, panel, and full (chips, dots). */
+  --radius-control: 0.5rem;
+  --radius-panel: 0.875rem;
+
+  /* Surfaces, darkest first: page, panel, hovered or selected, control. */
+  --color-canvas: #0b0c10;
+  --color-surface: #121419;
+  --color-raised: #191c23;
+  --color-control: #1f232b;
+  /* Hairlines are light, not grey paint, so they sit right on every surface. */
+  --color-line: rgb(226 232 245 / 0.075);
+  --color-line-strong: rgb(226 232 245 / 0.15);
+
+  /* Text: slightly warm at the top, cool below. */
+  --color-ink: #f4f2ed;
+  --color-body: #cfd2d9;
+  --color-muted: #9aa0ac;
+  --color-faint: #858c99;
+
+  /* States. Reserved: nothing else may use them. */
+  --color-approval: #f3b750;
+  --color-failed: #ff8a7e;
+  --color-lost: #b9a3f8;
+  --color-turn: #78d3a4;
+  --color-idle: #b3bdcc;
+  --color-working: #84b6ff;
+  --color-ended: #8f96a3;
+
+  --shadow-panel: inset 0 1px 0 rgb(255 255 255 / 0.045), 0 1px 2px rgb(0 0 0 / 0.35);
+  --shadow-lift: inset 0 1px 0 rgb(255 255 255 / 0.07), 0 12px 32px -16px rgb(0 0 0 / 0.75);
 }
 
 :root {
@@ -25,14 +62,137 @@
 }
 
 body {
-  @apply bg-zinc-950 text-zinc-200 antialiased;
-  background-image: radial-gradient(1200px 600px at 70% -10%, rgb(34 211 238 / 0.06), transparent 60%);
-  background-attachment: fixed;
+  @apply bg-canvas text-base text-body antialiased;
 }
 
 :focus-visible {
-  outline: 2px solid rgb(103 232 249 / 0.8);
+  outline: 2px solid var(--color-ink);
   outline-offset: 2px;
+}
+
+::selection {
+  background: rgb(226 232 245 / 0.22);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(226 232 245 / 0.16) transparent;
+}
+
+summary {
+  cursor: pointer;
+}
+
+/* Cascadia Mono looks bolder than the text beside it at the same weight. */
+@layer base {
+  code,
+  input[readonly],
+  .font-mono {
+    font-weight: 350;
+  }
+}
+
+/* Surfaces */
+@utility panel {
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-panel);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-panel);
+}
+/* A panel lit in the colour of the state it reports: `--lit` is a state token. */
+@utility panel-lit {
+  border: 1px solid color-mix(in srgb, var(--lit) 26%, var(--color-surface));
+  border-radius: var(--radius-panel);
+  background: radial-gradient(120% 150% at 0% 0%, color-mix(in srgb, var(--lit) 11%, transparent), transparent 62%), var(--color-surface);
+  box-shadow: var(--shadow-lift);
+}
+
+/* Controls share one height, radius and edge. */
+@utility control {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.125rem;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-body);
+  transition: background-color 120ms, border-color 120ms;
+  &:hover:not(:disabled) {
+    background: var(--color-raised);
+  }
+}
+@utility btn {
+  @apply control justify-center gap-2 px-3.5 text-base font-medium text-ink whitespace-nowrap;
+  background: var(--color-control);
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-control) 88%, white);
+  }
+  &:disabled {
+    opacity: 0.5;
+  }
+}
+@utility btn-primary {
+  @apply btn font-semibold;
+  border-color: transparent;
+  background: var(--color-ink);
+  color: var(--color-canvas);
+  &:hover:not(:disabled) {
+    background: white;
+  }
+}
+@utility btn-danger {
+  @apply btn;
+  border-color: color-mix(in srgb, var(--color-failed) 35%, transparent);
+  background: transparent;
+  color: var(--color-failed);
+  &:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--color-failed) 10%, transparent);
+  }
+}
+@utility link {
+  @apply rounded-sm text-body underline decoration-line-strong underline-offset-4;
+  &:hover {
+    @apply text-ink decoration-muted;
+  }
+}
+@utility field {
+  @apply control w-full px-3 text-base text-ink;
+  &::placeholder {
+    color: var(--color-faint);
+  }
+}
+/* A native select with our own chevron; the option list stays the system's. */
+@utility select {
+  @apply control pr-8 pl-3 text-base text-ink;
+  appearance: none;
+  field-sizing: content;
+  text-overflow: ellipsis;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%239aa0ac' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m4.5 6.5 3.5 3.5 3.5-3.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 0.5rem center;
+  & > option {
+    background: var(--color-control);
+    color: var(--color-ink);
+  }
+}
+
+/* A select whose label sits in the same box: `Provider  All`. The wrapper (`control`) carries the edge and focus. */
+@utility select-inline {
+  @apply select border-0 bg-transparent pl-2;
+  min-height: 2rem;
+  &:hover:not(:disabled) {
+    background-color: transparent;
+  }
+  &:focus-visible {
+    outline: none;
+  }
+}
+@utility control-group {
+  @apply control pl-3 text-base text-muted whitespace-nowrap;
+  &:focus-within {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
