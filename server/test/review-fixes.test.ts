@@ -45,7 +45,7 @@ before(async () => {
   admin = new pg.Pool({ connectionString: cluster.url(new URL(created.url).pathname.slice(1)) });
   teamA = await createTeam(pool, 'Team A');
   teamB = await createTeam(pool, 'Team B');
-  ada = await createUser(pool, teamA, 'ada', 'admin');
+  ada = await createUser(pool, teamA, 'ada', 'owner');
   grace = await createUser(pool, teamA, 'grace');
   await addMember(pool, teamB, grace.userId);
   app = buildApp({ devToken: undefined, pool, web: { sleep: async () => {} } });
@@ -136,7 +136,7 @@ describe('F3: removing a member', () => {
     const e = event();
     assert.equal((await report(inA, [e])).json().accepted, 1);
     const pendingCode = await codeFor(eve, teamA);
-    const pendingInvitation = (await post('/v1/invitations', { team_id: teamA, role: 'admin' }, eve.cookie)).json().token as string;
+    const pendingInvitation = (await post('/v1/invitations', { team_id: teamA, role: 'member' }, eve.cookie)).json().token as string;
     const remove = (by: User, teamId: string, login: string) => post(`/v1/teams/${teamId}/members/remove`, { login }, by.cookie);
 
     assert.equal((await remove(grace, teamA, 'eve')).statusCode, 404, 'not an admin');
@@ -145,7 +145,7 @@ describe('F3: removing a member', () => {
     assert.equal((await get(`/v1/teams/${teamB}/members`, ada.cookie)).statusCode, 404);
     assert.equal((await remove(ada, teamA, 'nobody')).statusCode, 404);
     const listed = (await get(`/v1/teams/${teamA}/members`, ada.cookie)).json().members;
-    assert.deepEqual(listed.map((m: { login: string; role: string }) => [m.login, m.role]), [['ada', 'admin'], ['eve', 'admin'], ['grace', 'member']]);
+    assert.deepEqual(listed.map((m: { login: string; role: string }) => [m.login, m.role]), [['ada', 'owner'], ['eve', 'admin'], ['grace', 'member']]);
     assert.ok(!JSON.stringify(listed).includes(eve.userId));
 
     assert.equal((await remove(ada, teamA, 'eve')).statusCode, 200);
@@ -158,7 +158,7 @@ describe('F3: removing a member', () => {
     assert.equal((await post('/v1/auth/accept', { token: pendingInvitation }, eve.cookie)).statusCode, 400, 'cannot invite themself back');
     assert.deepEqual((await admin.query("SELECT actor_user_id::text AS a, target_id::text AS t FROM audit_log WHERE action = 'member_removed'")).rows, [{ a: ada.userId, t: eve.userId }]);
     const last = await remove(ada, teamA, 'ada');
-    assert.deepEqual([last.statusCode, last.body], [409, '{"error":"last_admin"}']);
+    assert.deepEqual([last.statusCode, last.body], [409, '{"error":"last_owner"}']);
   });
 
   it('refuses a device or code whose owner is not a member, however the membership ended', async () => {
@@ -170,11 +170,11 @@ describe('F3: removing a member', () => {
     assert.equal((await post('/v1/reporter/enroll', { code, reporter_id: randomUUID(), secret: randomBytes(32).toString('base64url') })).statusCode, 400);
   });
 
-  it('keeps one admin when two remove each other at the same time', async () => {
+  it('keeps one owner when two remove each other at the same time', async () => {
     const team = await createTeam(pool, 'Pair');
-    const [x, y] = [await createUser(pool, team, 'pair-x', 'admin'), await createUser(pool, team, 'pair-y', 'admin')];
+    const [x, y] = [await createUser(pool, team, 'pair-x', 'owner'), await createUser(pool, team, 'pair-y', 'owner')];
     await Promise.all([post(`/v1/teams/${team}/members/remove`, { login: 'pair-y' }, x.cookie), post(`/v1/teams/${team}/members/remove`, { login: 'pair-x' }, y.cookie)]);
-    assert.equal(await count("SELECT count(*) AS n FROM memberships WHERE team_id = $1 AND role = 'admin'", [team]), 1);
+    assert.equal(await count("SELECT count(*) AS n FROM memberships WHERE team_id = $1 AND role = 'owner'", [team]), 1);
   });
 });
 

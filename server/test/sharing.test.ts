@@ -14,7 +14,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 
-import { acceptInvitation, createInvitation, removeMember } from '../src/accounts.js';
+import { acceptInvitation, createInvitation } from '../src/accounts.js';
+import { removeMember } from '../src/workspaces.js';
 import { purgeAuditLog } from '../src/audit.js';
 import { buildApp } from '../src/app.js';
 import { createPool } from '../src/db.js';
@@ -53,7 +54,7 @@ before(async () => {
   admin = new pg.Pool({ connectionString: cluster.url(new URL(created.url).pathname.slice(1)) });
   teamA = await createTeam(pool, 'Team A');
   teamB = await createTeam(pool, 'Team B');
-  ada = await createUser(pool, teamA, 'ada', 'admin');
+  ada = await createUser(pool, teamA, 'ada', 'owner');
   grace = await createUser(pool, teamA, 'grace');
   bob = await createUser(pool, teamA, 'bob');
   await addMember(pool, teamB, grace.userId);
@@ -330,7 +331,7 @@ describe('migration 0007 on step 7d data', () => {
       await old.query("INSERT INTO users (user_id, login, display_name, password_hash) VALUES ($1, 'old', 'Old', 'scrypt$x')", [user]);
       await old.query("INSERT INTO reporter_credentials (reporter_id, team_id, user_id, secret_hash) VALUES ($1, $2, $3, decode(repeat('00', 32), 'hex'))", [reporter, team, user]);
       await withTeams(old, [team], (c) => c.query("INSERT INTO session_reporters (team_id, session_ref, reporter_id) VALUES ($1, repeat('a', 64), $2)", [team, reporter]));
-      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8, 9, 10, 11] });
+      assert.deepEqual(await migrate(old), { ok: true, applied: [7, 8, 9, 10, 11, 12] });
       assert.deepEqual((await withTeams(old, [team], (c) => c.query('SELECT user_id::text AS u FROM session_owners'))).rows, [{ u: user }]);
     } finally {
       await old.end();

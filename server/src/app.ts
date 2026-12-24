@@ -19,7 +19,8 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 import Fastify, { type FastifyError, type FastifyInstance, type FastifyReply, type FastifyRequest } from 'fastify';
 import type pg from 'pg';
 
-import { later, loadReporterGaps, loadReporterSeen, lastContacts, recordContact, sessionGaps, withContact } from './contact.js';
+import { SHOWN_NAME } from './accounts.js';
+import { CONTACT_TIMEOUT_MS, later, loadReporterGaps, loadReporterSeen, lastContacts, recordContact, sessionGaps, withContact } from './contact.js';
 import { loadIndexedSessions, type IndexFilter } from './session-index.js';
 import type { Transport } from './config.js';
 import { classifyDatabaseError } from './db.js';
@@ -443,7 +444,9 @@ export function buildApp(options: AppOptions): FastifyInstance {
       ...(activeFrom === undefined ? {} : { activeFrom }),
       ...(activeTo === undefined ? {} : { activeTo }),
     };
-    const teams = readTeams(request);
+    const teams = readTeams(request).filter((id) => query.value.teamId === undefined || id === query.value.teamId);
+    // A workspace the reader is not in is answered like one that does not exist.
+    if (teams.length === 0) return fail(reply, 404, 'not_found');
     return read(reply, () => withTeams(options.pool, teams, async (client) => sessionPage(await indexedStates(client, teams, visible(request, filter)), query.value)));
   });
 
@@ -483,8 +486,8 @@ export function buildApp(options: AppOptions): FastifyInstance {
         if (state === undefined) return undefined;
         const firstReceived = events.reduce((min, e) => (e.received_at < min ? e.received_at : min), events[0]?.received_at ?? '');
         const gaps = sessionGaps(await loadReporterGaps(client, [indexed.team_id], ref), firstReceived, state);
-        // Activity categories are the owner's only (D-047).
-        const shown = indexed.mine ? events : events.map(({ activity: _hidden, ...event }) => event);
+        // Activity categories are the owner's, unless they chose to share them (D-047, D-069).
+        const shown = indexed.mine || indexed.shares_activity ? events : events.map(({ activity: _hidden, ...event }) => event);
         return { session_ref: ref, ...eventPage(sessionTimeline(shown), query.value), contact_gaps: gaps };
       });
       return page === undefined ? fail(reply, 404, 'not_found') : page;
@@ -495,8 +498,10 @@ export function buildApp(options: AppOptions): FastifyInstance {
   // each provider that are monitored and not Ended. Team mode lists only the signed-in user's own reporters;
   // development mode the local reporters. Counts only: no process identity, path or command exists anywhere.
   app.get('/v1/devices', { onRequest: authenticateReader }, async (request, reply) => {
-    if (Object.keys(request.query as object).length > 0) return fail(reply, 400, 'invalid_query');
-    const teams = readTeams(request);
+    const query = request.query as Record<string, unknown>;
+    if (Object.keys(query).some((key) => key !== 'team_id') || (query['team_id'] !== undefined && typeof query['team_id'] !== 'string')) return fail(reply, 400, 'invalid_query');
+    const teams = readTeams(request).filter((id) => query['team_id'] === undefined || id === query['team_id']);
+    if (teams.length === 0) return fail(reply, 404, 'not_found');
     const viewer = scopes.get(request)?.userId;
     return read(reply, () =>
       withTeams(options.pool, teams, async (client) => {
@@ -518,6 +523,46 @@ export function buildApp(options: AppOptions): FastifyInstance {
           [teams, viewer ?? null],
         );
         return { devices: rows.rows };
+      }),
+    );
+  });
+
+  // The people of one workspace, for its members (D-069): who is connected and what their agents are doing, as far as
+  // each person shares it. Built from the same rows and rules as the session list, so it cannot show more than that.
+  // Someone who shares nothing appears by name only.
+  app.get('/v1/teams/:team_id/people', { onRequest: authenticateReader }, async (request, reply) => {
+    const teamId = readTeams(request).find((id) => id === (request.params as Record<string, unknown>)['team_id']);
+    const viewer = scopes.get(request)?.userId;
+    if (teamId === undefined || viewer === undefined) return fail(reply, 404, 'not_found');
+    if (Object.keys(request.query as object).length > 0) return fail(reply, 400, 'invalid_query');
+    return read(reply, () =>
+      withTeams(options.pool, [teamId], async (client) => {
+        const members = await client.query<{ user_id: string; name: string; role: string; sharing: string; last_seen_at: string | null }>(
+          `SELECT u.user_id::text AS user_id, ${SHOWN_NAME('m.team_id')} AS name, m.role, m.sharing,
+             ${ISO_UTC(`(SELECT max(r.last_seen_at) FROM reporter_credentials c JOIN reporters r ON r.team_id = c.team_id AND r.reporter_id = c.reporter_id
+                WHERE c.team_id = m.team_id AND c.user_id = m.user_id AND c.revoked_at IS NULL)`)} AS last_seen_at
+           FROM memberships m JOIN users u ON u.user_id = m.user_id WHERE m.team_id = $1 ORDER BY lower(u.display_name), u.login`,
+          [teamId],
+        );
+        const sessions = (await indexedStates(client, [teamId], { viewer })).filter((s) => s.status !== 'ended');
+        const people = members.rows.map((m) => {
+          const mine = m.user_id === viewer;
+          const base = { name: m.name, role: m.role, me: mine };
+          if (!mine && m.sharing === 'nothing') return { ...base, shares: false as const };
+          const own = sessions.filter((s) => s.owner_id === m.user_id);
+          const count = (test: (s: (typeof own)[number]) => boolean) => own.filter(test).length;
+          return {
+            ...base,
+            shares: m.sharing !== 'nothing',
+            connected: m.last_seen_at !== null && now() - Date.parse(m.last_seen_at) < CONTACT_TIMEOUT_MS,
+            last_seen_at: m.last_seen_at,
+            claude_code: count((s) => s.provider === 'claude-code'),
+            codex: count((s) => s.provider === 'codex'),
+            working: count((s) => s.status === 'working'),
+            needs_attention: count((s) => ['needs_approval', 'failed'].includes(s.status)),
+          };
+        });
+        return { people };
       }),
     );
   });

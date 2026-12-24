@@ -53,7 +53,7 @@ export interface SessionView {
   readonly branch: string | null;
   /** The signed-in user owns the session (always true in development mode); the Level 1 fields below are theirs only (D-047). */
   readonly mine: boolean;
-  /** Category of the newest tool or permission event with one; null when none or not the owner. */
+  /** Category of the newest tool or permission event with one; null when none, or not shared with the reader. */
   readonly last_activity: Activity | null;
   /** The name the owner gave the session; null when unnamed or not the owner. */
   readonly name: string | null;
@@ -141,6 +141,8 @@ export interface SessionQuery {
   readonly ref?: string | undefined;
   /** Only sessions with an event at or after this instant (API timestamp format). */
   readonly active_from?: string | undefined;
+  /** One of the reader's workspaces; without it, all of them. */
+  readonly team_id?: string | undefined;
   readonly limit?: number | undefined;
   readonly cursor?: string | undefined;
 }
@@ -157,7 +159,7 @@ export interface StatusApi {
   listSessions(query: SessionQuery): Promise<ApiResult<SessionList>>;
   getSession(sessionRef: string): Promise<ApiResult<SessionDetail>>;
   listEvents(sessionRef: string, cursor?: string, eventType?: EventType): Promise<ApiResult<EventList>>;
-  listDevices(): Promise<ApiResult<DeviceList>>;
+  listDevices(teamId?: string): Promise<ApiResult<DeviceList>>;
   /** Sets (or with an empty string removes) the owner's name for a session. */
   setSessionName(sessionRef: string, name: string): Promise<ApiResult<{ readonly name: string | null }>>;
 }

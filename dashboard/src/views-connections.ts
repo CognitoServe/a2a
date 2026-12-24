@@ -1,7 +1,7 @@
 import type { DeviceHealth, Provider } from './api/types.ts';
 import { CONTACT_MS } from './views-contact.ts';
 
-/** The command that connects every agent on an enrolled computer (D-056), run in its A2A folder. */
+/** Without the desktop app: the command that connects every agent on an enrolled computer (D-056), run in its A2A folder. */
 export const CONNECT_COMMAND = 'node reporter/dist/src/a2a.js connect --yes';
 export const START_COMMAND = 'node reporter/dist/src/a2a.js start';
 
@@ -33,18 +33,18 @@ export function agentConnection(device: DeviceHealth, provider: Provider, now: n
   const name = NAME[provider];
   const versionText = version === null ? '' : ` · ${name} ${version}`;
   if (!inContact) {
-    return { tone: 'offline', label: 'Reporter not running', detail: `A2A on this computer is not in contact, so ${name} sessions are not seen. On that computer, in the A2A folder, run:`, command: START_COMMAND };
+    return { tone: 'offline', label: 'Reporter not running', detail: `A2A on this computer is not in contact, so ${name} sessions are not seen. Open the A2A app on that computer. Without the app, run in its A2A folder:`, command: START_COMMAND };
   }
   if (hooks === null) {
     return lastEvent === null
-      ? { tone: 'action', label: 'Unknown', detail: 'This computer runs an older A2A that does not report its connections. Update A2A there, then connect:', command: CONNECT_COMMAND }
+      ? { tone: 'action', label: 'Unknown', detail: 'This computer runs an older A2A that does not report its connections. Update A2A there, then choose Connect agents in the app. Without the app:', command: CONNECT_COMMAND }
       : { tone: 'connected', label: 'Connected', detail: `Last event ${ago(lastEvent, now)}.` };
   }
   if (hooks === 'none') {
     // Events arrive, so hooks this report does not cover (a project's own) connect it.
     if (lastEvent !== null) return { tone: 'connected', label: 'Connected', detail: `Last event ${ago(lastEvent, now)}${versionText} · through a project's own hooks.` };
     if (version === null && processes === 0 && lastEvent === null) return { tone: 'absent', label: 'Not on this computer', detail: `${name} was not found here.` };
-    return { tone: 'action', label: 'Not connected', detail: `${name}${version === null ? '' : ` ${version}`} is here, but A2A is not connected to it. On that computer, in the A2A folder, run:`, command: CONNECT_COMMAND };
+    return { tone: 'action', label: 'Not connected', detail: `${name}${version === null ? '' : ` ${version}`} is here, but A2A is not connected to it. In the A2A app on that computer, choose Connect agents. Without the app, run in its A2A folder:`, command: CONNECT_COMMAND };
   }
   if (lastEvent !== null) return { tone: 'connected', label: 'Connected', detail: `Last event ${ago(lastEvent, now)}${versionText}${hooks === 'managed' ? ' · for every user of this computer' : ''}.` };
   if (codex && hooks === 'installed') {

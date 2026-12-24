@@ -30,7 +30,7 @@ before(async () => {
   cluster = await createCluster();
   const databaseUrl = await cluster.createDatabase();
   const pool = createPool(databaseUrl);
-  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] });
+  assert.deepEqual(await migrate(pool), { ok: true, applied: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12] });
   app = buildApp({ devToken: TOKEN, pool });
   admin = new pg.Client({ connectionString: databaseUrl });
   admin.on('error', () => {});
@@ -85,9 +85,12 @@ describe('event persistence', () => {
     const columns = (await admin.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'events' ORDER BY ordinal_position")).rows.map((r) => r.column_name);
     assert.deepEqual(columns, ['event_id', 'schema_version', 'provider', 'session_ref', 'event_type', 'observed_at', 'received_at', 'team_id', 'repository', 'branch', 'activity']);
     const tables = (await admin.query("SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY 1")).rows.map((r) => r.table_name);
-    assert.deepEqual(tables, ['audit_log', 'contact_gaps', 'enrollment_codes', 'events', 'invitations', 'login_sessions', 'memberships', 'reporter_credentials', 'reporters', 'schema_migrations', 'session_index', 'session_names', 'session_owners', 'session_reporters', 'teams', 'users']);
+    assert.deepEqual(tables, ['audit_log', 'contact_gaps', 'device_requests', 'email_tokens', 'enrollment_codes', 'events', 'hidden_projects', 'identities', 'invitations', 'login_sessions', 'memberships', 'oauth_states', 'reporter_credentials', 'reporters', 'schema_migrations', 'session_index', 'session_names', 'session_owners', 'session_reporters', 'teams', 'users']);
     const contact = (await admin.query("SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_name IN ('reporters', 'session_reporters', 'contact_gaps') ORDER BY 1")).rows.map((r) => r.c);
     assert.deepEqual(contact, ['contact_gaps.lost_at', 'contact_gaps.reporter_id', 'contact_gaps.restored_at', 'contact_gaps.team_id', 'reporters.claude_code_hooks', 'reporters.claude_code_processes', 'reporters.claude_code_version', 'reporters.codex_hooks', 'reporters.codex_processes', 'reporters.codex_version', 'reporters.integrations_at', 'reporters.last_seen_at', 'reporters.processes_at', 'reporters.reporter_id', 'reporters.team_id', 'session_reporters.reporter_id', 'session_reporters.session_ref', 'session_reporters.team_id']);
+    // Phase 2 (D-068 to D-070): what is stored about people and their sign-ins. No network address, device detail or profile.
+    const people = (await admin.query("SELECT table_name || '.' || column_name AS c FROM information_schema.columns WHERE table_name IN ('users', 'identities', 'login_sessions', 'device_requests', 'hidden_projects') ORDER BY 1")).rows.map((r) => r.c);
+    assert.deepEqual(people, ['device_requests.code_hash', 'device_requests.created_at', 'device_requests.expires_at', 'device_requests.label', 'device_requests.secret_hash', 'device_requests.state', 'device_requests.team_id', 'device_requests.user_id', 'hidden_projects.repository', 'hidden_projects.team_id', 'hidden_projects.user_id', 'identities.created_at', 'identities.provider', 'identities.subject', 'identities.user_id', 'login_sessions.authenticated_at', 'login_sessions.client', 'login_sessions.created_at', 'login_sessions.expires_at', 'login_sessions.idle_seconds', 'login_sessions.last_used_at', 'login_sessions.revoked_at', 'login_sessions.session_hash', 'login_sessions.session_id', 'login_sessions.user_id', 'users.created_at', 'users.display_name', 'users.email', 'users.failed_logins', 'users.failures_since', 'users.locked_until', 'users.login', 'users.password_hash', 'users.user_id']);
     const unique = await admin.query("SELECT 1 FROM pg_constraint WHERE conrelid = 'events'::regclass AND contype = 'p' AND conkey = ARRAY[8, 1]::smallint[]");
     assert.equal(unique.rowCount, 1, 'event_id is unique within its team (primary key team_id, event_id)');
   });

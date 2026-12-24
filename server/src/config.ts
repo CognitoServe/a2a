@@ -14,6 +14,14 @@
  *     or private address, so that only the private network can reach the plain-HTTP listener.
  *   Until reporter and user credentials exist (steps 7c, 7d), every authenticated route answers 401.
  *
+ * Accounts, team mode only (D-068). Everything is optional; without it the server is invitation-only, as before:
+ * - `A2A_PUBLIC_URL`: the `https://` address people use. Needed for mail and provider sign-in, because links and callbacks
+ *   must not be built from what a request claims.
+ * - `A2A_SIGNUP`: `invite` (default) or `open` (anyone may create an account and workspaces; needs mail or a provider).
+ * - `A2A_SMTP_URL` (`smtps://user:password@host[:port]` or `smtp://`, then with STARTTLS) and `A2A_MAIL_FROM`.
+ * - `A2A_GOOGLE_CLIENT_ID` and `A2A_GOOGLE_CLIENT_SECRET`; `A2A_GITHUB_CLIENT_ID` and `A2A_GITHUB_CLIENT_SECRET`.
+ * Secrets (`A2A_SMTP_URL`, `..._CLIENT_SECRET`) can instead be in a file named by the same setting with `_FILE`.
+ *
  * In both modes: `A2A_SERVER_PORT` (default `8787`, 0–65535) and the database URL, given either directly in
  * `A2A_DATABASE_URL` or in a file named by `A2A_DATABASE_URL_FILE` (absolute path), never both; and
  * `A2A_RETENTION_DAYS` (default `30`, 1–3650): activity received longer ago is deleted (`retention.ts`).
@@ -26,6 +34,8 @@ import { isIP } from 'node:net';
 import { isAbsolute } from 'node:path';
 import { createSecureContext } from 'node:tls';
 
+import { OAUTH_PROVIDERS, type OAuthClient, type OAuthProvider } from './oauth.js';
+
 export const DEFAULT_HOST = '127.0.0.1';
 export const DEFAULT_PORT = 8787;
 export const DEFAULT_RETENTION_DAYS = 30;
@@ -34,6 +44,7 @@ export const MAX_RETENTION_DAYS = 3650;
 const LOOPBACK_HOSTS: ReadonlySet<string> = new Set(['127.0.0.1', '::1', 'localhost']);
 const TOKEN = /^[\x21-\x7e]{32,512}$/;
 const TEAM_SETTINGS = ['A2A_TLS_CERT', 'A2A_TLS_KEY', 'A2A_TRUSTED_PROXY'] as const;
+const ACCOUNT_SETTINGS = ['A2A_PUBLIC_URL', 'A2A_SIGNUP', 'A2A_SMTP_URL', 'A2A_SMTP_URL_FILE', 'A2A_MAIL_FROM', 'A2A_GOOGLE_CLIENT_ID', 'A2A_GOOGLE_CLIENT_SECRET', 'A2A_GOOGLE_CLIENT_SECRET_FILE', 'A2A_GITHUB_CLIENT_ID', 'A2A_GITHUB_CLIENT_SECRET', 'A2A_GITHUB_CLIENT_SECRET_FILE'] as const;
 /** PEM files and the database URL file are small; anything larger is refused unread. */
 const MAX_FILE_BYTES = 64 * 1024;
 
@@ -44,6 +55,13 @@ export type Transport =
   | { readonly kind: 'tls'; readonly cert: string; readonly key: string }
   | { readonly kind: 'proxy'; readonly proxy: string };
 
+export interface AccountsConfig {
+  readonly publicUrl: string | undefined;
+  readonly signup: 'open' | 'invite';
+  readonly smtp: { readonly url: string; readonly from: string } | undefined;
+  readonly oauth: Partial<Readonly<Record<OAuthProvider, OAuthClient>>>;
+}
+
 export interface ServerConfig {
   readonly mode: Mode;
   readonly host: string;
@@ -53,6 +71,8 @@ export interface ServerConfig {
   readonly databaseUrl: string;
   readonly retentionDays: number;
   readonly transport: Transport;
+  /** Team mode only. */
+  readonly accounts: AccountsConfig | undefined;
 }
 
 export type ConfigErrorCode =
@@ -70,6 +90,12 @@ export type ConfigErrorCode =
   | 'invalid_tls'
   | 'invalid_trusted_proxy'
   | 'public_host_behind_proxy'
+  | 'invalid_public_url'
+  | 'missing_public_url'
+  | 'invalid_signup'
+  | 'signup_needs_mail_or_provider'
+  | 'invalid_mail_settings'
+  | 'incomplete_oauth_settings'
   | 'invalid_port'
   | 'invalid_retention_days'
   | 'missing_database_url'
@@ -113,7 +139,7 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, re
     if (!TOKEN.test(token)) {
       return fail('invalid_dev_token');
     }
-    if (TEAM_SETTINGS.some((name) => present(env, name))) {
+    if ([...TEAM_SETTINGS, ...ACCOUNT_SETTINGS].some((name) => present(env, name))) {
       return fail('team_setting_in_development');
     }
     if (!LOOPBACK_HOSTS.has(host)) {
@@ -165,6 +191,11 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, re
     }
   }
 
+  const accounts = mode === 'team' ? loadAccounts(env, read) : undefined;
+  if (typeof accounts === 'string') {
+    return fail(accounts);
+  }
+
   const portText = env['A2A_SERVER_PORT'] ?? String(DEFAULT_PORT);
   const port = /^\d{1,5}$/.test(portText) ? Number(portText) : NaN;
   if (!Number.isInteger(port) || port < 0 || port > 65_535) {
@@ -182,7 +213,58 @@ export function loadConfig(env: Readonly<Record<string, string | undefined>>, re
   if (!database.ok) {
     return fail(database.code);
   }
-  return { ok: true, config: { mode, host, port, devToken, databaseUrl: database.url, retentionDays, transport } };
+  return { ok: true, config: { mode, host, port, devToken, databaseUrl: database.url, retentionDays, transport, accounts } };
+}
+
+/** A secret from `name` or from the file named by `name_FILE`; `null` when both are given or the file cannot be read. */
+function secretSetting(env: Readonly<Record<string, string | undefined>>, name: string, read: ReadText): string | null | undefined {
+  const file = env[`${name}_FILE`];
+  if (file === undefined || file === '') return present(env, name) ? env[name] : undefined;
+  if (present(env, name) || !isAbsolute(file)) return null;
+  return read(file)?.replace(/\r?\n$/, '') || null;
+}
+
+function loadAccounts(env: Readonly<Record<string, string | undefined>>, read: ReadText): AccountsConfig | ConfigErrorCode {
+  let publicUrl: string | undefined;
+  if (present(env, 'A2A_PUBLIC_URL')) {
+    try {
+      const url = new URL(env['A2A_PUBLIC_URL'] ?? '');
+      if (url.protocol !== 'https:' || url.username !== '' || url.password !== '' || url.search !== '' || url.hash !== '' || url.pathname !== '/') return 'invalid_public_url';
+      publicUrl = url.origin;
+    } catch {
+      return 'invalid_public_url';
+    }
+  }
+  const signup = present(env, 'A2A_SIGNUP') ? env['A2A_SIGNUP'] : 'invite';
+  if (signup !== 'open' && signup !== 'invite') return 'invalid_signup';
+
+  let smtp: AccountsConfig['smtp'];
+  const smtpUrl = secretSetting(env, 'A2A_SMTP_URL', read);
+  const from = present(env, 'A2A_MAIL_FROM') ? env['A2A_MAIL_FROM'] : undefined;
+  if (smtpUrl !== undefined || from !== undefined) {
+    if (typeof smtpUrl !== 'string' || from === undefined || /[\r\n]/.test(from) || !from.includes('@')) return 'invalid_mail_settings';
+    try {
+      const url = new URL(smtpUrl);
+      if ((url.protocol !== 'smtps:' && url.protocol !== 'smtp:') || url.hostname === '') return 'invalid_mail_settings';
+    } catch {
+      return 'invalid_mail_settings';
+    }
+    smtp = { url: smtpUrl, from };
+  }
+
+  const oauth: Partial<Record<OAuthProvider, OAuthClient>> = {};
+  for (const provider of OAUTH_PROVIDERS) {
+    const prefix = `A2A_${provider.toUpperCase()}_CLIENT`;
+    const clientId = present(env, `${prefix}_ID`) ? env[`${prefix}_ID`] : undefined;
+    const clientSecret = secretSetting(env, `${prefix}_SECRET`, read);
+    if (clientId === undefined && clientSecret === undefined) continue;
+    if (clientId === undefined || typeof clientSecret !== 'string') return 'incomplete_oauth_settings';
+    oauth[provider] = { clientId, clientSecret };
+  }
+  const providers = Object.keys(oauth).length > 0;
+  if (publicUrl === undefined && (smtp !== undefined || providers)) return 'missing_public_url';
+  if (signup === 'open' && smtp === undefined && !providers) return 'signup_needs_mail_or_provider';
+  return { publicUrl, signup, smtp, oauth };
 }
 
 /** The database URL from `A2A_DATABASE_URL` or `A2A_DATABASE_URL_FILE` (also used by the admin command). */

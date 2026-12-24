@@ -9,6 +9,7 @@ import { fileURLToPath } from 'node:url';
 import { buildApp } from './app.js';
 import { loadConfig } from './config.js';
 import { classifyDatabaseError, createPool } from './db.js';
+import { smtpMailer } from './mail.js';
 import { migrate } from './migrate.js';
 import { purgeEndedAccess } from './accounts.js';
 import { purgeAuditLog } from './audit.js';
@@ -25,7 +26,7 @@ async function main(): Promise<void> {
     process.exitCode = 1;
     return;
   }
-  const { mode, host, port, devToken, databaseUrl, retentionDays, transport } = loaded.config;
+  const { mode, host, port, devToken, databaseUrl, retentionDays, transport, accounts } = loaded.config;
   const pool = createPool(databaseUrl);
   // Start-up work and retention may take longer than any request is allowed to.
   const maintenance = createPool(databaseUrl, 'maintenance');
@@ -63,7 +64,17 @@ async function main(): Promise<void> {
     return;
   }
   // Team mode serves the built dashboard (`dashboard/dist` of this repository) on the API's origin.
-  const web = mode === 'team' ? { dashboardDir: fileURLToPath(new URL('../../../../dashboard/dist', import.meta.url)) } : undefined;
+  const web =
+    mode === 'team'
+      ? {
+          dashboardDir: fileURLToPath(new URL('../../../../dashboard/dist', import.meta.url)),
+          maintenance,
+          publicUrl: accounts?.publicUrl,
+          signup: accounts?.signup ?? ('invite' as const),
+          sendMail: accounts?.smtp === undefined ? undefined : smtpMailer(accounts.smtp.url, accounts.smtp.from),
+          oauth: accounts?.oauth,
+        }
+      : undefined;
   const app = buildApp({ devToken, pool, transport, ...(web === undefined ? {} : { web }) });
   try {
     await app.listen({ host, port });

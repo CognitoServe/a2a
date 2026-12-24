@@ -28,12 +28,14 @@ import {
   isRole,
   isSecret,
   isSharing,
-  listMembers,
-  removeMember,
+  parseEmail,
   setSharing,
   resolveSession,
+  REMEMBER_MAX_MS,
   SESSION_MAX_MS,
+  sha256,
   startSession,
+  type Role,
   type SignedIn,
 } from './accounts.js';
 import { classifyDatabaseError } from './db.js';
@@ -53,7 +55,12 @@ import {
   type ReporterIdentity,
 } from './reporter-credentials.js';
 import { audit } from './audit.js';
-import { createRateLimiter, RateLimitedError, REQUESTS_PER_MINUTE, ROTATIONS_PER_MINUTE } from './rate-limit.js';
+import { mails, type SendMail } from './mail.js';
+import { ENDPOINTS, type OAuthClient, type OAuthEndpoints, type OAuthProvider } from './oauth.js';
+import { createRateLimiter, RateLimitedError, REQUESTS_PER_MINUTE, ROTATIONS_PER_MINUTE, sourceKey } from './rate-limit.js';
+import { describeClient } from './signup.js';
+import { registerAccountRoutes } from './web-accounts.js';
+import { registerWorkspaceRoutes } from './web-workspaces.js';
 import { withTeams, type Scope } from './scope.js';
 
 export const COOKIE = '__Host-a2a';
@@ -84,14 +91,52 @@ export interface WebOptions {
   readonly dashboardDir?: string | undefined;
   /** Waits before answering a throttled sign-in; replaceable in tests. */
   readonly sleep?: (ms: number) => Promise<void>;
+  /** Pool for deletions that may touch many rows; defaults to `pool`. */
+  readonly maintenance?: pg.Pool | undefined;
+  /** The address people use (`https://host[:port]`): in mailed links and provider callbacks. */
+  readonly publicUrl?: string | undefined;
+  /** `open`: anyone may create an account and workspaces; `invite` (default): only people with an invitation. */
+  readonly signup?: 'open' | 'invite';
+  readonly sendMail?: SendMail | undefined;
+  readonly oauth?: Partial<Readonly<Record<OAuthProvider, OAuthClient & { readonly endpoints?: OAuthEndpoints }>>> | undefined;
 }
+
+/** What the route modules share. */
+export interface WebKit {
+  readonly app: FastifyInstance;
+  readonly pool: pg.Pool;
+  readonly maintenance: pg.Pool;
+  readonly publicUrl: string | undefined;
+  readonly signup: 'open' | 'invite';
+  readonly sendMail: SendMail | undefined;
+  readonly oauth: Partial<Readonly<Record<OAuthProvider, OAuthClient & { readonly endpoints: OAuthEndpoints }>>>;
+  readonly fail: (reply: FastifyReply, status: number, error: WebError) => FastifyReply;
+  readonly guarded: (reply: FastifyReply, run: () => Promise<unknown>) => Promise<unknown>;
+  /** A state-changing route for this origin's pages only. */
+  readonly post: (path: string, handler: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) => void;
+  /** The same, for signed-in people; `recent`: signed in or password confirmed within the last minutes. */
+  readonly postSignedIn: (path: string, handler: (user: SignedIn, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>, options?: { readonly recent?: boolean }) => void;
+  readonly getSignedIn: (path: string, handler: (user: SignedIn, request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) => void;
+  readonly signedIn: (request: FastifyRequest) => Promise<{ user: SignedIn; secret: string } | undefined>;
+  readonly perSource: (request: FastifyRequest, run: () => Promise<unknown>) => Promise<unknown>;
+  /** Starts a login session in this reply's cookie and answers with the account. */
+  readonly signIn: (request: FastifyRequest, reply: FastifyReply, userId: string, remember: boolean) => Promise<ReturnType<typeof accountView> | undefined>;
+  readonly clearCookie: (reply: FastifyReply) => void;
+  /** Counts one mail to `email`; false when that address or the server sent enough. Whoever asks, and for whatever. */
+  readonly mayMail: (email: string) => boolean;
+}
+
+export const accountView = (user: SignedIn) => ({
+  user: { login: user.login, display_name: user.displayName, email: user.email, has_password: user.hasPassword },
+  teams: user.memberships.map((m) => ({ team_id: m.team_id, name: m.team_name, role: m.role, sharing: m.sharing })),
+});
 
 export interface Web {
   /** The read scope of a request's login-session cookie, or undefined (no cookie, or not valid). */
   readonly sessionScope: (request: FastifyRequest) => Promise<Scope | undefined>;
 }
 
-type WebError =
+export type WebError =
   | 'unauthorized'
   | 'forbidden'
   | 'rate_limited'
@@ -103,7 +148,18 @@ type WebError =
   | 'invalid_display_name'
   | 'login_taken'
   | 'already_member'
-  | 'last_admin'
+  | 'last_owner'
+  | 'invitation_for_other_address'
+  | 'invalid_link'
+  | 'invalid_email'
+  | 'email_unavailable'
+  | 'signup_closed'
+  | 'recent_sign_in_required'
+  | 'last_sign_in_method'
+  | 'invalid_workspace_name'
+  | 'name_mismatch'
+  | 'workspace_limit'
+  | 'device_request_expired'
   | 'password_too_short'
   | 'password_too_long'
   | 'password_too_common'
@@ -112,9 +168,9 @@ type WebError =
   | 'storage_unavailable'
   | 'internal_error';
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+export const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** A JSON object with exactly the allowed keys, all strings (absent optional keys allowed). */
-function fields(body: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, string> | undefined {
+export function fields(body: unknown, required: readonly string[], optional: readonly string[] = []): Record<string, string> | undefined {
   if (!isObject(body)) return undefined;
   const keys = Object.keys(body);
   if (!required.every((key) => keys.includes(key)) || keys.some((key) => !required.includes(key) && !optional.includes(key))) return undefined;
@@ -134,8 +190,8 @@ export function cookieValue(header: string | undefined): string | undefined {
   return undefined;
 }
 
-const setCookie = (reply: FastifyReply, value: string) =>
-  reply.header('set-cookie', `${COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${SESSION_MAX_MS / 1000}`);
+const setCookie = (reply: FastifyReply, value: string, remember = false) =>
+  reply.header('set-cookie', `${COOKIE}=${value}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${(remember ? REMEMBER_MAX_MS : SESSION_MAX_MS) / 1000}`);
 const clearCookie = (reply: FastifyReply) => reply.header('set-cookie', `${COOKIE}=; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=0`);
 
 export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
@@ -146,15 +202,16 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
   const inProgress = new Map<string, number>();
   /** Runs a request that checks or hashes a password, unless its address already has several in progress. */
   async function perSource(request: FastifyRequest, run: () => Promise<unknown>): Promise<unknown> {
-    const running = inProgress.get(request.ip) ?? 0;
+    const source = sourceKey(request.ip);
+    const running = inProgress.get(source) ?? 0;
     if (running >= MAX_PER_SOURCE) throw new RateLimitedError();
-    inProgress.set(request.ip, running + 1);
+    inProgress.set(source, running + 1);
     try {
       return await run();
     } finally {
-      const left = (inProgress.get(request.ip) ?? 1) - 1;
-      if (left > 0) inProgress.set(request.ip, left);
-      else inProgress.delete(request.ip);
+      const left = (inProgress.get(source) ?? 1) - 1;
+      if (left > 0) inProgress.set(source, left);
+      else inProgress.delete(source);
     }
   }
   const requests = createRateLimiter(REQUESTS_PER_MINUTE);
@@ -201,10 +258,51 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
   const post = (path: string, handler: (request: FastifyRequest, reply: FastifyReply) => Promise<unknown>) =>
     app.post(path, async (request, reply) => (sameOrigin(request) ? guarded(reply, () => handler(request, reply)) : fail(reply, 403, 'forbidden')));
 
-  const me = (user: SignedIn) => ({
-    user: { login: user.login, display_name: user.displayName },
-    teams: user.memberships.map((m) => ({ team_id: m.team_id, name: m.team_name, role: m.role, sharing: m.sharing })),
-  });
+  const me = accountView;
+  const maintenance = options.maintenance ?? pool;
+  const mayInvite = createRateLimiter(1, Date.now, 30);
+  const mailsPerAddress = createRateLimiter(3 / 60, Date.now, 3);
+  const mailsInAll = createRateLimiter(10, Date.now, 100);
+
+  const kit: WebKit = {
+    app,
+    pool,
+    maintenance,
+    publicUrl: options.publicUrl,
+    signup: options.signup ?? 'invite',
+    sendMail: options.publicUrl === undefined ? undefined : options.sendMail,
+    oauth: options.publicUrl === undefined ? {} : Object.fromEntries(Object.entries(options.oauth ?? {}).map(([provider, client]) => [provider, { ...client, endpoints: client.endpoints ?? ENDPOINTS[provider as OAuthProvider] }])),
+    fail,
+    guarded,
+    post,
+    postSignedIn: (path, handler, { recent = false } = {}) =>
+      post(path, async (request, reply) => {
+        const session = await signedIn(request);
+        if (session === undefined) return fail(reply, 401, 'unauthorized');
+        if (recent && !session.user.recent) return fail(reply, 403, 'recent_sign_in_required');
+        return handler(session.user, request, reply);
+      }),
+    getSignedIn: (path, handler) =>
+      app.get(path, async (request, reply) =>
+        guarded(reply, async () => {
+          const session = await signedIn(request);
+          return session === undefined ? fail(reply, 401, 'unauthorized') : handler(session.user, request, reply);
+        }),
+      ),
+    signedIn,
+    perSource,
+    async signIn(request, reply, userId, remember) {
+      const secret = await withTeams(pool, [], async (client) => {
+        await audit(client, userId, 'login', userId);
+        return startSession(client, userId, { remember, client: describeClient(request.headers['user-agent']) });
+      });
+      setCookie(reply, secret, remember);
+      const user = await resolveSession(pool, secret);
+      return user === undefined ? undefined : me(user);
+    },
+    clearCookie,
+    mayMail: (email) => mailsPerAddress.take(email) && mailsInAll.take(''),
+  };
 
   app.get('/v1/auth/me', async (request, reply) =>
     guarded(reply, async () => {
@@ -214,12 +312,13 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
   );
 
   post('/v1/auth/login', (request, reply) => perSource(request, async () => {
-    const body = fields(request.body, ['login', 'password']);
+    // `login` is a login name or the account's address; `remember` is "Keep me signed in".
+    const body = fields(request.body, ['login', 'password'], ['remember']);
     if (body === undefined) return fail(reply, 400, 'malformed_request');
-    const source = request.ip;
-    const login = body['login']?.toLowerCase() ?? '';
+    const source = sourceKey(request.ip);
+    const login = body['login']?.trim().toLowerCase() ?? '';
     const password = body['password'] ?? '';
-    const userId = isLogin(login) && password.length <= MAX_PASSWORD_LENGTH * 4 ? await checkPassword(pool, login, password, async () => {
+    const userId = (isLogin(login) || parseEmail(login) !== undefined) && password.length <= MAX_PASSWORD_LENGTH * 4 ? await checkPassword(pool, login, password, async () => {
       if (unknownLogins.take('')) await audit(pool, null, 'login_failed', null);
     }) : undefined;
     if (userId === undefined) {
@@ -232,13 +331,7 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
       return fail(reply, 401, 'invalid_credentials');
     }
     sources.delete(source);
-    const started = await withTeams(pool, [], async (client) => {
-      await audit(client, userId, 'login', userId);
-      return startSession(client, userId);
-    });
-    setCookie(reply, started);
-    const user = await resolveSession(pool, cookieFromReply(reply));
-    return user === undefined ? fail(reply, 500, 'internal_error') : me(user);
+    return (await kit.signIn(request, reply, userId, body['remember'] === 'yes')) ?? fail(reply, 500, 'internal_error');
   }));
 
   post('/v1/auth/logout', async (request, reply) => {
@@ -264,8 +357,8 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
       if (!isDisplayName(displayName)) return fail(reply, 400, 'invalid_display_name');
       result = await acceptInvitation(pool, token, { login, displayName, password: body['password'] ?? '' });
     }
-    if (!result.ok) return fail(reply, result.code === 'invalid_invitation' ? 400 : result.code === 'login_taken' || result.code === 'already_member' ? 409 : 400, result.code);
-    if (session === undefined) setCookie(reply, await startSession(pool, result.userId));
+    if (!result.ok) return fail(reply, result.code === 'invalid_invitation' ? 400 : result.code === 'login_taken' || result.code === 'already_member' ? 409 : result.code === 'invitation_for_other_address' ? 403 : 400, result.code);
+    if (session === undefined) setCookie(reply, await startSession(pool, result.userId, { client: describeClient(request.headers['user-agent']) }));
     const user = await resolveSession(pool, session?.secret ?? cookieFromReply(reply));
     return user === undefined ? fail(reply, 500, 'internal_error') : me(user);
   }));
@@ -276,47 +369,50 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
     const body = fields(request.body, ['current_password', 'new_password']);
     if (body === undefined) return fail(reply, 400, 'malformed_request');
     const result = await changePassword(pool, session.user, body['current_password'] ?? '', body['new_password'] ?? '');
-    if (!result.ok) return fail(reply, result.code === 'invalid_credentials' ? 401 : 400, result.code);
+    if (!result.ok) return fail(reply, result.code === 'invalid_credentials' ? 401 : result.code === 'recent_sign_in_required' ? 403 : 400, result.code);
     // Every session was revoked, this one included; continue in a new one.
-    setCookie(reply, await startSession(pool, session.user.userId));
+    setCookie(reply, await startSession(pool, session.user.userId, { client: describeClient(request.headers['user-agent']) }));
     return { changed: true };
   });
 
+  const roleIn = (user: SignedIn, teamId: unknown): Role | undefined => user.memberships.find((m) => m.team_id === teamId)?.role;
+  // Members cannot invite; admins invite members; owners invite anyone (D-069).
   post('/v1/invitations', async (request, reply) => {
     const session = await signedIn(request);
     if (session === undefined) return fail(reply, 401, 'unauthorized');
-    if (!isObject(request.body) || Object.keys(request.body).some((k) => k !== 'team_id' && k !== 'role') || typeof request.body['team_id'] !== 'string' || !isRole(request.body['role'])) {
-      return fail(reply, 400, 'malformed_request');
+    const body = fields(request.body, ['team_id', 'role'], ['email', 'uses', 'days']);
+    const [role, uses, days] = [body?.['role'], body?.['uses'] ?? '1', body?.['days'] ?? '1'];
+    if (body === undefined || !isRole(role) || !/^(?:[1-9]|[1-4]\d|50)$/.test(uses) || !['1', '7', '30'].includes(days)) return fail(reply, 400, 'malformed_request');
+    const teamId = body['team_id'] ?? '';
+    const own = roleIn(session.user, teamId);
+    // A team the user does not manage is answered like one that does not exist.
+    if (own === undefined || own === 'member') return fail(reply, 404, 'not_found');
+    if (own !== 'owner' && role !== 'member') return fail(reply, 403, 'forbidden');
+    // A link several people can use grants the least.
+    if (uses !== '1' && role !== 'member') return fail(reply, 400, 'malformed_request');
+    const ttlMs = Number(days) * 24 * 60 * 60 * 1000;
+    if (!mayInvite.take(session.user.userId)) throw new RateLimitedError();
+    if (body['email'] === undefined) {
+      const created = await withTeams(pool, [], (client) => createInvitation(client, teamId, role, session.user.userId, { maxUses: Number(uses), ttlMs }));
+      return { token: created.token, expires_at: created.expiresAt };
     }
-    const teamId = request.body['team_id'];
-    // Only an admin of that team; any other team is answered like one that does not exist.
-    if (!session.user.memberships.some((m) => m.team_id === teamId && m.role === 'admin')) return fail(reply, 404, 'not_found');
-    const role = request.body['role'];
-    const created = await withTeams(pool, [], (client) => createInvitation(client, teamId, role, session.user.userId));
-    return { token: created.token, expires_at: created.expiresAt };
+    const email = parseEmail(body['email']);
+    if (email === undefined || uses !== '1') return fail(reply, 400, 'invalid_email');
+    if (kit.sendMail === undefined) return fail(reply, 409, 'email_unavailable');
+    if (!kit.mayMail(email)) throw new RateLimitedError();
+    const created = await withTeams(pool, [], (client) => createInvitation(client, teamId, role, session.user.userId, { email, ttlMs }));
+    const team = session.user.memberships.find((m) => m.team_id === teamId)?.team_name ?? '';
+    try {
+      await kit.sendMail(mails.invitation(email, session.user.displayName, team, `${kit.publicUrl}/#invite=${created.token}`));
+    } catch {
+      await pool.query('UPDATE invitations SET used_at = now() WHERE token_hash = $1', [sha256(created.token)]);
+      return fail(reply, 502, 'email_unavailable');
+    }
+    // The link is not returned: opening it proves the address, so only that mailbox may ever have it.
+    return { sent: true, expires_at: created.expiresAt };
   });
 
-  const adminOf = (user: SignedIn) => user.memberships.filter((m) => m.role === 'admin').map((m) => m.team_id);
-
-  // Members of a team, for its admins only; any other team is answered like one that does not exist.
-  app.get('/v1/teams/:team_id/members', async (request, reply) =>
-    guarded(reply, async () => {
-      const session = await signedIn(request);
-      if (session === undefined) return fail(reply, 401, 'unauthorized');
-      const teamId = adminOf(session.user).find((id) => id === (request.params as Record<string, unknown>)['team_id']);
-      return teamId === undefined ? fail(reply, 404, 'not_found') : { members: await listMembers(pool, teamId) };
-    }),
-  );
-  post('/v1/teams/:team_id/members/remove', async (request, reply) => {
-    const session = await signedIn(request);
-    if (session === undefined) return fail(reply, 401, 'unauthorized');
-    const login = fields(request.body, ['login'])?.['login'];
-    if (login === undefined) return fail(reply, 400, 'malformed_request');
-    const teamId = adminOf(session.user).find((id) => id === (request.params as Record<string, unknown>)['team_id']);
-    if (teamId === undefined) return fail(reply, 404, 'not_found');
-    const result = await removeMember(pool, session.user.userId, teamId, login);
-    return result === 'removed' ? { removed: true } : fail(reply, result === 'last_admin' ? 409 : 404, result);
-  });
+  const adminOf = (user: SignedIn) => user.memberships.filter((m) => m.role !== 'member').map((m) => m.team_id);
 
   // What the signed-in user shares with one of their teams (D-010): their own choice only, never an admin's.
   post('/v1/sharing', async (request, reply) => {
@@ -342,10 +438,11 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
     let userId = session.user.userId;
     const login = body['login'];
     if (login !== undefined && login !== session.user.login) {
-      if (membership.role !== 'admin' || !isLogin(login)) return fail(reply, 404, 'not_found');
+      if (membership.role === 'member' || !isLogin(login)) return fail(reply, 404, 'not_found');
       const member = await pool.query<{ user_id: string }>(
-        'SELECT u.user_id::text AS user_id FROM users u JOIN memberships m ON m.user_id = u.user_id WHERE u.login = $1 AND m.team_id = $2',
-        [login, teamId],
+        // A device reports in its owner's name, so an admin may enroll one only for someone they manage.
+        "SELECT u.user_id::text AS user_id FROM users u JOIN memberships m ON m.user_id = u.user_id WHERE u.login = $1 AND m.team_id = $2 AND ($3 OR m.role = 'member')",
+        [login, teamId, membership.role === 'owner'],
       );
       if (member.rows[0] === undefined) return fail(reply, 404, 'not_found');
       userId = member.rows[0].user_id;
@@ -370,8 +467,14 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
     return { revoked: true };
   });
 
+  registerAccountRoutes(kit);
+  registerWorkspaceRoutes(kit);
+
+  // Open to anyone, so limited per address. The codes are too long to guess; this bounds the work.
+  const enrolling = createRateLimiter(30);
+  const enrollLimit = async (request: FastifyRequest, reply: FastifyReply) => (enrolling.take(sourceKey(request.ip)) ? undefined : fail(reply, 429, 'rate_limited'));
   // Called by the reporter's enroll command, not a browser: no cookie, and the code is the credential.
-  app.post('/v1/reporter/enroll/check', async (request, reply) =>
+  app.post('/v1/reporter/enroll/check', { onRequest: enrollLimit }, async (request, reply) =>
     guarded(reply, async () => {
       const code = fields(request.body, ['code'])?.['code'];
       if (code === undefined) return fail(reply, 400, 'malformed_request');
@@ -379,7 +482,7 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
       return account === undefined ? fail(reply, 400, 'invalid_enrollment_code') : { account };
     }),
   );
-  app.post('/v1/reporter/enroll', async (request, reply) =>
+  app.post('/v1/reporter/enroll', { onRequest: enrollLimit }, async (request, reply) =>
     guarded(reply, async () => {
       const body = fields(request.body, ['code', 'reporter_id', 'secret'], ['label']);
       if (body === undefined || !isReporterUuid(body['reporter_id']) || !isReporterSecret(body['secret']) || (body['label'] !== undefined && !isDeviceLabel(body['label']))) {
@@ -398,26 +501,32 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
 
   // The reporter replaces its own secret with one it generated (and saved first); the old one lasts 10 minutes.
   const rotating = new WeakMap<FastifyRequest, ReporterIdentity>();
+  // Authenticated before the body is read, like ingestion.
+  const authenticateReporter = async (request: FastifyRequest, reply: FastifyReply) => {
+    try {
+      const match = /^Bearer ([\x21-\x7e]+)$/i.exec(request.headers.authorization ?? '');
+      const reporter = match === null ? undefined : await resolveReporter(pool, match[1] ?? '');
+      if (reporter === undefined) {
+        reply.header('www-authenticate', 'Bearer');
+        return fail(reply, 401, 'unauthorized');
+      }
+      if (!rotations.take(reporter.reporterId)) return fail(reply, 429, 'rate_limited');
+      rotating.set(request, reporter);
+    } catch (error) {
+      const code = classifyDatabaseError(error);
+      return fail(reply, code === 'storage_unavailable' ? 503 : 500, code);
+    }
+  };
+  // The device disconnects itself ("Disconnect this computer"): its credential stops working at once.
+  app.post('/v1/reporter/leave', { onRequest: authenticateReporter }, async (request, reply) =>
+    guarded(reply, async () => {
+      const reporter = rotating.get(request) as ReporterIdentity;
+      return { left: await withTeams(pool, [], (client) => revokeReporter(client, reporter.reporterId, reporter.userId, [])) };
+    }),
+  );
   app.post(
     '/v1/reporter/rotate',
-    {
-      // Authenticated before the body is read, like ingestion.
-      onRequest: async (request, reply) => {
-        try {
-          const match = /^Bearer ([\x21-\x7e]+)$/i.exec(request.headers.authorization ?? '');
-          const reporter = match === null ? undefined : await resolveReporter(pool, match[1] ?? '');
-          if (reporter === undefined) {
-            reply.header('www-authenticate', 'Bearer');
-            return fail(reply, 401, 'unauthorized');
-          }
-          if (!rotations.take(reporter.reporterId)) return fail(reply, 429, 'rate_limited');
-          rotating.set(request, reporter);
-        } catch (error) {
-          const code = classifyDatabaseError(error);
-          return fail(reply, code === 'storage_unavailable' ? 503 : 500, code);
-        }
-      },
-    },
+    { onRequest: authenticateReporter },
     async (request, reply) =>
       guarded(reply, async () => {
         const body = fields(request.body, ['secret']);

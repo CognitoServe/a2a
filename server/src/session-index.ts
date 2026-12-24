@@ -40,6 +40,10 @@ export interface IndexedSession extends SessionSummary {
   readonly device: string | null;
   /** The reader owns the session (or development mode): owner-only Level 1 fields may be shown (D-047). */
   readonly mine: boolean;
+  /** Internal: never sent to a client. */
+  readonly owner_id: string | null;
+  /** The owner chose to share activity categories with this workspace (D-069). */
+  readonly shares_activity: boolean;
   /** The name the owner typed for the session, or null. */
   readonly name: string | null;
 }
@@ -174,7 +178,8 @@ export interface IndexFilter {
   /** Sessions with an event at or before this time. */
   readonly activeTo?: string;
   /**
-   * Team mode: the signed-in user. Leaves out sessions of others who share nothing with the team, or are no longer
+   * Team mode: the signed-in user. Leaves out sessions of others who share nothing with the team, hide the session's
+   * project (D-069), or are no longer
    * its members (D-010), and sessions with no known owner, except in the local team (development data has none).
    * Every session read goes through this query first.
    */
@@ -197,12 +202,13 @@ export async function loadIndexedSessions(db: Queryable, teamIds: readonly strin
   if (filter.refPrefix !== undefined) add((n) => `starts_with(i.session_ref, ${n})`, filter.refPrefix);
   if (filter.activeFrom !== undefined) add((n) => `i.last_event_at >= ${n}::timestamptz`, filter.activeFrom);
   if (filter.activeTo !== undefined) add((n) => `i.first_event_at <= ${n}::timestamptz`, filter.activeTo);
-  if (filter.viewer !== undefined) add((n) => `(o.user_id = ${n}::uuid OR m.sharing <> 'nothing' OR (o.user_id IS NULL AND i.team_id = '${LOCAL_TEAM_ID}'))`, filter.viewer);
+  if (filter.viewer !== undefined) add((n) => `(o.user_id = ${n}::uuid OR (m.sharing <> 'nothing' AND NOT EXISTS (
+      SELECT 1 FROM hidden_projects h WHERE h.team_id = i.team_id AND h.user_id = o.user_id AND h.repository = i.repository)) OR (o.user_id IS NULL AND i.team_id = '${LOCAL_TEAM_ID}'))`, filter.viewer);
   const mine = filter.viewer === undefined ? 'true' : `(o.user_id = $${values.length}::uuid OR (o.user_id IS NULL AND i.team_id = '${LOCAL_TEAM_ID}'))`;
   const result = await db.query<IndexedSession>(
     `SELECT i.team_id::text AS team_id, i.session_ref, i.provider, i.status, ${ISO('i.status_since')} AS status_since, ${ISO('i.first_event_at')} AS first_event_at,
        ${ISO('i.last_event_at')} AS last_event_at, ${ISO('i.last_received_at')} AS last_received_at, i.event_count AS events,
-       i.start_missing, i.repository, i.branch, i.last_event_type, i.last_activity, ${mine} AS mine, n.name, ${ISO('r.last_seen_at')} AS reporter_seen_at, ${SHOWN_NAME('i.team_id')} AS owner, c.label AS device
+       i.start_missing, i.repository, i.branch, i.last_event_type, i.last_activity, ${mine} AS mine, o.user_id::text AS owner_id, coalesce(m.sharing = 'activity', false) AS shares_activity, n.name, ${ISO('r.last_seen_at')} AS reporter_seen_at, ${SHOWN_NAME('i.team_id')} AS owner, c.label AS device
      FROM session_index i
      LEFT JOIN session_reporters s ON s.team_id = i.team_id AND s.session_ref = i.session_ref
      LEFT JOIN reporters r ON r.team_id = s.team_id AND r.reporter_id = s.reporter_id

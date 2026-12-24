@@ -26,6 +26,8 @@ export interface AppProps {
   readonly account?: React.ReactNode;
   /** Team mode: the signed-in person and Sign out, shown in every header. */
   readonly user?: React.ReactNode;
+  /** Team mode: the people of the workspace. */
+  readonly team?: React.ReactNode;
   /** The view shown first (default Overview). */
   readonly initialView?: View;
 }
@@ -33,13 +35,14 @@ export interface AppProps {
 const VIEW_INTRO: Readonly<Record<View, string>> = {
   overview: 'What your agents are doing, from observed events only.',
   live: 'Every open agent, grouped by what it needs. Read-only.',
+  team: 'Who is connected and what their agents are doing, as far as each person shares it.',
   history: 'All sessions, running and ended, with search and filters.',
   personal: 'Your own prompts and agent replies, kept on your computer only.',
   devices: 'Your reporters, their contact with the server, and the agents counted on each device.',
   settings: 'Your account and what A2A records.',
 };
 
-export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS, account, user, initialView = 'overview' }: AppProps) {
+export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS, account, user, team, initialView = 'overview' }: AppProps) {
   const [view, setView] = useState<View>(initialView);
   const [liveProvider, setLiveProvider] = useState<Provider | undefined>();
   const [liveDevice, setLiveDevice] = useState<string | undefined>();
@@ -97,7 +100,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
   // Below 768 px the navigation sits above the content instead of beside it (BUG-07: a fixed 960 px minimum cut the page off).
   return (
     <div className="flex h-screen flex-col overflow-hidden md:flex-row">
-      <Sidebar sessions={sessions} devices={devices} view={view} onView={(v) => { setView(v); }} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} />
+      <Sidebar sessions={sessions} devices={devices} view={view} onView={(v) => { setView(v); }} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} hidden={team === undefined ? ['team'] : []} />
       <main id="sessions" className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-zinc-800 px-6 py-3">
           <div>
@@ -120,6 +123,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
                 <LiveView sessions={sessions} devices={devices} filters={{ provider: liveProvider, device: liveDevice, person: livePerson, project: liveProject }} now={time} selected={selected} onSelect={setSelected} />
               </>
             )}
+            {view === 'team' && team}
             {view === 'devices' && <DevicesView devices={devices} now={time} />}
             {view === 'personal' && <PersonalView />}
             {view === 'settings' && <SettingsView account={account} devices={devices} now={time} />}
@@ -153,7 +157,7 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
             <section aria-label="Sessions list">
               {sessions.state === 'loading' && <Notice title="Loading sessions…" />}
               {sessions.state === 'failed' && <FailureNotice failure={sessions.failure} />}
-              {all !== undefined && all.length === 0 && !filtered && <Notice title="No sessions yet" detail="Only sessions that load the A2A hooks report here. On your computer, run node a2a.js status: it shows which sessions the hooks cover and whether events were lost. Then start a new session." />}
+              {all !== undefined && all.length === 0 && !filtered && <Notice title="No sessions yet" detail="Sessions appear here once an agent on one of your computers is connected. Open the A2A app there: it shows whether Claude Code and Codex are connected. Then start a new session." />}
               {all !== undefined && (all.length > 0 || filtered) && shown?.length === 0 && (
                 <Notice title="No sessions match these filters">
                   <button type="button" className="text-sm text-zinc-300 underline underline-offset-2" onClick={clearFilters}>

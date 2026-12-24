@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
-import { AUTH_MESSAGE, type Account, type AuthApi, type AuthState, type Device, type Member, type Sharing, type Team } from './api/auth.ts';
+import type { Account, AuthApi, AuthOptions, AuthState, Team } from './api/auth.ts';
 import type { StatusApi } from './api/types.ts';
+import { AccountSettings, Computers } from './account/AccountSettings.tsx';
+import { AcceptForm, ConfirmEmail, ConnectComputer, FirstWorkspace } from './account/Join.tsx';
+import { CompleteSignup, ResetPassword, SignInScreens } from './account/SignIn.tsx';
+import { TeamView } from './account/TeamView.tsx';
+import { Centered, link as linkStyle, message } from './account/ui.tsx';
+import { WorkspaceSettings } from './account/WorkspaceSettings.tsx';
 import { App, type AppProps } from './App.tsx';
 import { Notice } from './components/Notice.tsx';
 
-export interface RootProps extends Omit<AppProps, 'api' | 'account' | 'user'> {
+export interface RootProps extends Omit<AppProps, 'api' | 'account' | 'user' | 'team'> {
   readonly api: StatusApi;
   readonly auth: AuthApi;
-  /** The page's fragment (`location.hash`); an invitation arrives as `#invite=<token>`. */
+  /** The page's fragment (`location.hash`): mailed links, invitations, a computer to connect, or a provider's answer. */
   readonly hash?: string;
-  /** Removes the fragment once read, so the token leaves the address bar and history. */
+  /** Removes the fragment once read, so a token leaves the address bar and history. */
   readonly clearHash?: () => void;
   /** The origin invitation links point to. */
   readonly origin?: string;
@@ -19,33 +25,120 @@ export interface RootProps extends Omit<AppProps, 'api' | 'account' | 'user'> {
 /** Team mode refreshes less often than development: the server allows 120 requests a minute per sign-in. */
 export const TEAM_REFRESH_MS = 5000;
 
-const INVITE = /^#invite=([A-Za-z0-9_-]{43})$/;
-const message = (code: string) => AUTH_MESSAGE[code] ?? 'Something went wrong. Try again.';
+/** What the page was opened for. */
+interface Purpose {
+  readonly invite?: string;
+  readonly connect?: string;
+  readonly register?: string;
+  readonly reset?: string;
+  readonly email?: string;
+  /** A provider sign-in that failed, by its fixed code. */
+  readonly failed?: string;
+}
 
-const input = 'w-full rounded-md border border-zinc-700 bg-zinc-900 px-3 py-2 text-sm text-zinc-100 focus:border-zinc-400 focus:outline-none';
-const button = 'rounded-md bg-zinc-100 px-3 py-2 text-sm font-medium text-zinc-900 hover:bg-white disabled:opacity-50';
+const TOKEN = /^#(invite|register|reset|email)=([A-Za-z0-9_-]{43})$/;
+const CONNECT = /^#connect=([A-Za-z]{4}-?[A-Za-z]{4})$/;
+const FAILED = /^#sign-in-failed=([a-z_]{1,40})$/;
+/**
+ * An invitation or connection waits here while the person signs in, goes to Google and back, or opens the mailed sign-up
+ * link, which comes in a new tab. For an hour at most, and only until it is used or declined.
+ */
+const PENDING = 'a2a-pending';
+const PENDING_MS = 60 * 60 * 1000;
+const WORKSPACE = 'a2a-workspace';
+
+function readPurpose(hash: string): Purpose {
+  const token = TOKEN.exec(hash);
+  if (token !== null) return { [token[1] as string]: token[2] };
+  const code = CONNECT.exec(hash)?.[1];
+  if (code !== undefined) return { connect: code.toUpperCase() };
+  let waiting: Purpose = {};
+  try {
+    const saved = JSON.parse(localStorage.getItem(PENDING) ?? '{}') as Record<string, unknown>;
+    if (typeof saved['at'] !== 'number' || Date.now() - saved['at'] > PENDING_MS) localStorage.removeItem(PENDING);
+    else waiting = { ...(typeof saved['invite'] === 'string' && TOKEN.test(`#invite=${saved['invite']}`) ? { invite: saved['invite'] } : {}), ...(typeof saved['connect'] === 'string' && CONNECT.test(`#connect=${saved['connect']}`) ? { connect: saved['connect'] } : {}) };
+  } catch {
+    // Storage is not available: the person opens the link again.
+  }
+  const failed = FAILED.exec(hash)?.[1];
+  return failed === undefined ? waiting : { ...waiting, failed };
+}
+
+function remember(purpose: Purpose): void {
+  try {
+    const { invite, connect } = purpose;
+    if (invite === undefined && connect === undefined) localStorage.removeItem(PENDING);
+    else localStorage.setItem(PENDING, JSON.stringify({ invite, connect, at: Date.now() }));
+  } catch {
+    // as above
+  }
+}
 
 /**
  * Chooses what to show: the dashboard alone in development mode (no sign-in exists behind the proxy), or, in team
- * mode, the sign-in or invitation form until a login session exists. A session that ends while the dashboard is
- * open (401 from the API) returns to the sign-in form.
+ * mode, signing in and whatever the page was opened for, then the dashboard of one workspace. A session that ends while
+ * the dashboard is open (401 from the API) returns to the sign-in form.
  */
 export function Root({ api, auth, hash = window.location.hash, clearHash = () => history.replaceState(null, '', window.location.pathname), origin = window.location.origin, ...rest }: RootProps) {
   const [state, setState] = useState<AuthState | undefined>();
-  const [invitation] = useState(() => INVITE.exec(hash)?.[1]);
+  const [options, setOptions] = useState<AuthOptions>({ signup: 'invite', register: false, email: false, providers: [] });
+  const [purpose, setPurposeState] = useState(() => readPurpose(hash));
+  const setPurpose = useCallback((next: Purpose) => {
+    remember(next);
+    setPurposeState(next);
+  }, []);
+  /** An invited person chose to sign in instead of creating an account. */
+  const [haveAccount, setHaveAccount] = useState(false);
+  const [workspace, setWorkspaceState] = useState<string | undefined>(() => {
+    try {
+      return localStorage.getItem(WORKSPACE) ?? undefined;
+    } catch {
+      return undefined;
+    }
+  });
+  const setWorkspace = useCallback((id: string | undefined) => {
+    setWorkspaceState(id);
+    try {
+      if (id === undefined) localStorage.removeItem(WORKSPACE);
+      else localStorage.setItem(WORKSPACE, id);
+    } catch {
+      // The choice lasts until the page is closed.
+    }
+  }, []);
   useEffect(() => {
-    if (invitation !== undefined) clearHash();
     let live = true;
-    void auth.state().then((next) => live && setState(next));
+    if (hash !== '') clearHash();
+    if (purpose.invite !== undefined || purpose.connect !== undefined) remember(purpose);
+    void Promise.all([auth.state(), auth.options()]).then(([current, offered]) => {
+      if (!live) return;
+      setOptions(offered);
+      setState(current);
+    });
     return () => {
       live = false;
     };
     // Read once on load.
   }, []);
-  const [accepted, setAccepted] = useState(false);
   const signedIn = useCallback((account: Account) => setState({ mode: 'signed_in', account }), []);
+  const signedOut = useCallback(() => {
+    setPurpose({});
+    setState({ mode: 'signed_out' });
+  }, [setPurpose]);
+  /** Reads the account again after its workspaces changed, and opens `teamId` if given. */
+  const reload = useCallback(
+    async (teamId?: string) => {
+      const next = await auth.state();
+      if (teamId !== undefined) setWorkspace(teamId);
+      setState(next);
+    },
+    [auth, setWorkspace],
+  );
 
-  // In team mode, an API answer of 401 means the login session ended.
+  const account = state?.mode === 'signed_in' ? state.account : undefined;
+  const team: Team | undefined = account?.teams.find((t) => t.team_id === workspace) ?? account?.teams[0];
+  const teamId = team?.team_id;
+
+  // In team mode, an API answer of 401 means the login session ended, and lists are those of the chosen workspace.
   const guarded = useMemo<StatusApi>(() => {
     if (state?.mode !== 'signed_in') return api;
     const watch = <T,>(result: Awaited<T>) => {
@@ -53,330 +146,84 @@ export function Root({ api, auth, hash = window.location.hash, clearHash = () =>
       return result;
     };
     return {
-      listSessions: async (q) => watch(await api.listSessions(q)),
+      listSessions: async (q) => watch(await api.listSessions({ ...q, team_id: teamId })),
       getSession: async (r) => watch(await api.getSession(r)),
       listEvents: async (r, c, e) => watch(await api.listEvents(r, c, e)),
-      listDevices: async () => watch(await api.listDevices()),
+      listDevices: async () => watch(await api.listDevices(teamId)),
       setSessionName: async (r, n) => watch(await api.setSessionName(r, n)),
     };
-  }, [api, state?.mode]);
+  }, [api, state?.mode, teamId]);
 
   if (state === undefined) return <Centered><Notice title="Loading…" /></Centered>;
-  if (state.mode === 'unreachable') return <Centered><Notice tone="problem" title="Cannot reach the A2A server" detail="Reload the page to try again. Agents are unaffected." /></Centered>;
-  if (state.mode === 'development') return <App api={api} {...rest} />;
-  if (invitation !== undefined && !accepted && (state.mode === 'signed_out' || state.mode === 'signed_in')) {
-    return <Centered><AcceptForm auth={auth} token={invitation} signedIn={state.mode === 'signed_in' ? state.account : undefined} onDone={(account) => { setAccepted(true); signedIn(account); }} /></Centered>;
-  }
-  if (state.mode === 'signed_out') return <Centered><SignInForm auth={auth} onSignedIn={signedIn} /></Centered>;
-  if (state.account.teams.length === 0) {
+  if (state.mode === 'unreachable') {
     return (
       <Centered>
-        <Notice title="You are not in a team" detail="Ask a team admin for an invitation link." />
-        <button type="button" className="mt-3 text-sm text-zinc-400 underline underline-offset-2" onClick={async () => { await auth.logout(); setState({ mode: 'signed_out' }); }}>Sign out</button>
+        <Notice tone="problem" title="Cannot reach the A2A server" detail="Check your internet connection, then reload the page. Your agents are unaffected, and your personal history keeps working in the A2A app on your computer." />
+        <button type="button" className={`${linkStyle} mt-3 text-sm`} onClick={() => window.location.reload()}>Reload</button>
       </Centered>
     );
   }
-  return <App api={guarded} refreshMs={TEAM_REFRESH_MS} {...rest} account={<AccountBar auth={auth} account={state.account} origin={origin} />} user={<UserChip auth={auth} account={state.account} onSignedOut={() => setState({ mode: 'signed_out' })} />} />;
-}
+  if (state.mode === 'development') return <App api={api} {...rest} />;
 
-function Centered({ children }: { children: React.ReactNode }) {
-  return <main className="flex min-h-screen items-center justify-center bg-zinc-950 px-4"><div className="w-full max-w-sm">{children}</div></main>;
-}
+  if (purpose.reset !== undefined) return <Centered><ResetPassword auth={auth} token={purpose.reset} onDone={() => { setPurpose({}); setState({ mode: 'signed_out' }); }} /></Centered>;
+  if (account === undefined) {
+    if (purpose.register !== undefined) {
+      // The invitation or connection that led here goes on afterwards.
+      return <Centered><CompleteSignup auth={auth} token={purpose.register} onDone={(created) => { setPurpose(readPurpose('')); signedIn(created); }} /></Centered>;
+    }
+    if (purpose.invite !== undefined && options.signup === 'invite' && !haveAccount) {
+      return <Centered><AcceptForm auth={auth} token={purpose.invite} signedIn={undefined} options={options} onDone={(joined) => { setPurpose({}); signedIn(joined); }} onSignIn={() => setHaveAccount(true)} onDismiss={() => setPurpose({})} /></Centered>;
+    }
+    const why =
+      purpose.invite !== undefined ? 'Sign in or create an account to accept the invitation.' : purpose.connect !== undefined ? 'Sign in or create an account to connect your computer.' : purpose.email !== undefined ? 'Sign in to confirm your new email address.' : undefined;
+    return <Centered><SignInScreens auth={auth} options={options} onSignedIn={signedIn} problem={purpose.failed} invitation={purpose.invite} notice={why === undefined ? undefined : <p role="status" className="rounded-md border border-cyan-300/25 bg-cyan-400/5 px-3 py-2 text-sm text-cyan-100">{why}</p>} /></Centered>;
+  }
 
-function Problem({ code }: { code: string | undefined }) {
-  return code === undefined ? null : <p role="alert" className="text-sm text-red-300">{message(code)}</p>;
-}
+  if (purpose.email !== undefined) return <Centered><ConfirmEmail auth={auth} token={purpose.email} onDone={async () => { setPurpose({}); await reload(); }} /></Centered>;
+  if (purpose.invite !== undefined) {
+    const { invite: _used, ...left } = purpose;
+    return <Centered><AcceptForm auth={auth} token={purpose.invite} signedIn={account} options={options} onDone={(joined) => { const added = joined.teams.find((t) => !account.teams.some((o) => o.team_id === t.team_id)); if (added !== undefined) setWorkspace(added.team_id); setPurpose(left); signedIn(joined); }} onSignIn={() => {}} onDismiss={() => setPurpose(left)} /></Centered>;
+  }
+  const signOut = async () => {
+    await auth.logout();
+    signedOut();
+  };
+  if (team === undefined) return <Centered><FirstWorkspace auth={auth} options={options} onChanged={reload} onInvitation={(invite) => setPurpose({ ...purpose, invite })} onSignOut={() => void signOut()} /></Centered>;
+  if (purpose.connect !== undefined) return <Centered><ConnectComputer auth={auth} account={account} code={purpose.connect} onDone={() => setPurpose({})} /></Centered>;
 
-function SignInForm({ auth, onSignedIn }: { auth: AuthApi; onSignedIn: (account: Account) => void }) {
-  const [login, setLogin] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>();
+  if (purpose.failed !== undefined) {
+    // Connecting Google or GitHub in Settings did not work; the person is still signed in.
+    return <Centered><Notice tone="problem" title="Not connected" detail={message(purpose.failed)} /><button type="button" className={`${linkStyle} mt-3 text-sm`} onClick={() => setPurpose({})}>Continue</button></Centered>;
+  }
+
+  const mayCreate = options.signup === 'open' || account.teams.some((t) => t.role === 'owner');
   return (
-    <form
-      aria-label="Sign in"
-      className="flex flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-6"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        const result = await auth.login(login.trim(), password);
-        setBusy(false);
-        setPassword('');
-        if (result.ok) onSignedIn(result.data);
-        else setProblem(result.code);
-      }}
-    >
-      <h1 className="text-lg font-semibold text-zinc-100">Sign in to A2A</h1>
-      <label className="text-sm text-zinc-400">Login<input className={input} autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} required /></label>
-      <label className="text-sm text-zinc-400">Password<input className={input} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
-      <Problem code={problem} />
-      <button type="submit" className={button} disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-      <p className="text-xs text-zinc-500">Accounts are created from an invitation link sent by a team admin.</p>
-    </form>
-  );
-}
-
-function AcceptForm({ auth, token, signedIn, onDone }: { auth: AuthApi; token: string; signedIn: Account | undefined; onDone: (account: Account) => void }) {
-  const [login, setLogin] = useState('');
-  const [name, setName] = useState('');
-  const [password, setPassword] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | undefined>();
-  return (
-    <form
-      aria-label="Accept invitation"
-      className="flex flex-col gap-3 rounded-lg border border-zinc-800 bg-zinc-900/60 p-6"
-      onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        const result = await auth.accept(token, signedIn === undefined ? { login: login.trim().toLowerCase(), display_name: name.trim(), password } : undefined);
-        setBusy(false);
-        if (result.ok) onDone(result.data);
-        else setProblem(result.code);
-      }}
-    >
-      <h1 className="text-lg font-semibold text-zinc-100">Join a team on A2A</h1>
-      {signedIn !== undefined ? (
-        <p className="text-sm text-zinc-400">Add this team to your account, {signedIn.user.display_name}.</p>
-      ) : (
-        <>
-          <label className="text-sm text-zinc-400">Login<input className={input} autoComplete="username" value={login} onChange={(e) => setLogin(e.target.value)} required /></label>
-          <label className="text-sm text-zinc-400">Display name (shown to your team)<input className={input} autoComplete="nickname" value={name} onChange={(e) => setName(e.target.value)} required /></label>
-          <label className="text-sm text-zinc-400">Password (at least 12 characters)<input className={input} type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
-        </>
-      )}
-      <Problem code={problem} />
-      <button type="submit" className={button} disabled={busy}>{busy ? 'Joining…' : 'Join'}</button>
-    </form>
-  );
-}
-
-/** The signed-in person and Sign out, in every view's header. */
-function UserChip({ auth, account, onSignedOut }: { auth: AuthApi; account: Account; onSignedOut: () => void }) {
-  return (
-    <div className="flex items-center gap-3 text-sm">
-      <span className="text-zinc-300">{account.user.display_name}</span>
-      <span className="text-zinc-500">{account.teams.map((t) => t.name).join(', ')}</span>
-      <button
-        type="button"
-        className="text-zinc-400 underline underline-offset-2 hover:text-zinc-200"
-        onClick={async () => {
-          await auth.logout();
-          onSignedOut();
-        }}
-      >
-        Sign out
-      </button>
-    </div>
-  );
-}
-
-/** Team controls (invitations, members, sharing, devices), shown in Settings (Dashboard V2). */
-function AccountBar({ auth, account, origin }: { auth: AuthApi; account: Account; origin: string }) {
-  const adminOf = account.teams.filter((t) => t.role === 'admin');
-  const [team, setTeam] = useState(adminOf[0]?.team_id);
-  const [link, setLink] = useState<string | undefined>();
-  const [problem, setProblem] = useState<string | undefined>();
-  return (
-    <div className="flex flex-col items-start gap-2 text-sm">
-      {team !== undefined && (
-        <div className="flex items-center gap-2">
-          {adminOf.length > 1 && (
-            <select aria-label="Team to invite to" className="rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-xs text-zinc-200" value={team} onChange={(e) => setTeam(e.target.value)}>
-              {adminOf.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}
+    <App
+      key={team.team_id}
+      api={guarded}
+      refreshMs={TEAM_REFRESH_MS}
+      {...rest}
+      team={<TeamView auth={auth} teamId={team.team_id} now={rest.now ?? Date.now} refreshMs={rest.refreshMs ?? TEAM_REFRESH_MS} />}
+      account={
+        <div className="space-y-6">
+          <WorkspaceSettings auth={auth} account={account} team={team} origin={origin} emailAvailable={options.email} mayCreate={mayCreate} onChanged={reload} />
+          <Computers auth={auth} account={account} team={team} origin={origin} />
+          <AccountSettings auth={auth} account={account} options={options} onChanged={reload} onSignedOut={signedOut} />
+        </div>
+      }
+      user={
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          {account.teams.length > 1 ? (
+            <select aria-label="Workspace" className="rounded-md border border-zinc-700 bg-zinc-900 px-2 py-1 text-zinc-200" value={team.team_id} onChange={(e) => setWorkspace(e.target.value)}>
+              {account.teams.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}
             </select>
+          ) : (
+            <span className="text-zinc-500">{team.name}</span>
           )}
-          <button
-            type="button"
-            className="text-xs text-zinc-400 underline underline-offset-2 hover:text-zinc-200"
-            onClick={async () => {
-              const result = await auth.invite(team, 'member');
-              if (result.ok) {
-                setProblem(undefined);
-                setLink(`${origin}/#invite=${result.data.token}`);
-              } else setProblem(result.code);
-            }}
-          >
-            Invite a member
-          </button>
+          <span className="text-zinc-300">{account.user.display_name}</span>
+          <button type="button" className={linkStyle} onClick={() => void signOut()}>Sign out</button>
         </div>
-      )}
-      {team !== undefined && <Members key={team} auth={auth} team={account.teams.find((t) => t.team_id === team) as Team} self={account.user.login} />}
-      {link !== undefined && (
-        <div role="note" className="max-w-md rounded border border-zinc-700 bg-zinc-900 px-2 py-1 text-xs text-zinc-300">
-          Single-use link, valid 24 hours. Shown once; send it to one person:
-          <input aria-label="Invitation link" readOnly className="mt-1 w-full bg-transparent font-mono text-zinc-100" value={link} onFocus={(e) => e.target.select()} />
-        </div>
-      )}
-      <Problem code={problem} />
-      <SharingChoice auth={auth} account={account} />
-      <Devices auth={auth} account={account} origin={origin} />
-    </div>
-  );
-}
-
-/** What the signed-in user shares with each of their teams; applies to past sessions too. */
-function SharingChoice({ auth, account }: { auth: AuthApi; account: Account }) {
-  const [levels, setLevels] = useState<Readonly<Record<string, Sharing>>>(() => Object.fromEntries(account.teams.map((t) => [t.team_id, t.sharing])));
-  const [problem, setProblem] = useState<string | undefined>();
-  return (
-    <>
-      {account.teams.map((t) => (
-        <label key={t.team_id} className="flex items-center gap-2 text-xs text-zinc-500">
-          Share with {t.name}
-          <select
-            className="rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-zinc-200"
-            value={levels[t.team_id]}
-            onChange={async (e) => {
-              const next = e.target.value as Sharing;
-              const result = await auth.setSharing(t.team_id, next);
-              // Shown only once the server has applied it.
-              if (result.ok) setLevels((all) => ({ ...all, [t.team_id]: next }));
-              setProblem(result.ok ? undefined : result.code);
-            }}
-          >
-            <option value="status_only">Status, name, device and labels</option>
-            <option value="nothing">Nothing (only you see your sessions)</option>
-          </select>
-        </label>
-      ))}
-      <Problem code={problem} />
-    </>
-  );
-}
-
-/** The members of a team the signed-in user administers, and removing one (asked twice). */
-function Members({ auth, team, self }: { auth: AuthApi; team: Team; self: string }) {
-  const [members, setMembers] = useState<readonly Member[] | undefined>();
-  const [confirming, setConfirming] = useState<string | undefined>();
-  const [problem, setProblem] = useState<string | undefined>();
-  const load = async () => {
-    const result = await auth.members(team.team_id);
-    if (result.ok) setMembers(result.data);
-    setProblem(result.ok ? undefined : result.code);
-  };
-  if (members === undefined) {
-    return (
-      <>
-        <button type="button" className="text-xs text-zinc-400 underline underline-offset-2 hover:text-zinc-200" onClick={() => void load()}>
-          Members
-        </button>
-        <Problem code={problem} />
-      </>
-    );
-  }
-  return (
-    <section aria-label="Members" className="w-[28rem] rounded border border-zinc-700 bg-zinc-900 p-3 text-xs text-zinc-300">
-      <div className="flex items-center">
-        <span className="text-zinc-500">Members of {team.name}</span>
-        <button type="button" className="ml-auto text-zinc-500 hover:text-zinc-200" onClick={() => setMembers(undefined)}>Close</button>
-      </div>
-      <Problem code={problem} />
-      <ul className="mt-2 flex flex-col gap-1">
-        {members.map((m) => (
-          <li key={m.login} className="flex items-center gap-2">
-            <span className="text-zinc-100">{m.display_name}</span>
-            <span className="text-zinc-500">@{m.login} · {m.role}</span>
-            {m.login !== self && (
-              <button
-                type="button"
-                className={`ml-auto underline underline-offset-2 hover:text-red-300 ${confirming === m.login ? 'text-red-300' : ''}`}
-                aria-label={`${confirming === m.login ? 'Confirm removing' : 'Remove'} ${m.login}`}
-                onClick={async () => {
-                  if (confirming !== m.login) return setConfirming(m.login);
-                  setConfirming(undefined);
-                  const result = await auth.removeMember(team.team_id, m.login);
-                  if (result.ok) void load();
-                  else setProblem(result.code);
-                }}
-              >
-                {confirming === m.login ? 'Remove, and stop their devices?' : 'Remove'}
-              </button>
-            )}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
-/** Enrolling this user's devices and revoking devices (own, or any of a team the user administers). */
-function Devices({ auth, account, origin }: { auth: AuthApi; account: Account; origin: string }) {
-  const [open, setOpen] = useState(false);
-  const [team, setTeam] = useState(account.teams[0]?.team_id);
-  const [devices, setDevices] = useState<readonly Device[] | undefined>();
-  const [code, setCode] = useState<string | undefined>();
-  const [problem, setProblem] = useState<string | undefined>();
-  const load = async () => {
-    const result = await auth.devices();
-    if (result.ok) setDevices(result.data);
-    else setProblem(result.code);
-  };
-  const teamName = (id: string) => account.teams.find((t) => t.team_id === id)?.name ?? '';
-  if (!open) {
-    return (
-      <button type="button" className="text-xs text-zinc-400 underline underline-offset-2 hover:text-zinc-200" onClick={() => { setOpen(true); void load(); }}>
-        Devices
-      </button>
-    );
-  }
-  return (
-    <section aria-label="Devices" className="w-[28rem] rounded border border-zinc-700 bg-zinc-900 p-3 text-xs text-zinc-300">
-      <div className="flex items-center gap-2">
-        {account.teams.length > 1 && (
-          <select aria-label="Team to enroll for" className="rounded border border-zinc-700 bg-zinc-900 px-1 py-0.5 text-zinc-200" value={team} onChange={(e) => setTeam(e.target.value)}>
-            {account.teams.map((t) => <option key={t.team_id} value={t.team_id}>{t.name}</option>)}
-          </select>
-        )}
-        <button
-          type="button"
-          className="underline underline-offset-2 hover:text-zinc-100"
-          onClick={async () => {
-            if (team === undefined) return;
-            const result = await auth.enrollmentCode(team);
-            if (result.ok) { setProblem(undefined); setCode(result.data.code); } else setProblem(result.code);
-          }}
-        >
-          Enroll a device
-        </button>
-        <button type="button" className="ml-auto text-zinc-500 hover:text-zinc-200" onClick={() => setOpen(false)}>Close</button>
-      </div>
-      {code !== undefined && (
-        <div role="note" className="mt-2">
-          Single-use code, valid 15 minutes. In the A2A folder on that computer, run this one command. It connects this account, adds A2A&apos;s
-          hooks to Claude Code and Codex for your user (other settings are kept), and starts A2A now and at sign-in. Then check Settings &gt;
-          Connections. Leave out --yes to see what it would change first.
-          <input aria-label="Enrollment command" readOnly className="mt-1 w-full bg-transparent font-mono text-zinc-100" value={`node reporter/dist/src/a2a.js setup ${origin} ${code} --label "<device name>" --autostart --yes`} onFocus={(e) => e.target.select()} />
-        </div>
-      )}
-      <Problem code={problem} />
-      {devices !== undefined && devices.length === 0 && <p className="mt-2 text-zinc-500">No devices enrolled.</p>}
-      {devices !== undefined && devices.length > 0 && (
-        <ul className="mt-2 flex flex-col gap-1">
-          {devices.map((d) => (
-            <li key={d.reporter_id} className="flex items-center gap-2">
-              <span className="text-zinc-100">{d.label ?? `Device ${d.reporter_id.slice(0, 8)}`}</span>
-              <span className="text-zinc-500">{d.mine ? 'yours' : d.owner} · {teamName(d.team_id)}</span>
-              {d.revoked_at === null ? (
-                <button
-                  type="button"
-                  className="ml-auto underline underline-offset-2 hover:text-red-300"
-                  aria-label={`Revoke ${d.label ?? d.reporter_id.slice(0, 8)}`}
-                  onClick={async () => {
-                    const result = await auth.revokeDevice(d.reporter_id);
-                    if (result.ok) void load();
-                    else setProblem(result.code);
-                  }}
-                >
-                  Revoke
-                </button>
-              ) : (
-                <span className="ml-auto text-zinc-500">revoked</span>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
+      }
+    />
   );
 }

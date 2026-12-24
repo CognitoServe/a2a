@@ -3,9 +3,9 @@
  * (`A2A_DATABASE_URL` or `A2A_DATABASE_URL_FILE`) and applies pending migrations first.
  *
  *   node server/dist/server/scripts/admin.js bootstrap <team name> --url https://<server>
- *       First team and its first admin; refused once any account exists.
+ *       First team and its owner; refused once any account exists.
  *   node server/dist/server/scripts/admin.js add-team <team name> --url https://<server>
- *       Another team; prints an invitation for its first admin.
+ *       Another team; prints an invitation for its owner.
  *   node server/dist/server/scripts/admin.js invite <team name> [--admin] --url https://<server>
  *       An invitation to an existing team.
  *
@@ -66,7 +66,7 @@ export async function runAdmin(args: readonly string[], env: Readonly<Record<str
     const migrated = await migrate(pool);
     if (!migrated.ok) return fail(`failed (${migrated.code})`);
     let teamId: string;
-    let role: Role = 'admin';
+    let role: Role = 'owner';
     if (command === 'invite') {
       const found = await pool.query<{ team_id: string }>('SELECT team_id::text AS team_id FROM teams WHERE name = $1', [team]);
       if (found.rowCount !== 1) return fail('no team has that name');

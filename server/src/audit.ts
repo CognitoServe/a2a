@@ -11,7 +11,22 @@ export type AuditAction =
   | 'login_failed'
   | 'account_locked'
   | 'password_changed'
+  | 'account_created'
+  | 'account_deleted'
+  | 'email_confirmed'
+  | 'profile_changed'
+  | 'identity_linked'
+  | 'identity_unlinked'
+  | 'session_revoked'
   | 'team_created'
+  | 'team_deleted'
+  | 'member_left'
+  | 'role_owner'
+  | 'role_admin'
+  | 'role_member'
+  | 'invitation_revoked'
+  | 'device_approved'
+  | 'device_denied'
   | 'invitation_created'
   | 'invitation_accepted'
   | 'member_removed'
@@ -20,7 +35,8 @@ export type AuditAction =
   | 'reporter_rotated'
   | 'reporter_revoked'
   | 'sharing_nothing'
-  | 'sharing_status_only';
+  | 'sharing_status_only'
+  | 'sharing_activity';
 
 export const AUDIT_RETENTION_DAYS = 365;
 

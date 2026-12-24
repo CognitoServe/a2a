@@ -11,7 +11,7 @@ describe('loadConfig', () => {
   it('binds to 127.0.0.1:8787 by default', () => {
     assert.deepEqual(loadConfig({ A2A_DEV_TOKEN: TOKEN, A2A_DATABASE_URL: DB }), {
       ok: true,
-      config: { mode: 'development', host: DEFAULT_HOST, port: DEFAULT_PORT, devToken: TOKEN, databaseUrl: DB, retentionDays: 30, transport: { kind: 'plain' } },
+      config: { mode: 'development', host: DEFAULT_HOST, port: DEFAULT_PORT, devToken: TOKEN, databaseUrl: DB, retentionDays: 30, transport: { kind: 'plain' }, accounts: undefined },
     });
     assert.equal(DEFAULT_HOST, '127.0.0.1');
   });
@@ -66,4 +66,35 @@ describe('loadConfig', () => {
       assert.deepEqual(result, { ok: false, code });
     });
   }
+});
+
+describe('accounts (D-068)', () => {
+  const team = { A2A_MODE: 'team', A2A_SERVER_HOST: '127.0.0.1', A2A_TRUSTED_PROXY: '127.0.0.1', A2A_DATABASE_URL: DB };
+  const accounts = (extra: Record<string, string>, read: (path: string) => string | undefined = () => undefined) => {
+    const loaded = loadConfig({ ...team, ...extra }, read);
+    return loaded.ok ? loaded.config.accounts : loaded.code;
+  };
+  const url = { A2A_PUBLIC_URL: 'https://a2a.example.com' };
+
+  it('is invitation-only without settings, and refuses incomplete or unsafe ones', () => {
+    assert.deepEqual(accounts({}), { publicUrl: undefined, signup: 'invite', smtp: undefined, oauth: {} });
+    for (const bad of ['http://a2a.example.com', 'https://a2a.example.com/path', 'https://u:p@a2a.example.com', 'x']) assert.equal(accounts({ A2A_PUBLIC_URL: bad }), 'invalid_public_url');
+    assert.equal(accounts({ ...url, A2A_SIGNUP: 'yes' }), 'invalid_signup');
+    assert.equal(accounts({ ...url, A2A_SIGNUP: 'open' }), 'signup_needs_mail_or_provider');
+    assert.equal(accounts({ ...url, A2A_SMTP_URL: 'smtps://mail.example.com' }), 'invalid_mail_settings', 'no sender');
+    assert.equal(accounts({ ...url, A2A_SMTP_URL: 'http://mail.example.com', A2A_MAIL_FROM: 'a@example.com' }), 'invalid_mail_settings');
+    assert.equal(accounts({ ...url, A2A_SMTP_URL: 'smtps://mail.example.com', A2A_MAIL_FROM: 'a@example.com\r\nBcc: x@example.com' }), 'invalid_mail_settings');
+    assert.equal(accounts({ ...url, A2A_GOOGLE_CLIENT_ID: 'id' }), 'incomplete_oauth_settings');
+    assert.equal(accounts({ A2A_GITHUB_CLIENT_ID: 'id', A2A_GITHUB_CLIENT_SECRET: 's' }), 'missing_public_url');
+    const dev = loadConfig({ A2A_DEV_TOKEN: TOKEN, A2A_DATABASE_URL: DB, A2A_SIGNUP: 'open' });
+    assert.deepEqual(dev, { ok: false, code: 'team_setting_in_development' });
+  });
+
+  it('reads secrets from files, never from both places', () => {
+    const file = process.platform === 'win32' ? 'C:\\run\\secret' : '/run/secret';
+    const settings = { ...url, A2A_SIGNUP: 'open', A2A_GOOGLE_CLIENT_ID: 'id', A2A_GOOGLE_CLIENT_SECRET_FILE: file };
+    assert.deepEqual(accounts(settings, () => 'from-file\n'), { publicUrl: 'https://a2a.example.com', signup: 'open', smtp: undefined, oauth: { google: { clientId: 'id', clientSecret: 'from-file' } } });
+    assert.equal(accounts({ ...settings, A2A_GOOGLE_CLIENT_SECRET: 'x' }, () => 'y'), 'incomplete_oauth_settings');
+    assert.equal(accounts(settings, () => undefined), 'incomplete_oauth_settings');
+  });
 });

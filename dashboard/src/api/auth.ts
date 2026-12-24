@@ -5,34 +5,102 @@
  * the development proxy these routes do not exist (404): the dashboard then runs without sign-in.
  */
 
+export type Role = 'owner' | 'admin' | 'member';
+export type ProviderName = 'google' | 'github';
+
 export interface Team {
   readonly team_id: string;
   readonly name: string;
-  readonly role: 'admin' | 'member';
+  readonly role: Role;
   /** What the signed-in user shares with this team (D-010). */
   readonly sharing: Sharing;
 }
 
-export type Sharing = 'nothing' | 'status_only';
+export type Sharing = 'nothing' | 'status_only' | 'activity';
 
 export interface Account {
-  readonly user: { readonly login: string; readonly display_name: string };
+  readonly user: { readonly login: string; readonly display_name: string; readonly email?: string | null; readonly has_password?: boolean };
   readonly teams: readonly Team[];
+}
+
+/** What this server offers people who are not signed in. */
+export interface AuthOptions {
+  readonly signup: 'open' | 'invite';
+  readonly register: boolean;
+  readonly email: boolean;
+  readonly providers: readonly ProviderName[];
+}
+
+export interface InvitationInfo {
+  readonly team_name: string;
+  readonly role: Role;
+  readonly email: string | null;
+}
+export interface Invitation {
+  readonly invitation_id: string;
+  readonly role: Role;
+  readonly email: string | null;
+  readonly max_uses: number;
+  readonly uses: number;
+  readonly expires_at: string;
+  readonly created_by: string | null;
+}
+export interface Project {
+  readonly repository: string;
+  readonly shared: boolean;
+}
+/** A member of a workspace as its members may see them. Someone who shares nothing has a name and role only. */
+export interface Person {
+  readonly name: string;
+  readonly role: Role;
+  readonly me: boolean;
+  readonly shares: boolean;
+  readonly connected?: boolean;
+  readonly last_seen_at?: string | null;
+  readonly claude_code?: number;
+  readonly codex?: number;
+  readonly working?: number;
+  readonly needs_attention?: number;
+}
+export interface SignIn {
+  readonly session_id: string;
+  readonly client: string | null;
+  readonly created_at: string;
+  readonly last_used_at: string;
+  readonly current: boolean;
 }
 
 export type AuthState = { readonly mode: 'development' } | { readonly mode: 'signed_out' } | { readonly mode: 'signed_in'; readonly account: Account } | { readonly mode: 'unreachable' };
 
 /** Fixed messages for the codes the sign-in routes return; anything else is shown as a generic failure. */
 export const AUTH_MESSAGE: Readonly<Record<string, string>> = {
-  invalid_credentials: 'Wrong login or password, or the account is locked for 15 minutes after repeated failures.',
+  invalid_credentials: 'Wrong name, email or password, or the account is locked for 15 minutes after repeated failures.',
   invalid_enrollment_code: 'This enrollment code is invalid, already used or expired.',
   not_found: 'Not found, or not yours to change.',
-  invalid_invitation: 'This invitation is invalid, already used or expired. Ask an admin for a new one.',
+  invalid_invitation: 'This invitation is invalid, already used or expired. Ask for a new one.',
   invalid_login: 'Logins are 3–64 characters: lower-case letters, digits, “.”, “_” or “-”, starting with a letter or digit.',
   invalid_display_name: 'Display names are 1–80 characters: no “@”, control characters, unusual letter forms, or double or surrounding spaces.',
   login_taken: 'That login is taken.',
   already_member: 'You are already a member of that team.',
-  last_admin: 'A team needs at least one admin. Make someone else an admin first.',
+  last_owner: 'A workspace needs an owner. Make someone else an owner first, or delete the workspace.',
+  invitation_for_other_address: 'This invitation is for another email address. Sign in with the account that uses it, or ask for a new invitation.',
+  invalid_link: 'This link is invalid, already used or expired. Ask for a new one.',
+  invalid_email: 'That does not look like an email address.',
+  email_unavailable: 'The email could not be sent. This server may not be set up for email; ask its administrator.',
+  signup_closed: 'This server is by invitation only. Ask a workspace owner for an invitation.',
+  recent_sign_in_required: 'Confirm that it is you first.',
+  last_sign_in_method: 'This is your only way to sign in. Set a password first.',
+  invalid_workspace_name: 'Workspace names are 1–60 characters, without control characters or extra spaces.',
+  name_mismatch: 'The name does not match.',
+  workspace_limit: 'You already own ten workspaces.',
+  device_request_expired: 'This code is unknown or expired. Start again in the A2A app.',
+  account_exists: 'An account with this email address already exists. Sign in the way you did before, then connect Google or GitHub under Settings.',
+  identity_in_use: 'That Google or GitHub account already belongs to another A2A account.',
+  expired: 'The sign-in took too long or was started in another browser. Try again.',
+  cancelled: 'The sign-in was cancelled.',
+  provider: 'Google or GitHub did not confirm who you are, or has no verified email address for you. Try again, or sign in another way.',
+  unreachable: 'The A2A server cannot be reached. Check your connection and try again. Your agents and your personal history are not affected.',
+  storage_unavailable: 'The A2A server is busy. Try again in a moment.',
   password_too_short: 'Passwords need at least 12 characters.',
   password_too_long: 'Passwords can have at most 256 characters.',
   password_too_common: 'That password is too common or contains your login or name.',
@@ -56,21 +124,26 @@ export interface Device {
 export interface Member {
   readonly login: string;
   readonly display_name: string;
-  readonly role: 'admin' | 'member';
+  readonly role: Role;
 }
 
 export type AuthResult<T> = { readonly ok: true; readonly data: T } | { readonly ok: false; readonly code: string };
 
 export interface AuthApi {
   state(): Promise<AuthState>;
-  login(login: string, password: string): Promise<AuthResult<Account>>;
+  options(): Promise<AuthOptions>;
+  login(login: string, password: string, remember?: boolean): Promise<AuthResult<Account>>;
   accept(token: string, account?: { login: string; display_name: string; password: string }): Promise<AuthResult<Account>>;
   logout(): Promise<void>;
-  invite(teamId: string, role: 'admin' | 'member'): Promise<AuthResult<{ token: string; expires_at: string }>>;
+  /** Every other route that changes something: `path` below `/api/v1`, string values only. */
+  act<T = unknown>(path: string, body: Readonly<Record<string, string>>): Promise<AuthResult<T>>;
+  /** Every other route that reads: the answer's `field`. */
+  read<T>(path: string, field?: string): Promise<AuthResult<T>>;
+  invite(teamId: string, role: Role, options?: { email?: string; uses?: string; days?: string }): Promise<AuthResult<{ token?: string; sent?: boolean; expires_at: string }>>;
   enrollmentCode(teamId: string): Promise<AuthResult<{ code: string; expires_at: string }>>;
   setSharing(teamId: string, sharing: Sharing): Promise<AuthResult<unknown>>;
   devices(): Promise<AuthResult<readonly Device[]>>;
-  /** Admins only. */
+  /** Owners and admins only. */
   members(teamId: string): Promise<AuthResult<readonly Member[]>>;
   removeMember(teamId: string, login: string): Promise<AuthResult<unknown>>;
   revokeDevice(reporterId: string): Promise<AuthResult<unknown>>;
@@ -100,6 +173,18 @@ export function createAuthApi(options: { readonly fetch?: typeof fetch } = {}): 
     return { ok: false, code: isObject(data) && typeof data['error'] === 'string' ? data['error'] : 'internal_error' };
   }
 
+  async function read<T>(path: string, field?: string): Promise<AuthResult<T>> {
+    try {
+      const response = await doFetch(`/api/v1${path}`, { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } });
+      const data: unknown = await response.json().catch(() => undefined);
+      const value = field === undefined ? data : isObject(data) && Array.isArray(data[field]) ? data[field] : undefined;
+      if (response.ok && isObject(data) && value !== undefined) return { ok: true, data: value as T };
+      return { ok: false, code: isObject(data) && typeof data['error'] === 'string' ? data['error'] : 'internal_error' };
+    } catch {
+      return { ok: false, code: 'unreachable' };
+    }
+  }
+
   return {
     async state() {
       let response: Response;
@@ -113,36 +198,25 @@ export function createAuthApi(options: { readonly fetch?: typeof fetch } = {}): 
       const data: unknown = await response.json().catch(() => undefined);
       return response.ok && isAccount(data) ? { mode: 'signed_in', account: data } : { mode: 'unreachable' };
     },
-    login: (login, password) => send('/api/v1/auth/login', { login, password }, isAccount),
+    async options() {
+      const result = await read<AuthOptions>('/auth/options');
+      const usable = result.ok && Array.isArray(result.data.providers) ? result.data : undefined;
+      return usable ?? { signup: 'invite', register: false, email: false, providers: [] };
+    },
+    login: (login, password, remember = false) => send('/api/v1/auth/login', { login, password, ...(remember ? { remember: 'yes' } : {}) }, isAccount),
     accept: (token, account) => send('/api/v1/auth/accept', account === undefined ? { token } : { token, ...account }, isAccount),
     async logout() {
       await send('/api/v1/auth/logout', {}, (v): v is unknown => true);
     },
-    invite: (teamId, role) =>
-      send('/api/v1/invitations', { team_id: teamId, role }, (v): v is { token: string; expires_at: string } => isObject(v) && typeof v['token'] === 'string' && typeof v['expires_at'] === 'string'),
+    act: <T,>(path: string, body: Readonly<Record<string, string>>) => send(`/api/v1${path}`, body, (v): v is T => isObject(v)),
+    read,
+    invite: (teamId, role, options = {}) =>
+      send('/api/v1/invitations', { team_id: teamId, role, ...options }, (v): v is { token?: string; sent?: boolean; expires_at: string } => isObject(v) && typeof v['expires_at'] === 'string'),
     enrollmentCode: (teamId) =>
       send('/api/v1/enrollment-codes', { team_id: teamId }, (v): v is { code: string; expires_at: string } => isObject(v) && typeof v['code'] === 'string' && typeof v['expires_at'] === 'string'),
     setSharing: (teamId, sharing) => send('/api/v1/sharing', { team_id: teamId, sharing }, (v): v is unknown => isObject(v)),
-    async devices() {
-      try {
-        const response = await doFetch('/api/v1/reporters', { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } });
-        const data: unknown = await response.json().catch(() => undefined);
-        if (response.ok && isObject(data) && Array.isArray(data['reporters'])) return { ok: true, data: data['reporters'] as Device[] };
-        return { ok: false, code: isObject(data) && typeof data['error'] === 'string' ? data['error'] : 'internal_error' };
-      } catch {
-        return { ok: false, code: 'unreachable' };
-      }
-    },
-    async members(teamId) {
-      try {
-        const response = await doFetch(`/api/v1/teams/${encodeURIComponent(teamId)}/members`, { method: 'GET', credentials: 'same-origin', cache: 'no-store', headers: { accept: 'application/json' } });
-        const data: unknown = await response.json().catch(() => undefined);
-        if (response.ok && isObject(data) && Array.isArray(data['members'])) return { ok: true, data: data['members'] as Member[] };
-        return { ok: false, code: isObject(data) && typeof data['error'] === 'string' ? data['error'] : 'internal_error' };
-      } catch {
-        return { ok: false, code: 'unreachable' };
-      }
-    },
+    devices: () => read<readonly Device[]>('/reporters', 'reporters'),
+    members: (teamId) => read<readonly Member[]>(`/teams/${encodeURIComponent(teamId)}/members`, 'members'),
     removeMember: (teamId, login) => send(`/api/v1/teams/${encodeURIComponent(teamId)}/members/remove`, { login }, (v): v is unknown => isObject(v)),
     revokeDevice: (reporterId) => send(`/api/v1/reporters/${encodeURIComponent(reporterId)}/revoke`, {}, (v): v is unknown => isObject(v)),
   };

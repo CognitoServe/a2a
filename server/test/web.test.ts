@@ -97,7 +97,7 @@ describe('accounts and sign-in', () => {
     assert.equal(accepted.statusCode, 200, accepted.body);
     assert.match(String(accepted.headers['set-cookie']), /^__Host-a2a=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800$/);
     const body = accepted.json();
-    assert.deepEqual([body.user, body.teams.map((t: { name: string; role: string }) => [t.name, t.role])], [{ login: 'ada', display_name: 'Ada L.' }, [['Team A', 'admin']]]);
+    assert.deepEqual([body.user, body.teams.map((t: { name: string; role: string }) => [t.name, t.role])], [{ login: 'ada', display_name: 'Ada L.', email: null, has_password: true }, [['Team A', 'owner']]]);
     teamA = body.teams[0].team_id;
     adminCookie = cookieOf(accepted) ?? '';
     const again = await post('/v1/auth/accept', { ...account, login: 'ada2' });
@@ -179,7 +179,7 @@ describe('accounts and sign-in', () => {
     assert.deepEqual(member.json().teams.map((t: { role: string }) => t.role), ['member']);
     const memberCookie = cookieOf(member) ?? '';
     assert.equal((await post('/v1/invitations', { team_id: teamA, role: 'member' }, { cookie: `${COOKIE}=${memberCookie}` })).statusCode, 404, 'members cannot invite');
-    assert.equal((await post('/v1/invitations', { team_id: teamA, role: 'owner' }, { cookie: `${COOKIE}=${adminCookie}` })).statusCode, 400);
+    assert.equal((await post('/v1/invitations', { team_id: teamA, role: 'boss' }, { cookie: `${COOKIE}=${adminCookie}` })).statusCode, 400);
     const second = tokenOf((await runAdmin(['invite', 'Team B', '--url', 'https://a2a.test'], env())).stdout);
     const joined = await post('/v1/auth/accept', { token: second }, { cookie: `${COOKIE}=${memberCookie}` });
     assert.deepEqual(joined.json().teams.map((t: { name: string }) => t.name), ['Team A', 'Team B']);

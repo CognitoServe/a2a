@@ -107,13 +107,15 @@ export interface SessionListQuery {
   /** Sessions with an event in [`active_from`, `active_to`]: last event at or after the start, first at or before the end. */
   readonly activeFrom: string | undefined;
   readonly activeTo: string | undefined;
+  /** One of the reader's workspaces; without it, all of them. */
+  readonly teamId: string | undefined;
   readonly limit: number;
   /** Position after which the page starts. */
   readonly after: { readonly rank: number; readonly since: string; readonly ref: string } | undefined;
 }
 
 export function parseSessionListQuery(query: unknown): Parsed<SessionListQuery> {
-  const values = readQuery(query, ['provider', 'status', 'ref', 'active_from', 'active_to', 'limit', 'cursor']);
+  const values = readQuery(query, ['provider', 'status', 'ref', 'active_from', 'active_to', 'team_id', 'limit', 'cursor']);
   if (values === undefined) {
     return { ok: false, error: 'invalid_query' };
   }
@@ -126,9 +128,10 @@ export function parseSessionListQuery(query: unknown): Parsed<SessionListQuery> 
     return { ok: false, error: 'invalid_query' };
   }
   const ref = values.get('ref');
+  const teamId = values.get('team_id');
   const range = readRange(values, 'active_from', 'active_to');
   const limit = readLimit(values);
-  if (limit === undefined || range === undefined || (ref !== undefined && !REF_PREFIX.test(ref))) {
+  if (limit === undefined || range === undefined || (ref !== undefined && !REF_PREFIX.test(ref)) || (teamId !== undefined && !UUID.test(teamId))) {
     return { ok: false, error: 'invalid_query' };
   }
   const cursor = values.get('cursor');
@@ -141,7 +144,7 @@ export function parseSessionListQuery(query: unknown): Parsed<SessionListQuery> 
     }
     after = { rank: Number(rank), since: since as string, ref };
   }
-  return { ok: true, value: { provider, status: status as SessionStatus | undefined, ref, activeFrom: range.from, activeTo: range.to, limit, after } };
+  return { ok: true, value: { provider, status: status as SessionStatus | undefined, ref, activeFrom: range.from, activeTo: range.to, teamId, limit, after } };
 }
 
 /** Attention rank, then most recent status change first, then `session_ref`: a total order. */
@@ -158,8 +161,11 @@ function compareSessions(a: { rank: number; since: string; ref: string }, b: { r
 const keyOf = (state: SessionSummary) => ({ rank: ATTENTION_RANK[state.status], since: state.status_since, ref: state.session_ref });
 
 /** The session fields the API returns. */
-export function sessionView(state: ContactState & { readonly first_event_at: string; readonly owner?: string | null; readonly device?: string | null; readonly mine?: boolean; readonly name?: string | null }) {
-  /** Level 1 fields are shown to the session's owner only (D-047); others get null, as for an unnamed session. */
+export function sessionView(state: ContactState & { readonly first_event_at: string; readonly owner?: string | null; readonly device?: string | null; readonly mine?: boolean; readonly shares_activity?: boolean; readonly name?: string | null }) {
+  /**
+   * The name is shown to the session's owner only (D-047); others get null, as for an unnamed session. Activity
+   * categories are shown to teammates only if the owner chose to share them (D-069).
+   */
   const mine = state.mine ?? true;
   return {
     session_ref: state.session_ref,
@@ -180,7 +186,7 @@ export function sessionView(state: ContactState & { readonly first_event_at: str
     repository: state.repository,
     branch: state.branch,
     mine,
-    last_activity: mine ? state.last_activity : null,
+    last_activity: mine || state.shares_activity === true ? state.last_activity : null,
     name: mine ? (state.name ?? null) : null,
   };
 }

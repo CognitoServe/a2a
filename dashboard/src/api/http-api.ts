@@ -69,6 +69,7 @@ export function createHttpApi(options: { readonly baseUrl?: string; readonly fet
       if (query.status !== undefined) params.set('status', query.status);
       if (query.ref !== undefined) params.set('ref', query.ref);
       if (query.active_from !== undefined) params.set('active_from', query.active_from);
+      if (query.team_id !== undefined) params.set('team_id', query.team_id);
       if (query.limit !== undefined) params.set('limit', String(query.limit));
       if (query.cursor !== undefined) params.set('cursor', query.cursor);
       const text = params.toString();
@@ -82,7 +83,7 @@ export function createHttpApi(options: { readonly baseUrl?: string; readonly fet
       const text = params.toString();
       return get(`/api/v1/sessions/${encodeURIComponent(sessionRef)}/events${text === '' ? '' : `?${text}`}`, SHAPES.events);
     },
-    listDevices: () => get('/api/v1/devices', SHAPES.devices),
+    listDevices: (teamId?: string) => get(`/api/v1/devices${teamId === undefined ? '' : `?team_id=${encodeURIComponent(teamId)}`}`, SHAPES.devices),
     setSessionName: (sessionRef: string, name: string) => get(`/api/v1/sessions/${encodeURIComponent(sessionRef)}/name`, SHAPES.name, { name }),
   };
 }

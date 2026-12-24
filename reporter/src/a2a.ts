@@ -35,6 +35,8 @@ import { readCredentials } from './credential.js';
 import { askAtTerminal, enroll } from './enroll-main.js';
 import type { Provider } from './event.js';
 import { QUEUE_DIRECTORY } from './event-queue.js';
+import { hookStates } from './integrations.js';
+import { link, unlink, type LinkStep } from './link.js';
 import { isLocalOnly, setLocalOnly } from './local-only.js';
 import { installManagedProgram, managedProgramDir, prepareManagedHooksDir, windowsMachine, type Machine } from './codex-managed.js';
 import { changeHooks, claudeConfigDir, codexConfigDir, codexManagedDir, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
@@ -67,12 +69,14 @@ const STOP_TIMEOUT_MS = 15_000;
 const USAGE = `usage:
   a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--user | --project <folder>] [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
     (setup without --claude/--codex connects every agent found here, for this user)
-  a2a.js connect [--no-autostart] [--yes]   (enrolled, or local-only: connect every agent found here)
+  a2a.js connect [--claude] [--codex] [--no-autostart] [--yes]   (enrolled, or local-only: connect the agents found here, or only those named)
   a2a.js notify [status | on | off | test | history | set <setting> <value>]   (desktop notifications; settings: quiet HH:MM-HH:MM|none, cooldown <minutes>, stall <minutes>, approval|finished|failure|stalled|server on|off, claude|codex on|off)
   a2a.js usage [status | enable | disable] [--claude] [--codex] [--yes]   (token usage from the agents' own telemetry, kept in personal history)
   a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
   a2a.js hooks <install|uninstall> --codex --managed [--yes]   (administrator; every user of this computer, no /hooks review)
-  a2a.js start | stop | status [--project <folder>]
+  a2a.js link <https://server> [--label <name>] [--ca <PEM file>] [--progress]   (connect this computer by approving it in the browser)
+  a2a.js unlink [--yes]   (disconnect this computer from its server; personal history stays)
+  a2a.js start | stop | status [--project <folder> | --json]
   a2a.js label <folder> (--name <label> [--branch] | --remove) [--yes]
   a2a.js remove [--project <folder>] [--delete-data] [--yes]
   a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open [--print] | delete --all [--yes]
@@ -99,10 +103,12 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   hooks: ['--claude', '--codex', '--user', '--project', '--managed', '--yes'],
   start: [],
   stop: [],
-  status: ['--project'],
+  status: ['--project', '--json'],
+  link: ['--label', '--ca', '--progress'],
+  unlink: ['--yes'],
   label: ['--name', '--branch', '--remove', '--yes'],
   remove: ['--project', '--delete-data', '--yes'],
-  connect: ['--yes', '--no-autostart'],
+  connect: ['--yes', '--no-autostart', '--claude', '--codex'],
   personal: ['--retention-days', '--max-mb', '--all', '--yes', '--print'],
   usage: ['--claude', '--codex', '--yes'],
   notify: [],
@@ -228,7 +234,7 @@ const NOTHING_CHANGED = 'Nothing was changed. Run the same command with --yes to
 
 /** Agents present on this computer: their CLI answers, or their settings folder exists (desktop apps create it). */
 function agentsHere(io: Io): Provider[] {
-  return (['claude-code', 'codex'] as const).filter((provider) => io.version(provider) !== undefined || existsSync(configDirOf(provider, io.env)));
+  return (['claude-code', 'codex'] as const).filter((provider) => existsSync(configDirOf(provider, io.env)) || io.version(provider) !== undefined);
 }
 
 /**
@@ -242,7 +248,7 @@ async function connectAll(io: Io, root: string, flags: Flags): Promise<number> {
     io.say('This computer is not connected to an A2A server yet. In the dashboard open Settings > Connections > Add this computer, and run the command it shows. Without a server, run "a2a.js local-only on" first.');
     return 1;
   }
-  const providers = agentsHere(io);
+  const providers = flags.has('--claude') || flags.has('--codex') ? providersOf(flags) : agentsHere(io);
   if (providers.length === 0) {
     io.say('Neither Claude Code nor Codex was found on this computer. Install one, then run this again.');
     return 1;
@@ -313,7 +319,7 @@ async function localOnly(io: Io, root: string, words: readonly string[]): Promis
   const enrolled = readCredentials(directory).current !== undefined || readCredentials(directory).next !== undefined;
   if (action === 'on') {
     if (enrolled) {
-      io.say('This computer reports to an A2A server; local-only use is for computers without one. Leaving it means "a2a.js remove --delete-data --yes", which also deletes personal history.');
+      io.say('This computer reports to an A2A server; local-only use is for computers without one. Run "a2a.js unlink" to disconnect it first.');
       return 1;
     }
     // The reporter creates its owner-only folder; the flag goes there.
@@ -324,6 +330,88 @@ async function localOnly(io: Io, root: string, words: readonly string[]): Promis
   }
   const on = isLocalOnly(directory);
   io.say(on ? 'Local-only use: on. Events are not kept for a server; nothing is sent.' : `Local-only use: off.${enrolled ? '' : ' Events wait in the queue (up to 10,000) for a server you enroll with later.'}`);
+  return 0;
+}
+
+/** What the reporter last saved about delivery, or undefined. */
+function deliveryStats(root: string): Readonly<Record<string, unknown>> | undefined {
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(root, REPORTER_DIRECTORY_NAME, 'delivery.json'), 'utf8'));
+    return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+async function linkDevice(io: Io, root: string, words: readonly string[], flags: Flags): Promise<number> {
+  const [server, ...extra] = words;
+  if (server === undefined || extra.length > 0) throw new UsageError(USAGE);
+  const caFile = flags.get('--ca');
+  let ca: string | undefined;
+  if (caFile !== undefined) {
+    if (!isAbsolute(caFile) || !existsSync(caFile)) throw new UsageError('--ca must be an absolute path to a PEM certificate file');
+    ca = readFileSync(caFile, 'utf8');
+  }
+  const progress = flags.has('--progress');
+  const report = (step: LinkStep) => {
+    if (progress) io.say(JSON.stringify(step));
+    else if (step.step === 'code') io.say(`Open ${step.url} in your browser, sign in, and approve this computer.\nCheck that the page shows the code ${step.user_code}. Waiting (${Math.round(step.expires_in / 60)} minutes)…`);
+    else if (step.step === 'connected') io.say(`Connected to "${step.workspace}" on ${step.server}. To connect the agents found here: a2a.js connect --yes`);
+    else io.say(`Not connected (${step.reason.replaceAll('_', ' ')}).`);
+  };
+  const connected = await link({ server, root, label: flags.get('--label'), caFile, ca, env: io.env, report }, deliveryStats(root));
+  if (connected) await startReporterProcess(root, io.env);
+  return connected ? 0 : 1;
+}
+
+async function unlinkDevice(io: Io, root: string, flags: Flags): Promise<number> {
+  if (!flags.has('--yes')) {
+    io.say(`Would disconnect this computer (${describeEnrollment(root)}) and keep using A2A on this computer only. Personal history stays.`);
+    io.say(NOTHING_CHANGED);
+    return 0;
+  }
+  const confirmed = await unlink(root);
+  if (confirmed === undefined) io.say('This computer is not connected to a server.');
+  else io.say(confirmed ? 'Disconnected. The server no longer accepts this computer.' : 'Disconnected here. The server did not answer: remove this device in the dashboard too (Settings > Devices).');
+  return 0;
+}
+
+/**
+ * `status --json`: the same facts for the desktop app, fixed values only. `hooks` says what is configured;
+ * `last_event_at` is the only proof that an agent really reports.
+ */
+async function statusJson(io: Io, root: string): Promise<number> {
+  const answer = await requestStatus({ root });
+  const directory = join(root, REPORTER_DIRECTORY_NAME);
+  const { current, next } = readCredentials(directory);
+  const enrolled = current ?? next;
+  const stats = deliveryStats(root);
+  let last: Record<string, unknown> = {};
+  try {
+    last = JSON.parse(readFileSync(join(directory, 'last-events.json'), 'utf8')) as Record<string, unknown>;
+  } catch {
+    // no event yet
+  }
+  const hooks = hookStates(root, io.env);
+  const found = agentsHere(io);
+  const agent = (provider: Provider, state: string) => ({
+    provider,
+    found: found.includes(provider),
+    hooks: state,
+    last_event_at: typeof last[provider] === 'string' ? last[provider] : null,
+  });
+  io.say(
+    JSON.stringify({
+      status_version: 1,
+      running: answer.ok,
+      mode: enrolled !== undefined ? 'team' : isLocalOnly(directory) ? 'local' : 'none',
+      server: enrolled === undefined ? null : { url: enrolled.server_url, label: enrolled.label, credential: typeof stats?.['credential'] === 'string' ? stats['credential'] : 'unknown' },
+      waiting: answer.ok ? answer.queued : null,
+      delivery_failures: typeof stats?.['consecutive_failures'] === 'number' ? stats['consecutive_failures'] : 0,
+      agents: [agent('claude-code', hooks.claude_code), agent('codex', hooks.codex)],
+      personal: readPersonalSettings(root)?.enabled === true,
+    }),
+  );
   return 0;
 }
 
@@ -774,12 +862,14 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
     if (command === 'usage') return usage(io, words, flags);
     if (command === 'notify') return await notify(io, root, words);
     if (command === 'local-only') return await localOnly(io, root, words);
+    if (command === 'link') return await linkDevice(io, root, words, flags);
     if (command === 'connect') {
       if (words.length > 0) throw new UsageError(USAGE);
       return await connectAll(io, root, flags);
     }
     if (words.length > 0) throw new UsageError(USAGE);
-    if (command === 'status') return await status(io, root, flags.get('--project'));
+    if (command === 'unlink') return await unlinkDevice(io, root, flags);
+    if (command === 'status') return flags.has('--json') ? await statusJson(io, root) : await status(io, root, flags.get('--project'));
     if (command === 'remove') return await remove(io, root, flags);
     io.say(`Reporter: ${command === 'start' ? await startReporterProcess(root, io.env) : await stopReporterProcess(root)}`);
     return 0;

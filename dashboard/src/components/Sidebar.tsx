@@ -3,12 +3,13 @@ import type { Loadable } from '../data.ts';
 import { elapsedSince, formatClock } from '../format.ts';
 import { CONTACT_MS } from '../views-contact.ts';
 
-export const VIEWS = ['overview', 'live', 'history', 'personal', 'devices', 'settings'] as const;
+export const VIEWS = ['overview', 'live', 'team', 'history', 'personal', 'devices', 'settings'] as const;
 export type View = (typeof VIEWS)[number];
 
 export const VIEW_LABEL: Readonly<Record<View, string>> = {
   overview: 'Overview',
   live: 'Live agents',
+  team: 'Team',
   history: 'Activity history',
   personal: 'Personal history',
   devices: 'Devices and connections',
@@ -23,6 +24,7 @@ export function Sidebar({
   onView,
   attention,
   now,
+  hidden = [],
 }: {
   sessions: Loadable<unknown>;
   devices?: Loadable<readonly DeviceHealth[]>;
@@ -30,6 +32,8 @@ export function Sidebar({
   onView?: (view: View) => void;
   attention?: number;
   now?: number;
+  /** Views that do not exist here (Team, without a workspace). */
+  hidden?: readonly View[];
 }) {
   const connection =
     sessions.state === 'ready'
@@ -53,7 +57,7 @@ export function Sidebar({
         <div className="mt-1 text-xs text-zinc-500">Agent observability</div>
       </div>
       <nav aria-label="Main" className="space-y-0.5 px-3">
-        {VIEWS.map((v) => {
+        {VIEWS.filter((v) => !hidden.includes(v)).map((v) => {
           const current = (view ?? 'history') === v;
           return (
             <button

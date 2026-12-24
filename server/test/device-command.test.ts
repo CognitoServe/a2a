@@ -21,6 +21,7 @@ import { REPO } from '../scripts/dev-stack.js';
 import { buildApp } from '../src/app.js';
 import { createPool } from '../src/db.js';
 import { migrate } from '../src/migrate.js';
+import { decideDeviceRequest } from '../src/device-requests.js';
 import { createEnrollmentCode } from '../src/reporter-credentials.js';
 import { createAppDatabase } from './support/app-role.js';
 import { createCluster, type TestCluster } from './support/pg-cluster.js';
@@ -44,6 +45,7 @@ let admin: pg.Pool;
 let app: FastifyInstance;
 let url: string;
 let code: () => Promise<string>;
+let decide: (userCode: string, approve: boolean) => Promise<boolean>;
 
 before(async () => {
   for (const folder of [join(BASE, 'data folder'), claude, codex]) mkdirSync(folder);
@@ -56,6 +58,7 @@ before(async () => {
   const team = await createTeam(pool, 'Team A');
   const user = await createUser(pool, team, 'ada');
   code = async () => (await createEnrollmentCode(pool, team, user.userId, user.userId)).code;
+  decide = (userCode, approve) => decideDeviceRequest(pool, userCode, user.userId, approve ? team : undefined);
   app = buildApp({ devToken: undefined, pool, transport: { kind: 'tls', cert: tls.cert, key: tls.key }, web: {} });
   await app.listen({ host: '127.0.0.1', port: 0 });
   const address = app.server.address();
@@ -243,6 +246,61 @@ describe('device command', { skip: !WINDOWS }, () => {
     for (const term of ['client-acme', 'private words', 'forged']) assert.ok(!everything.includes(term), term);
     assert.equal((await a2a('remove', '--delete-data', '--yes')).code, 0);
     assert.equal(existsSync(file), false);
+  });
+
+  it('connects by approval in the browser, keeps every secret out of its output and arguments, and disconnects (D-070)', { timeout: 180_000 }, async () => {
+    /** Runs `link --progress`, answers the code it shows, and returns its steps. */
+    const link = (approve: boolean, ...args: string[]) =>
+      new Promise<{ code: number | null; steps: Record<string, unknown>[]; text: string; args: string }>((resolve) => {
+        const child = spawn(process.execPath, [join(REPO, 'reporter', 'dist', 'src', 'a2a.js'), 'link', url, '--label', 'Desk', '--progress', ...args, '--root', root], { env, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true });
+        let text = '';
+        let answered = false;
+        for (const stream of [child.stdout, child.stderr]) {
+          stream.on('data', (chunk: Buffer) => {
+            text += chunk.toString();
+            const shown = /"user_code":"([A-Z-]{9})"/.exec(text)?.[1];
+            if (shown !== undefined && !answered) {
+              answered = true;
+              void decide(shown, approve);
+            }
+          });
+        }
+        child.on('close', (exit) => resolve({ code: exit, steps: text.trim().split('\n').map((line) => JSON.parse(line) as Record<string, unknown>), text, args: child.spawnargs.join(' ') }));
+      });
+    const state = async () => JSON.parse((await a2a('status', '--json')).text) as { mode: string; server: { credential: string; label: string } | null; running: boolean; agents: { provider: string; found: boolean; hooks: string; last_event_at: string | null }[] };
+
+    const untrusted = await link(true);
+    assert.deepEqual([untrusted.code, untrusted.steps], [1, [{ step: 'failed', reason: 'certificate_not_trusted' }]], 'an unknown certificate is never accepted');
+    assert.match((await a2a('local-only', 'on')).text, /Local-only use: on/);
+    assert.equal((await state()).mode, 'local');
+    const denied = await link(false, '--ca', tls.certPath);
+    assert.deepEqual([denied.code, denied.steps.at(-1)], [1, { step: 'failed', reason: 'denied' }]);
+    assert.equal((await state()).mode, 'local', 'a refusal changes nothing');
+
+    const linked = await link(true, '--ca', tls.certPath);
+    assert.deepEqual([linked.code, linked.steps.at(-1)], [0, { step: 'connected', workspace: 'Team A', server: url }], linked.text);
+    assert.match(String(linked.steps[0]?.['url']), /^https:\/\/localhost:\d+\/#connect=[A-Z]{4}-[A-Z]{4}$/);
+    const saved = readFileSync(join(root, 'reporter', 'credential'), 'utf8');
+    const secret = (JSON.parse(saved) as { secret: string }).secret;
+    assert.ok(!linked.text.includes(secret) && !linked.args.includes(secret) && !/[A-Za-z0-9_-]{22,}/.test(linked.text), 'nothing secret is shown');
+    assert.equal((await link(true, '--ca', tls.certPath)).steps[0]?.['reason'], 'already_connected');
+
+    // Connected is not yet verified: that takes an event.
+    assert.equal((await a2a('connect', '--no-autostart', '--yes')).code, 0);
+    const configured = await state();
+    assert.deepEqual([configured.mode, configured.running, configured.server?.label], ['team', true, 'Desk']);
+    assert.deepEqual(configured.agents.map((a) => [a.provider, a.found, a.hooks, a.last_event_at]), [['claude-code', true, 'installed', null], ['codex', true, 'installed', null]]);
+    const command = (json(codexFile).hooks['SessionStart'] as { hooks: { command: string }[] }[])[0]?.hooks[0]?.command ?? '';
+    spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { input: JSON.stringify({ session_id: randomUUID(), hook_event_name: 'SessionStart', source: 'startup' }), encoding: 'utf8', windowsHide: true });
+    const verified = (await state()).agents.find((a) => a.provider === 'codex')?.last_event_at;
+    assert.ok(verified != null && Date.now() - Date.parse(verified) < 60_000, 'now it is');
+
+    assert.match((await a2a('unlink')).text, /Would disconnect[\s\S]*Nothing was changed/i);
+    assert.match((await a2a('unlink', '--yes')).text, /no longer accepts this computer/);
+    assert.equal((await state()).mode, 'local');
+    assert.equal(existsSync(join(root, 'reporter', 'credential')), false);
+    assert.equal((await admin.query('SELECT 1 FROM reporter_credentials WHERE revoked_at IS NULL AND label = $1', ['Desk'])).rowCount, 0);
+    assert.equal((await a2a('remove', '--delete-data', '--yes')).code, 0);
   });
 
   it('leaves local-only use when it joins a server, and refuses local-only use while enrolled (D-066)', { timeout: 120_000 }, async () => {

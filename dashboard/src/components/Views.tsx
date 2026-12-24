@@ -111,7 +111,7 @@ export function OverviewView({ sessions, devices, ...cards }: CardProps & { sess
       {all.length === 0 && (
         <Notice
           title="No sessions yet"
-          detail="Only sessions that load the A2A hooks report here. On your computer, run node a2a.js status: it shows which sessions the hooks cover and whether events were lost. Then start a new session."
+          detail="Sessions appear here once an agent on one of your computers is connected. Open the A2A app there: it shows whether Claude Code and Codex are connected. Then start a new session."
         />
       )}
       <Section title="Needs your attention" count={groups.attention.length}>
@@ -176,15 +176,15 @@ export function DevicesView({ devices, now }: { devices: Loadable<readonly Devic
   if (devices.state === 'loading') return <Notice title="Loading devices…" />;
   if (devices.state === 'failed') return <FailureNotice failure={devices.failure} />;
   if (devices.value.length === 0) {
-    return <Notice title="No devices yet" detail="A device appears once its reporter has contacted the server. Set one up with a2a.js setup (see the release notes)." />;
+    return <Notice title="No devices yet" detail="A device appears once its reporter has contacted the server. Install the A2A app on your computer and choose Join my team." />;
   }
   return (
     <div className="space-y-3">
       <p className="max-w-4xl text-xs text-zinc-500">
         <strong className="font-medium text-zinc-400">Running</strong> counts every agent program on the device, monitored or not, once a minute.{' '}
         <strong className="font-medium text-zinc-400">Monitored</strong> counts its sessions that report through A2A and are not Ended. They differ when agents run
-        without hooks, or when a session was closed without reporting its end. Events made while a reporter is stopped are lost; run{' '}
-        <span className="font-mono text-zinc-400">node a2a.js status</span> on the device for hook coverage, delivery and lost events.
+        without hooks, or when a session was closed without reporting its end. Events made while a reporter is stopped are lost. The A2A app on the device
+        shows its connections and lost events.
       </p>
       <ul className="grid grid-cols-1 gap-3 xl:grid-cols-2">
       {devices.value.map((d) => {
@@ -263,11 +263,11 @@ export function PersonalView() {
             Open personal history
           </a>
           <span className="text-xs text-zinc-500">
-            Works on the computer where your agents run. The first time after A2A starts, unlock it with &quot;personal open&quot; below; after that
+            Works on the computer where your agents run. The first time after A2A starts, open it from the A2A app; after that
             this button and each session&apos;s &quot;Open conversation&quot; link open it directly.
           </span>
         </p>
-        <p className="mt-3 text-zinc-400">On the computer where your agents run, in the A2A folder:</p>
+        <p className="mt-3 text-zinc-400">The A2A app on that computer opens your history, and turns it on or off. Without the app, in the A2A folder:</p>
         <dl className="mt-2 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5">
           <dt className="font-mono text-cyan-200">node reporter/dist/src/a2a.js personal open</dt>
           <dd className="text-zinc-400">Opens your history in the browser: conversations, search, recording switch, export and deletion.</dd>
@@ -318,10 +318,9 @@ export function SettingsView({ account, devices, now }: { account: ReactNode; de
     <div className="max-w-3xl space-y-6 text-sm text-zinc-300">
       {devices !== undefined && <Connections devices={devices} now={now ?? Date.now()} />}
       {account !== undefined && (
-        <section aria-label="Account and team" className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-4">
-          <h2 className="mb-3 text-xs font-semibold tracking-[0.12em] text-zinc-400 uppercase">Account and team</h2>
+        <div role="group" aria-label="Account and team">
           {account}
-        </section>
+        </div>
       )}
       <section aria-label="What A2A records" className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-4">
         <h2 className="mb-2 text-xs font-semibold tracking-[0.12em] text-zinc-400 uppercase">What A2A records</h2>
@@ -333,7 +332,7 @@ export function SettingsView({ account, devices, now }: { account: ReactNode; de
           <li>Folder and branch labels you chose, and names you give sessions.</li>
         </ul>
         <p className="mt-2 text-zinc-500">The server never receives prompts, responses, commands, tool arguments, file contents, paths or secrets. A2A observes only: it cannot send prompts, approve requests or stop agents.</p>
-        <p className="mt-2 text-zinc-500">Activity categories, process counts and session names are shown to you only, never to teammates.</p>
+        <p className="mt-2 text-zinc-500">Process counts and session names are shown to you only, never to teammates. Activity categories are too, unless you choose to share them.</p>
       </section>
       <p className="text-zinc-500">
         Your own prompts and agent replies can be kept on your computer, never here: see Personal history.
