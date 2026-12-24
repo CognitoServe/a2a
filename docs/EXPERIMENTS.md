@@ -2009,7 +2009,7 @@ Full record: `docs/testing/individual-v1/` (report, matrix, bugs, readiness, san
 - **Question:** can A2A be installed, upgraded, repaired and removed without developer tools, without losing data or
   leaving hooks behind?
 - **Method:** the built installer in isolated folders, driven by scripts (`docs/testing/desktop-v0.1.0/`).
-- **Result:** 14 of 14 lifecycle and 13 of 13 uninstall checks pass on the final installer (22.7 MB). Memory: 2 MB plus
+- **Result:** 17 of 17 lifecycle and 14 of 14 uninstall checks pass on the final installer (24.0 MB, Node.js 24.24.0). Memory: 2 MB plus
   27 MB (reporter) idle; about 160 MB more once a window has been opened. An interrupted upgrade can leave a 0-byte
   `node.exe` under live hooks until the installer is run again.
 - **Not verified:** a clean computer, a Windows restart, the tray by eye, joining a real server from the window, SmartScreen.

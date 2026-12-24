@@ -5,8 +5,12 @@ Computer: Windows 11 Home x64, a normal user, the developer's own machine. Data 
 were isolated; all conversations are synthetic.
 
 ## Results on the final installer
-- `evidence/lifecycle-results.txt`: 14 of 14 pass. Node.js, npm, Git and Docker were not on PATH.
-- `evidence/uninstall-results.txt`: 13 of 13 pass, including that the real deployment was untouched.
+- `evidence/lifecycle-results.txt`: 17 of 17 pass. Node.js, npm, Git and Docker were not on PATH.
+- `evidence/uninstall-results.txt`: 14 of 14 pass, including that the real deployment was untouched.
+- Bundled Node.js 24.24.0: the reporter suite ran on it, 684 of 686. The two failures are time limits, missed while the
+  computer was at full load; both pass alone on 24.24.0, and one of them also fails on 24.5.0 under the same load.
+- The hook takes the same time on both versions: median 307 ms on 24.5.0, 313 ms on 24.24.0 (`evidence/hook-latency.mjs`,
+  30 runs each, computer busy).
 
 | Area | Result |
 |---|---|

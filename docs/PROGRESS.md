@@ -675,7 +675,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   not published. The full reporter suite last ran just before a message change and an import move: 685 of 686, the failure
   being a 250 ms Git deadline on a busy disk that passes alone. The affected files then passed (23 of 23), and
   `device-command` 8 of 8. The rest of the server suite was not re-run; no server source changed.
-- Before distributing: a current Node.js 24 in the bundle, code signing, publisher name, a test on a clean computer.
+- Bundled Node.js moved from 24.5.0 to 24.24.0, pinned by version and SHA-256 in `desktop/node-runtime.json`. Reporter suite
+  on it: 684 of 686; both failures are time limits on a fully loaded computer and pass alone.
+- Before distributing: code signing, publisher name, a test on a clean computer.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

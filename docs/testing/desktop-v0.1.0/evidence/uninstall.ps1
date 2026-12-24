@@ -12,14 +12,16 @@ function Main { foreach ($h in @(Wins)) { if ((& "$ev\win-controls.ps1" -Handle 
 
 '-- agent settings cannot be read (silent uninstall)'
 $good = [IO.File]::ReadAllBytes($settings); [IO.File]::WriteAllText($settings, '{ broken')
-Start-Process "$app\uninstall.exe" -ArgumentList '/S'; Start-Sleep 20
+Start-Process "$app\uninstall.exe" -ArgumentList '/S'; Start-Sleep 2
+# The uninstaller continues from a temporary copy started with _?=<folder>: wait until that has ended.
+Check 'the silent uninstaller ended by itself' (Until 60 { -not (Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -and ($_.CommandLine.Contains("_?=$app") -or $_.CommandLine.Contains("$app\uninstall.exe")) }) })
 Check 'uninstall stopped: app still installed' ((Test-Path "$app\A2A.exe") -and (Test-Path "$app\runtime\node\node.exe"))
 Check 'settings file left exactly as it was' ([IO.File]::ReadAllText($settings) -eq '{ broken')
 Check 'data kept' (Test-Path "$root\session-key")
 [IO.File]::WriteAllBytes($settings, $good)
 
 '-- delete-data ticked, then Cancel at "A2A is running"'
-Start-Process "$app\A2A.exe" -ArgumentList '--hidden'; Start-Sleep 8
+Start-Process "$app\A2A.exe" -ArgumentList '--hidden'; [void](Until 20 { [bool](Get-Process A2A -ErrorAction SilentlyContinue) }); Start-Sleep 1
 Start-Process "$app\uninstall.exe"; [void](Until 15 { [bool](Main) }); $m = Main
 & "$ev\win-controls.ps1" -Handle $m -Press 'Also delete' -Out "$shots\U01-uninstall-options.png"
 & "$ev\win-controls.ps1" -Handle $m -Press 'Uninstall' | Select-Object -First 1

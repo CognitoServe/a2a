@@ -14,7 +14,7 @@ Only the Tauri column was built and measured here. The others are judgements fro
 
 | | Tauri 2 (chosen) | Electron | Native (.NET/WinUI) |
 |---|---|---|---|
-| Installer | 22.7 MB measured, nearly all Node.js | Larger: ships Chromium | Similar: still ships Node.js |
+| Installer | 24.0 MB measured, nearly all Node.js | Larger: ships Chromium | Similar: still ships Node.js |
 | Browser engine | Windows' WebView2, updated by Microsoft | Own Chromium, ours to patch | WebView2 |
 | Shell privileges | Fixed Rust commands; pages get none by default | Safe only with careful isolation settings | Good |
 | React compatibility | Any web page | Any web page | Through WebView2 |
@@ -57,12 +57,14 @@ cd ..\desktop; npm ci; npm run build; npm run checksums
 ```
 
 Output: `desktop\src-tauri\target\release\bundle\nsis\A2A_<version>_x64-setup.exe` and `SHA256SUMS.txt`. Set the version in
-`tauri.conf.json`, `Cargo.toml` and `package.json`. `npm run stage` bundles the Node.js that runs the build and refuses one
-that is not version 24 or not validly signed. Silent install: `/S`; without shortcuts: `/NS`; folder: `/D=<path>` (last).
+`tauri.conf.json`, `Cargo.toml` and `package.json`. The bundled Node.js is pinned in `desktop/node-runtime.json`: the build
+downloads that version once from nodejs.org and refuses it unless the SHA-256 and the publisher's signature match. When only
+the bundled files changed, `npm run stage` and `npx tauri bundle` repackage without compiling. Silent install: `/S`; without shortcuts: `/NS`; folder: `/D=<path>` (last).
 
 ## Before distributing
-1. **Bundled Node.js.** This build carries 24.5.0, the version on the build computer. Node.js 24 has had security releases
-   since. Build with the current 24.x, and rebuild A2A when Node.js publishes a security release.
+1. **Keep Node.js current.** The bundle carries 24.24.0, the newest Node.js 24 on 2026-12-24. When Node.js publishes a
+   security release, update the version and hash in `node-runtime.json` (hash: `win-x64/node.exe` in that release's
+   `SHASUMS256.txt`), run the reporter tests on it, rebuild and ship.
 2. **Code signing.** `A2A.exe`, the installer and the uninstaller are unsigned. Windows SmartScreen will warn about an
    unknown publisher, and Smart App Control may block it outright. Do not tell people to bypass either. Options:
    - Microsoft's cloud signing service: monthly fee, no hardware; check who is eligible in your country.

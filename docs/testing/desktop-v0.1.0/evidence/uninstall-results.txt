@@ -1,4 +1,5 @@
 ﻿-- agent settings cannot be read (silent uninstall)
+PASS  the silent uninstaller ended by itself
 PASS  uninstall stopped: app still installed
 PASS  settings file left exactly as it was
 PASS  data kept
