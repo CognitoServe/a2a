@@ -2004,3 +2004,12 @@ Full record: `docs/testing/individual-v1/` (report, matrix, bugs, readiness, san
 - Server suite, full parallel run: failures that changed run to run (timeouts, `storage_unavailable`) with 2.4 GB of
   16 GB RAM free; two were real test defects (BUG-09: stale migration list, wrong pool in the migration test, a 413
   vs reset race). Final run one file at a time: see `TEST_REPORT.md` §14.
+
+## EXP-4.51 — Desktop installer lifecycle (2026-12-24)
+- **Question:** can A2A be installed, upgraded, repaired and removed without developer tools, without losing data or
+  leaving hooks behind?
+- **Method:** the built installer in isolated folders, driven by scripts (`docs/testing/desktop-v0.1.0/`).
+- **Result:** 14 of 14 lifecycle and 13 of 13 uninstall checks pass on the final installer (22.7 MB). Memory: 2 MB plus
+  27 MB (reporter) idle; about 160 MB more once a window has been opened. An interrupted upgrade can leave a 0-byte
+  `node.exe` under live hooks until the installer is run again.
+- **Not verified:** a clean computer, a Windows restart, the tray by eye, joining a real server from the window, SmartScreen.

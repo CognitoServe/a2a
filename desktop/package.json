@@ -1,0 +1,16 @@
+{
+  "name": "a2a-desktop",
+  "version": "0.1.1",
+  "private": true,
+  "type": "module",
+  "description": "A2A desktop client for Windows: tray, window and the bundled reporter (Tauri 2, D-067)",
+  "scripts": {
+    "stage": "node scripts/stage-runtime.mjs",
+    "build": "npm run stage && tauri build",
+    "checksums": "node scripts/checksums.mjs",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "2.10.1"
+  }
+}

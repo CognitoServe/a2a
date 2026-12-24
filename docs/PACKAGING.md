@@ -1,0 +1,107 @@
+# Windows desktop packaging
+
+How A2A becomes a normal Windows program (D-066, D-067). Test evidence: `docs/testing/desktop-v0.1.0/`.
+
+## Two products, one codebase
+- **Desktop client** (`desktop/`): what a person installs. Bundles everything; needs no Node.js, Docker, Git or terminal.
+- **Team server** (`compose.yaml`, `docs/DEPLOYMENT.md`): optional, run once by a team's administrator. Unchanged.
+
+A person without a server uses A2A **on this computer only**: the reporter accepts events for personal history,
+notifications and status, and keeps nothing for delivery.
+
+## Architecture choice
+Only the Tauri column was built and measured here. The others are judgements from their known design, not measurements.
+
+| | Tauri 2 (chosen) | Electron | Native (.NET/WinUI) |
+|---|---|---|---|
+| Installer | 22.7 MB measured, nearly all Node.js | Larger: ships Chromium | Similar: still ships Node.js |
+| Browser engine | Windows' WebView2, updated by Microsoft | Own Chromium, ours to patch | WebView2 |
+| Shell privileges | Fixed Rust commands; pages get none by default | Safe only with careful isolation settings | Good |
+| React compatibility | Any web page | Any web page | Through WebView2 |
+| Reporter | Bundled `node.exe`, unchanged code | Could reuse Electron's Node.js | Bundled `node.exe` |
+| Updates | Signed updater plugin | Mature updaters | MSIX or own |
+| Build tools here | Present | Would need adding | .NET SDK absent |
+| Cost | A little Rust (about 300 lines) | JavaScript only | A second language and UI |
+
+Electron's real advantage is one language and one bundled Node.js. It lost on having to ship and patch Chromium.
+
+## What is installed
+- `A2A.exe`: tray icon, status window, history window. It runs a fixed list of `a2a.js` commands.
+- `runtime\node\node.exe`: the official, signed Node.js executable, unmodified.
+- `runtime\reporter\dist\src\`: the compiled reporter. This path is part of how A2A recognises its own hooks; keep it.
+
+| Item | Place |
+|---|---|
+| Program | `%LOCALAPPDATA%\A2A`, for this Windows user, without administrator rights |
+| Personal data, settings, keys | `%USERPROFILE%\.a2a` |
+| Web view cache | `%LOCALAPPDATA%\app.a2a.desktop` |
+| Start at sign-in | `HKCU\...\CurrentVersion\Run`, value `A2A` |
+
+## Behaviour
+- Closing a window never stops monitoring. **Exit A2A** (window or tray) stops the reporter and the app.
+- First run offers *Just this computer* or *Join my team*. Hooks are added only after that click. History is recording
+  before hooks are added, so the first turn is not missed.
+- **Upgrade:** closes A2A, stops the reporter, replaces files, starts A2A again. Data, settings and hooks stay.
+- **Interrupted upgrade:** data and hooks stay, but monitoring is off and the hooks may point to an incomplete program
+  until the installer is run again, which repairs it.
+- **Uninstall:** removes the hooks from the agents' settings, then the program. Personal data stays unless *Also delete my
+  A2A data* is ticked. If the hooks cannot be removed, uninstalling stops and asks; a silent uninstall stops.
+- **Reinstall:** finds the kept data; the window asks to connect the agents again.
+
+## Build
+Needs Windows x64, Node.js 24, Rust (MSVC) and the Visual Studio C++ build tools. Tauri downloads NSIS on first use.
+
+```powershell
+cd reporter; npm ci; npm run build
+cd ..\desktop; npm ci; npm run build; npm run checksums
+```
+
+Output: `desktop\src-tauri\target\release\bundle\nsis\A2A_<version>_x64-setup.exe` and `SHA256SUMS.txt`. Set the version in
+`tauri.conf.json`, `Cargo.toml` and `package.json`. `npm run stage` bundles the Node.js that runs the build and refuses one
+that is not version 24 or not validly signed. Silent install: `/S`; without shortcuts: `/NS`; folder: `/D=<path>` (last).
+
+## Before distributing
+1. **Bundled Node.js.** This build carries 24.5.0, the version on the build computer. Node.js 24 has had security releases
+   since. Build with the current 24.x, and rebuild A2A when Node.js publishes a security release.
+2. **Code signing.** `A2A.exe`, the installer and the uninstaller are unsigned. Windows SmartScreen will warn about an
+   unknown publisher, and Smart App Control may block it outright. Do not tell people to bypass either. Options:
+   - Microsoft's cloud signing service: monthly fee, no hardware; check who is eligible in your country.
+   - An OV or EV certificate from a certificate authority: yearly fee, key on hardware or in a cloud HSM.
+   - Microsoft Store distribution: Microsoft signs; needs an account and review.
+
+   Signing shows the publisher's name; SmartScreen reputation still builds over time. Set the command in
+   `bundle.windows.signCommand`, and keep keys out of the repository.
+3. **Publisher identity.** "A2A" and `app.a2a.desktop` are placeholders. Changing the identifier later breaks upgrades.
+4. **Licence and privacy notice.** The installer shows neither yet.
+
+## Updates (not implemented; needs a hosting decision)
+Today an upgrade means running a newer installer. Automatic updates should use Tauri's updater, which verifies a signature
+against a public key built into the app, separately from Windows code signing. Its private key must live offline: losing it
+ends updates, leaking it lets someone else ship them. Hosting choices are GitHub Releases (simple, public), static cloud
+storage (cheap, own domain) or a team's own server (private, but every team maintains it). An update check also tells the
+host that a computer runs A2A, so it should be a visible setting.
+
+## Hosting a team server for non-technical teams (undecided)
+Someone must run the team server. The choices are self-hosting (works today), a server hosted by us (needs multi-tenant
+review, an operator and legal terms) or one-click cloud templates. The desktop client works with any of them. A self-signed
+server certificate is not accepted by *Join my team*; use a publicly trusted one, or `a2a.js setup --ca`.
+
+## Security notes
+- **Pages have no power.** The history window shows the local viewer and is refused every app command (tested). The status
+  window can call six fixed commands and never sees conversation content.
+- **Install folder.** The default folder is writable by the user, as with any per-user program. A folder such as `D:\A2A`
+  can inherit write access for other users of the computer, who could then replace the program. Keep the default.
+- **One-time team code.** It is passed to the bundled reporter as a command-line argument, so other programs of the same
+  user could see it briefly. It works once.
+- **Checksums** detect a damaged download. They do not prove who made it; only signing does.
+- **WebView2** is part of Windows 11. If it is missing, the installer downloads it from Microsoft.
+- This was reviewed by its developer, not by an independent auditor.
+
+## Supported systems and known limits
+- Tested on Windows 11 Home x64 only. Windows 10 x64 should work but is untested. No ARM64, macOS or Linux build.
+- Memory: 2 MB for the app plus 27 MB for the reporter when started at sign-in. Opening a window adds about 160 MB of
+  WebView2, which stays until Exit.
+- First setup takes 10 to 40 seconds, mostly creating and checking protected folders.
+- Codex needs its own one-time trust step for hooks; A2A cannot do it.
+- Leaving a team, or moving from a team back to this computer only, has no button.
+- `A2A_DESKTOP_ROOT` moves the data folder for tests. Without it, any copy of the app uses the real one.

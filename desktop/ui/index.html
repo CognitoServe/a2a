@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A2A</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header><span class="dot"></span><b>A2A</b><span class="muted">Agent monitor</span><span id="version" class="muted small"></span></header>
+<main>
+  <section id="welcome" hidden>
+    <h1>Welcome to A2A</h1>
+    <p>A2A shows what your Claude Code and Codex agents are doing, keeps a private history of your prompts and their answers on this computer, and can notify you when an agent needs you. It never controls an agent.</p>
+    <div class="choices">
+      <div class="card">
+        <h2>Just this computer</h2>
+        <p>No server and no account. Everything stays on this computer.</p>
+        <p class="small muted">A2A adds its hooks to the Claude Code and Codex settings for your Windows account, so the agents tell A2A what they do. Remove them any time by uninstalling A2A.</p>
+        <button id="local" class="primary">Use on this computer</button>
+      </div>
+      <div class="card">
+        <h2>Join my team</h2>
+        <p>Your team's A2A server shows everyone's agents. Your administrator gives you the address and a one-time code (Settings &gt; Connections &gt; Add this computer).</p>
+        <label>Server address<input id="server" placeholder="https://a2a.example.com" autocomplete="off" spellcheck="false"></label>
+        <label>One-time code<input id="code" autocomplete="off" spellcheck="false"></label>
+        <button id="join">Join team</button>
+      </div>
+    </div>
+    <label class="check"><input type="checkbox" id="autostart-first" checked> Start A2A when I sign in to Windows</label>
+  </section>
+
+  <section id="home" hidden>
+    <div class="state"><span id="pill" class="pill"></span><span id="summary"></span></div>
+    <div class="row">
+      <button id="history" class="primary">Open personal history</button>
+      <button id="toggle"></button>
+      <button id="connect">Connect agents found here</button>
+    </div>
+    <label class="check"><input type="checkbox" id="autostart"> Start A2A when I sign in to Windows</label>
+    <p class="small muted">Closing this window keeps monitoring in the background (A2A icon in the taskbar's notification area). To stop everything use <button id="exit" class="link">Exit A2A</button>.</p>
+    <p id="join-later" class="small muted" hidden>Using A2A with a team? <button id="show-join" class="link">Join my team</button></p>
+    <details><summary>Details</summary><pre id="status"></pre></details>
+  </section>
+  <p id="message" role="status"></p>
+</main>
+</body>
+</html>

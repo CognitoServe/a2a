@@ -1,0 +1,38 @@
+﻿-- agent settings cannot be read (silent uninstall)
+PASS  uninstall stopped: app still installed
+PASS  settings file left exactly as it was
+PASS  data kept
+-- delete-data ticked, then Cancel at "A2A is running"
+pressed: Also delete my A2A data: personal history, settings and keys (cannot be undone)
+  [Button] &Uninstall checked=0
+  [Button] Cancel checked=0
+  [Static] A2A  checked=0
+  [Static] A2A checked=0
+  [Static] Uninstall A2A checked=0
+  [Static] Remove A2A from your computer. checked=0
+  [Static] Uninstalling from: checked=0
+  [Static] A2A will be uninstalled from the following folder. Click Uninstall to start the uninstallation. checked=0
+  [Button] Also delete my A2A data: personal history, settings and keys (cannot be undone) checked=1
+saved D:\A2A\docs\testing\desktop-v0.1.0\evidence\..\screenshots\U01-uninstall-options.png
+pressed: &Uninstall
+  [Button] OK checked=0
+  [Button] Cancel checked=0
+  [Static] A2A is running.
+Click OK to close it and continue. checked=0
+saved D:\A2A\docs\testing\desktop-v0.1.0\evidence\..\screenshots\U02-app-running.png
+pressed: Cancel
+PASS  cancelled: data kept
+PASS  cancelled: hooks kept
+PASS  cancelled: app still running
+-- delete-data ticked, confirmed
+pressed: Also delete my A2A data: personal history, settings and keys (cannot be undone)
+pressed: &Uninstall
+pressed: OK
+PASS  app folder removed
+PASS  hooks removed
+PASS  personal data deleted
+PASS  test reporter stopped
+PASS  sign-in entry gone
+-- the real deployment
+PASS  real reporter running
+PASS  real data and hooks present

@@ -79,6 +79,7 @@ import { VIEWER_PORT } from './personal-viewer.js';
 import { deriveSessionRef } from './session-ref.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 import { ACTIVITY_EVENT_TYPES } from './event.js';
+import { localOnlyReader } from './local-only.js';
 import { createPersonalController, type PersonalController } from './personal.js';
 import { dpapiProtector, type KeyProtector } from './personal-key.js';
 import { MAX_TEXT_BYTES, readPersonalSettings } from './personal-settings.js';
@@ -314,6 +315,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       notifier,
       key: keyResult.key,
       queue: queueResult.queue,
+      localOnly: localOnlyReader(directory),
       secret,
       maxConnections,
       requestTimeoutMs,
@@ -555,6 +557,8 @@ interface ServiceOptions {
   readonly removeSecret: () => void;
   /** Called after a new event was stored in the queue. */
   readonly onEnqueued: () => void;
+  /** Local-only use (D-066): events are accepted but not kept for delivery to a server. */
+  readonly localOnly?: () => boolean;
   /** A hook event of this provider was stored. */
   readonly onProviderEvent?: (provider: 'claude-code' | 'codex') => void;
   /** A hook event of this session was stored (exit tracking, D-051). The session ID never leaves this process. */
@@ -776,7 +780,8 @@ function createService(options: ServiceOptions) {
         reject('invalid_metadata');
         return;
       }
-      const stored = options.queue.enqueue(event.event);
+      // Local-only use keeps nothing for a server, so the queue never fills and stops personal history (D-066).
+      const stored = options.localOnly?.() === true ? { ok: true as const, duplicate: false } : options.queue.enqueue(event.event);
       if (!stored.ok) {
         const code = stored.error.code;
         reject(code === 'queue_full' ? 'queue_full' : code === 'write_failed' ? 'write_failed' : 'internal_error');

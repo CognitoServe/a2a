@@ -312,6 +312,29 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     assert.deepEqual(refused, { ok: false, code: 'unavailable' });
   });
 
+  it('local-only use keeps nothing for a server, yet personal history records; off queues again (D-066)', async () => {
+    const { root } = await reporterWithPersonal(true);
+    say.length = 0;
+    assert.equal(await run(['local-only', 'on', '--root', root], io), 0);
+    assert.match(say.join('\n'), /Local-only use: on/);
+    await new Promise((resolve) => setTimeout(resolve, 2_100)); // the reporter re-reads the setting every 2 s
+    const session = randomUUID();
+    for (let n = 0; n < 3; n += 1) assert.deepEqual(await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: `local only ${n}` }), { code: 0, out: '' });
+    assert.equal(queued(root).length, 0, 'nothing kept for delivery');
+    const link = (JSON.parse(readFileSync(join(root, 'personal', 'viewer.json'), 'utf8')) as { link: string }).link;
+    const auth = { Authorization: `Bearer ${link.split('#')[1] as string}` };
+    const list = JSON.parse((await get(link, '/api/conversations', auth)).body) as { conversations: { turns: number }[] };
+    assert.deepEqual(list.conversations.map((c) => c.turns), [3], 'personal history still records');
+    say.length = 0;
+    assert.equal(await run(['status', '--root', root], io), 0);
+    assert.match(say.join('\n'), /Local-only use: on/);
+    assert.equal(await run(['local-only', 'off', '--root', root], io), 0);
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    assert.deepEqual(await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: 'queued again' }), { code: 0, out: '' });
+    assert.equal(queued(root).length, 1);
+    assert.equal(await run(['local-only', 'maybe', '--root', root], io), 2);
+  });
+
   it('usage: the agent\'s telemetry lands on the same conversation as its hooks, and nothing is kept while paused (D-061)', async () => {
     const { root } = await reporterWithPersonal(true);
     const status = await requestPersonal('status', { root });

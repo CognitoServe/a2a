@@ -1,0 +1,57 @@
+; A2A installer hooks (D-067). Tauri's NSIS template calls these macros.
+; - Upgrade: the reporter runs from $INSTDIR\runtime\node\node.exe, so it is stopped before files are replaced and
+;   started again (through the app, hidden) afterwards. Hooks keep pointing at the same paths.
+; - Uninstall: "a2a.js remove --yes" takes A2A's hooks out of the agents' settings and stops the reporter, so no agent is
+;   left calling a deleted program. Personal history and settings stay unless the person ticked "Also delete my A2A
+;   data", which adds --delete-data. Updates (/UPDATE) only stop the reporter.
+; - Both first ask to close a running A2A (Tauri's own check, moved ahead of these steps): cancelling there must leave
+;   everything as it was, not half removed.
+; - If the hooks cannot be removed (an unreadable settings file), uninstalling stops unless the person chooses to go on:
+;   deleting node.exe under live hooks would leave the agents calling a missing program. Silent uninstalls stop.
+; - A2A_DESKTOP_ROOT (an absolute data folder, for isolated tests) is passed on as --root.
+
+Var A2AStoppedForUpgrade
+
+!macro A2A_CLI ARGS
+  ReadEnvStr $R9 "A2A_DESKTOP_ROOT"
+  ${If} $R9 != ""
+    nsExec::Exec '"$INSTDIR\runtime\node\node.exe" "$INSTDIR\runtime\reporter\dist\src\a2a.js" ${ARGS} --root "$R9"'
+  ${Else}
+    nsExec::Exec '"$INSTDIR\runtime\node\node.exe" "$INSTDIR\runtime\reporter\dist\src\a2a.js" ${ARGS}'
+  ${EndIf}
+  Pop $R8
+!macroend
+
+!macro NSIS_HOOK_PREINSTALL
+  StrCpy $A2AStoppedForUpgrade 0
+  ${If} ${FileExists} "$INSTDIR\runtime\node\node.exe"
+    !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+    !insertmacro A2A_CLI "stop"
+    StrCpy $A2AStoppedForUpgrade 1
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTINSTALL
+  ${If} $A2AStoppedForUpgrade = 1
+    ; Monitoring resumes after an upgrade without waiting for the next sign-in.
+    Exec '"$INSTDIR\${MAINBINARYNAME}.exe" --hidden'
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+  StrCpy $R8 0
+  ${If} $UpdateMode = 1
+    !insertmacro A2A_CLI "stop"
+  ${ElseIf} $DeleteAppDataCheckboxState = 1
+    !insertmacro A2A_CLI "remove --delete-data --yes"
+  ${Else}
+    !insertmacro A2A_CLI "remove --yes"
+  ${EndIf}
+  ${If} $UpdateMode <> 1
+  ${AndIf} $R8 != 0
+    MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "A2A could not take its hooks out of your Claude Code or Codex settings. Your data was kept.$\n$\nIf you continue, those agents may show an error for a program that no longer exists.$\n$\nUninstall anyway?" /SD IDNO IDYES a2a_uninstall_anyway
+      Abort "Uninstalling stopped: A2A's hooks are still in your agents' settings."
+    a2a_uninstall_anyway:
+  ${EndIf}
+!macroend

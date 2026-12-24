@@ -1,0 +1,21 @@
+:root{--bg:#0b1020;--panel:#121a2e;--line:#22304d;--text:#e6edf7;--muted:#8a99b5;--cyan:#22d3ee;--green:#34d399;--amber:#fbbf24;--red:#f87171}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+header{display:flex;align-items:center;gap:10px;padding:14px 22px;border-bottom:1px solid var(--line)}header b{letter-spacing:.12em}
+.dot{width:10px;height:10px;border-radius:3px;background:var(--cyan);box-shadow:0 0 12px 2px rgba(34,211,238,.45)}
+main{padding:22px;max-width:880px}h1{font-size:22px;margin:0 0 8px}h2{font-size:15px;margin:0 0 6px}
+.muted{color:var(--muted)}.small{font-size:12px}#version{margin-left:auto}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px;margin:18px 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px;display:flex;flex-direction:column;gap:8px}.card p{margin:0}
+label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
+input{background:#0e1527;border:1px solid var(--line);border-radius:6px;color:var(--text);padding:8px;font:inherit}
+input:focus,button:focus-visible{outline:2px solid var(--cyan);outline-offset:1px}
+label.check{flex-direction:row;align-items:center;gap:8px;font-size:13px;color:var(--text);margin:12px 0}
+button{background:#18223b;border:1px solid var(--line);color:var(--text);border-radius:6px;padding:8px 14px;font:inherit;cursor:pointer}
+button.primary{background:#0e7490;border-color:#0e7490}button:disabled{opacity:.5;cursor:wait}
+button.link{background:none;border:0;padding:0;color:var(--cyan);text-decoration:underline}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin:16px 0}
+.state{display:flex;align-items:center;gap:12px;font-size:16px}.pill{border-radius:999px;padding:3px 12px;font-weight:600;font-size:13px}
+.pill.on{background:rgba(52,211,153,.15);color:var(--green)}.pill.off{background:rgba(251,191,36,.15);color:var(--amber)}
+pre{white-space:pre-wrap;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;font:12px/1.45 Consolas,monospace;color:#c8d3e6}
+details summary{cursor:pointer;color:var(--muted);margin-top:10px}
+#message{min-height:20px;color:var(--amber);white-space:pre-wrap}#message.ok{color:var(--green)}

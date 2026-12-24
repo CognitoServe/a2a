@@ -35,6 +35,7 @@ import { readCredentials } from './credential.js';
 import { askAtTerminal, enroll } from './enroll-main.js';
 import type { Provider } from './event.js';
 import { QUEUE_DIRECTORY } from './event-queue.js';
+import { isLocalOnly, setLocalOnly } from './local-only.js';
 import { installManagedProgram, managedProgramDir, prepareManagedHooksDir, windowsMachine, type Machine } from './codex-managed.js';
 import { changeHooks, claudeConfigDir, codexConfigDir, codexManagedDir, describeEnrollment, describeFile, hookSet, PROVIDER_NAME, providerVersion, targetFile, type ChangeReport, type Target } from './hook-install.js';
 import { REPORTER_DIRECTORY_NAME, SECRET_FILE_NAME } from './ipc.js';
@@ -66,7 +67,7 @@ const STOP_TIMEOUT_MS = 15_000;
 const USAGE = `usage:
   a2a.js setup <https://server> <enrollment code> [--claude] [--codex] [--user | --project <folder>] [--label <name>] [--ca <PEM file>] [--keep-queued | --discard-queued] [--autostart] [--yes]
     (setup without --claude/--codex connects every agent found here, for this user)
-  a2a.js connect [--yes]   (this computer is enrolled: connect every agent found here)
+  a2a.js connect [--no-autostart] [--yes]   (enrolled, or local-only: connect every agent found here)
   a2a.js notify [status | on | off | test | history | set <setting> <value>]   (desktop notifications; settings: quiet HH:MM-HH:MM|none, cooldown <minutes>, stall <minutes>, approval|finished|failure|stalled|server on|off, claude|codex on|off)
   a2a.js usage [status | enable | disable] [--claude] [--codex] [--yes]   (token usage from the agents' own telemetry, kept in personal history)
   a2a.js hooks <install|uninstall> [--claude] [--codex] (--user | --project <folder>) [--yes]
@@ -74,7 +75,8 @@ const USAGE = `usage:
   a2a.js start | stop | status [--project <folder>]
   a2a.js label <folder> (--name <label> [--branch] | --remove) [--yes]
   a2a.js remove [--project <folder>] [--delete-data] [--yes]
-  a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open [--print] | delete --all [--yes]`;
+  a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open [--print] | delete --all [--yes]
+  a2a.js local-only on | off | status   (no team server: keep nothing for delivery; personal history keeps working)`;
 
 export interface Io {
   readonly env: NodeJS.ProcessEnv;
@@ -100,10 +102,11 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   status: ['--project'],
   label: ['--name', '--branch', '--remove', '--yes'],
   remove: ['--project', '--delete-data', '--yes'],
-  connect: ['--yes'],
+  connect: ['--yes', '--no-autostart'],
   personal: ['--retention-days', '--max-mb', '--all', '--yes', '--print'],
   usage: ['--claude', '--codex', '--yes'],
   notify: [],
+  'local-only': [],
 };
 type Flags = ReadonlyMap<string, string>;
 
@@ -233,8 +236,10 @@ function agentsHere(io: Io): Provider[] {
  * session of this user), starts the reporter and starts it at sign-in. Codex still needs its one-time trust step.
  */
 async function connectAll(io: Io, root: string, flags: Flags): Promise<number> {
-  if (readCredentials(join(root, REPORTER_DIRECTORY_NAME)).current === undefined && readCredentials(join(root, REPORTER_DIRECTORY_NAME)).next === undefined) {
-    io.say('This computer is not connected to an A2A server yet. In the dashboard open Settings > Connections > Add this computer, and run the command it shows.');
+  const enrolled = readCredentials(join(root, REPORTER_DIRECTORY_NAME)).current !== undefined || readCredentials(join(root, REPORTER_DIRECTORY_NAME)).next !== undefined;
+  // Local-only use (D-066) also connects the agents: their events stay on this computer.
+  if (!enrolled && !isLocalOnly(join(root, REPORTER_DIRECTORY_NAME))) {
+    io.say('This computer is not connected to an A2A server yet. In the dashboard open Settings > Connections > Add this computer, and run the command it shows. Without a server, run "a2a.js local-only on" first.');
     return 1;
   }
   const providers = agentsHere(io);
@@ -243,11 +248,12 @@ async function connectAll(io: Io, root: string, flags: Flags): Promise<number> {
     return 1;
   }
   const target: Target = { kind: 'user' };
-  const script = { file: autostartFile(io.env), text: autostartScript(root) };
+  // `--no-autostart`: the desktop app starts the reporter itself at sign-in (its own setting), so no Startup script.
+  const script = flags.has('--no-autostart') ? { file: undefined, text: '' } : { file: autostartFile(io.env), text: autostartScript(root) };
   for (const provider of providers) changeFor(io, root, provider, 'install', target, false);
   if (!flags.has('--yes')) {
     for (const provider of providers) sayHooks(io, provider, 'install', target, changeFor(io, root, provider, 'install', target, false));
-    io.say(`Would start the reporter, and start it at sign-in${script.file === undefined ? '' : ` (${script.file})`}.`);
+    io.say(script.file === undefined ? 'Would start the reporter.' : `Would start the reporter, and start it at sign-in (${script.file}).`);
     io.say(NOTHING_CHANGED);
     return 0;
   }
@@ -258,7 +264,7 @@ async function connectAll(io: Io, root: string, flags: Flags): Promise<number> {
     writeFileSync(script.file, script.text);
     io.say('The reporter starts at sign-in.');
   }
-  io.say('Done. Settings > Connections in the dashboard shows each agent within a minute.');
+  io.say(enrolled ? 'Done. Settings > Connections in the dashboard shows each agent within a minute.' : 'Done. Events stay on this computer (local-only use).');
   return 0;
 }
 
@@ -285,6 +291,8 @@ async function setup(io: Io, root: string, words: readonly string[], flags: Flag
   const enrolled = await enroll([server, code, ...pass, ...queued, '--root', root], io.env, process.platform, io.ask);
   io.say(enrolled.line.trimEnd());
   if (enrolled.code !== 0) return enrolled.code;
+  // Enrolled with a server: events are kept for delivery again (D-066).
+  if (isLocalOnly(join(root, REPORTER_DIRECTORY_NAME)) && setLocalOnly(join(root, REPORTER_DIRECTORY_NAME), false)) io.say('Local-only use: off (this computer now reports to the server).');
   io.say(`Reporter: ${await startReporterProcess(root, io.env)}`);
   for (const provider of providers) sayHooks(io, provider, 'install', target, changeFor(io, root, provider, 'install', target, true));
   if (script?.file !== undefined) {
@@ -297,11 +305,35 @@ async function setup(io: Io, root: string, words: readonly string[], flags: Flag
   return 0;
 }
 
+/** `local-only` (D-066): for a person without a team server. Refused on an enrolled computer: leave the team first. */
+async function localOnly(io: Io, root: string, words: readonly string[]): Promise<number> {
+  const [action, ...extra] = words;
+  if (extra.length > 0 || !(action === 'on' || action === 'off' || action === 'status')) throw new UsageError(USAGE);
+  const directory = join(root, REPORTER_DIRECTORY_NAME);
+  const enrolled = readCredentials(directory).current !== undefined || readCredentials(directory).next !== undefined;
+  if (action === 'on') {
+    if (enrolled) {
+      io.say('This computer reports to an A2A server; local-only use is for computers without one. Leaving it means "a2a.js remove --delete-data --yes", which also deletes personal history.');
+      return 1;
+    }
+    // The reporter creates its owner-only folder; the flag goes there.
+    if (!existsSync(directory)) io.say(`Reporter: ${await startReporterProcess(root, io.env)}`);
+    if (!setLocalOnly(directory, true)) throw new Error('the setting could not be saved');
+  } else if (action === 'off') {
+    if (!setLocalOnly(directory, false)) throw new Error('the setting could not be saved');
+  }
+  const on = isLocalOnly(directory);
+  io.say(on ? 'Local-only use: on. Events are not kept for a server; nothing is sent.' : `Local-only use: off.${enrolled ? '' : ' Events wait in the queue (up to 10,000) for a server you enroll with later.'}`);
+  return 0;
+}
+
 async function status(io: Io, root: string, project: string | undefined): Promise<number> {
   const answer = await requestStatus({ root });
-  io.say(`Reporter: ${answer.ok ? `running; ${answer.queued} events waiting to be sent` : 'not running (agents are unaffected; nothing is recorded)'}`);
-  io.say(`Server: ${describeEnrollment(root)}`);
-  if (answer.ok) sayDelivery(io, root);
+  const local = isLocalOnly(join(root, REPORTER_DIRECTORY_NAME));
+  io.say(`Reporter: ${answer.ok ? (local ? 'running' : `running; ${answer.queued} events waiting to be sent`) : 'not running (agents are unaffected; nothing is recorded)'}`);
+  if (local) io.say('Server: none. Local-only use: on. Nothing is kept for or sent to a server; personal history and notifications work on this computer.');
+  else io.say(`Server: ${describeEnrollment(root)}`);
+  if (answer.ok && !local) sayDelivery(io, root);
   const file = autostartFile(io.env);
   io.say(`Start at sign-in: ${file !== undefined && existsSync(file) ? 'on' : 'off'}`);
   for (const provider of ['claude-code', 'codex'] as const) {
@@ -741,6 +773,7 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
     if (command === 'personal') return await personal(io, root, words, flags);
     if (command === 'usage') return usage(io, words, flags);
     if (command === 'notify') return await notify(io, root, words);
+    if (command === 'local-only') return await localOnly(io, root, words);
     if (command === 'connect') {
       if (words.length > 0) throw new UsageError(USAGE);
       return await connectAll(io, root, flags);

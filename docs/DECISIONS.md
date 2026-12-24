@@ -678,6 +678,25 @@ Proposed technology choices are never recorded as Accepted.
   untrusted) is dropped. A local process that knows a real session id can still add made-up counts to it, bounded.
 - **Status:** Accepted within the approved acceptance-test scope (fix of a confirmed vulnerability).
 
+## D-066 — Local-only use for people without a team server (2026-12-24)
+- **Context:** without a server the reporter's queue fills at 10,000 events; after that events are refused, and personal
+  history and notifications stop with them. Nobody should have to run a server to use A2A on one computer.
+- **Decision:** a flag file `reporter/local-only.json`, set by `a2a.js local-only on|off|status`. While set, events are
+  validated and used locally but not queued. Enrolling removes the flag; an enrolled computer refuses it.
+- **Alternatives:** a larger queue (only delays it); dropping the oldest events (loses real deliveries on team computers).
+- **Trade-offs:** local-only events cannot be sent to a server joined later. That is also the private choice.
+- **Status:** Implemented; owner review pending.
+
+## D-067 — Windows desktop client with Tauri 2 (2026-12-24)
+- **Context:** non-technical users need an installer, with no Node.js, Docker or terminal.
+- **Decision:** a Tauri 2 shell (tray, status window, history window) that bundles the official Node.js executable and the
+  reporter; a per-user NSIS installer. Uninstalling removes the hooks first and stops if it cannot; personal data is
+  deleted only on request. New dependencies: Tauri, its autostart and single-instance plugins, `serde`, `sha2`.
+- **Alternatives:** Electron (ships its own Chromium to patch); .NET/WinUI (second UI stack; SDK absent). Comparison:
+  `docs/PACKAGING.md`.
+- **Trade-offs:** WebView2 holds about 160 MB once a window has been opened; Node.js security releases become A2A's to ship.
+- **Status:** Implemented; owner review pending. Signing, update hosting and publisher name are undecided.
+
 ## D-064 — Activity analytics without scores (2026-12-24)
 - **Decision:** observed counts and derived durations from the timeline; thresholds are parameters (idle gap,
   "no event" minutes) shown with every result; agent claims are quoted, never scored. No productivity score, completion

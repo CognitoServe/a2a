@@ -1,0 +1,24 @@
+﻿PASS  PATH has no node, npm, git or docker
+PASS  fresh silent install exits 0
+PASS  version 0.1.0 installed
+"clicked"
+   setup took 24 s
+PASS  first-run setup completes
+PASS  first-run setup through the app window starts monitoring
+PASS  hooks added to the test settings
+{"session":"e9c2bfc7-7316-4daf-8e45-8738065ba18f","events":5,"failures":0}
+   Personal history: on (kept 30 days, at most 200 MB) Recording. 1 conversations, 1 turns, 0.1 MB.
+   history.db key.dpapi settings.json viewer.json | {"counters_version":1,"accepted":5,"duplicate":0,"resets":0,"rejected":{"malformed_request":0,"oversized_request":0,"unauthorized":0,"invalid_metadata":0,"unsupported_event":0,"queue_full":0,"write_failed":0,"internal_error":0,"unavailable":0,"timeout":0,"incomplete_request":1,"connection_limit":0}}
+PASS  conversation recorded
+-- upgrade killed halfway
+   state: version=0.1.1 node.exe bytes=0 app=False reporter=0
+PASS  data survives the failed upgrade
+PASS  agent hooks still in place, unchanged by the failure
+PASS  running the installer again exits 0
+PASS  version 0.1.1 installed
+PASS  monitoring resumes
+PASS  conversation still there
+"clicked"
+saved D:\A2A\docs\testing\desktop-v0.1.0\evidence\..\screenshots\A06-agents-connected.png
+PASS  a local-only user can open the team form
+   installer: e7668cd24759eadcce8e6bd991d78ff4a1036cd537b77df525bf796075d070b2

@@ -670,5 +670,12 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   labels, favicon) and BUG-09 (server tests). Verdict: personal use with Claude Code; not production-ready; Codex
   unverified. Dashboard image rebuilt and redeployed after a database backup.
 
+## Consumer packaging, phase 1 (2026-12-24)
+- Windows desktop client and installer (`desktop/`, `docs/PACKAGING.md`, D-066, D-067, EXP-4.51), built locally, unsigned,
+  not published. The full reporter suite last ran just before a message change and an import move: 685 of 686, the failure
+  being a 250 ms Git deadline on a busy disk that passes alone. The affected files then passed (23 of 23), and
+  `device-command` 8 of 8. The rest of the server suite was not re-run; no server source changed.
+- Before distributing: a current Node.js 24 in the bundle, code signing, publisher name, a test on a clean computer.
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

@@ -245,6 +245,21 @@ describe('device command', { skip: !WINDOWS }, () => {
     assert.equal(existsSync(file), false);
   });
 
+  it('leaves local-only use when it joins a server, and refuses local-only use while enrolled (D-066)', { timeout: 120_000 }, async () => {
+    const flag = join(root, 'reporter', 'local-only.json');
+    assert.match((await a2a('local-only', 'on')).text, /Local-only use: on/);
+    assert.equal(existsSync(flag), true);
+    const joined = await a2a('setup', url, await code(), '--claude', '--codex', '--user', '--ca', tls.certPath, '--keep-queued', '--yes');
+    assert.equal(joined.code, 0, joined.text);
+    assert.match(joined.text, /Local-only use: off/);
+    assert.equal(existsSync(flag), false);
+    const refused = await a2a('local-only', 'on');
+    assert.equal(refused.code, 1);
+    assert.match(refused.text, /reports to an A2A server/);
+    assert.equal(existsSync(flag), false);
+    assert.equal((await a2a('remove', '--delete-data', '--yes')).code, 0);
+  });
+
   it('says when delivery fails because the server is down, and that events wait (D-043)', { timeout: 120_000 }, async () => {
     const done = await a2a('setup', url, await code(), '--codex', '--project', BASE, '--ca', tls.certPath, '--yes');
     assert.equal(done.code, 0, done.text);
