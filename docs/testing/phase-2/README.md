@@ -10,9 +10,11 @@ Home x64, the developer's computer. The app ran under a test identity, beside an
 | Install, upgrade, reinstall, uninstall | 19 of 19 | `evidence/installer-results.txt` |
 | Hosted setup with Caddy, run locally | Works after one fix | `docs/HOSTING.md`, `evidence/hosted-test.yaml` |
 | Dashboard unit tests | 92 of 92 | `npm test` in `dashboard` |
-| Server and reporter suites | See below | `npm test` in each |
+| Server suite | 424 of 424 | `npm test` in `server` |
+| Reporter suite | 683 of 686, then the other 3 alone: 3 of 3 | `npm test` in `reporter`. The three are time limits, missed while the computer was at full load |
 
-Server: 424 of 424. Reporter: see `docs/PROGRESS.md`.
+The release installer `A2A_0.2.0_x64-setup.exe` (`SHA256SUMS.txt`) has the same source and bundled files as the tested build.
+It differs in name, optimisation and compression, and was **not itself installed**: that would replace the owner's A2A.
 
 ## Requested scenarios
 | Scenario | Result |

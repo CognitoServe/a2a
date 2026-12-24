@@ -681,7 +681,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 
 ## Phase 2: accounts, onboarding and teams (2026-12-24)
 - Accounts, workspaces, browser-approved connection, guided setup and hosting plan (D-068 to D-071, EXP-4.52,
-  `docs/HOSTING.md`, `docs/testing/phase-2/`). Database migration 0012. Built and tested locally only.
+  `docs/HOSTING.md`, `docs/testing/phase-2/`). Database migration 0012. Built and tested locally only: server 424 of 424,
+  reporter 686 of 686 (3 of them only when run alone; the computer was at full load), dashboard 92 of 92.
 - **Not applied to the owner's running server or installed app.** Migration 0012 cannot be undone: back up first.
 - Waiting for the owner: hosting, domain, mail provider, Google and GitHub clients, code signing, privacy notice.
 
