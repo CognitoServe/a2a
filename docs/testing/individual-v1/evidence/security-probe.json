@@ -1,0 +1,17 @@
+{
+ "no token": 401,
+ "wrong token": 401,
+ "token in query only": 401,
+ "valid token": 200,
+ "DNS rebinding Host": 421,
+ "POST from foreign Origin": 403,
+ "DELETE without token": 401,
+ "oversized rename body (1 MB)": "error ECONNRESET",
+ "bad session ref": 404,
+ "static CSP header": "yes",
+ "CORS header on API": "none",
+ "usage receiver GET": 403,
+ "usage receiver browser Origin": 403,
+ "usage receiver foreign Host": 403,
+ "usage receiver protobuf": 415
+}

@@ -664,5 +664,11 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   Claude Code's own cost estimate labelled API-equivalent; plan limits unavailable. Telemetry export not yet enabled
   in the person's settings (needs `a2a usage enable --yes`).
 
+## Acceptance test (2026-12-24)
+- Full individual-V1 acceptance test: `docs/testing/individual-v1/` (EXP-4.50, D-065). 122 tests: 113 pass (10 after
+  fixes), 9 blocked, 0 open failures. Fixed BUG-01–07 (usage receiver abuse, failure runs, dashboard layout, charts,
+  labels, favicon) and BUG-09 (server tests). Verdict: personal use with Claude Code; not production-ready; Codex
+  unverified. Dashboard image rebuilt and redeployed after a database backup.
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

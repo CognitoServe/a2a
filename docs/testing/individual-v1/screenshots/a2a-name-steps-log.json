@@ -1,0 +1,57 @@
+{
+ "results": [
+  {
+   "step": "open",
+   "value": 1
+  },
+  {
+   "shot": "T01-before-rename-1366.png",
+   "viewport": "1366x768"
+  },
+  {
+   "step": "item before",
+   "value": "Summarise the synthetic changelog\nEnded\nCodex · 1 turn · 19/12/2026, 9:52:37 am"
+  },
+  {
+   "step": "rename",
+   "value": 200
+  },
+  {
+   "step": "project",
+   "value": 200
+  },
+  {
+   "step": "open",
+   "value": 1
+  },
+  {
+   "shot": "T02-after-rename-project-1366.png",
+   "viewport": "1366x768"
+  },
+  {
+   "step": "item after",
+   "value": "Changelog summary (renamed) ✎\nEnded\nCodex · release-notes · 1 turn · 19/12/2026, 9:52:37 am"
+  },
+  {
+   "step": "reset name",
+   "value": 200
+  },
+  {
+   "step": "reset project",
+   "value": 200
+  },
+  {
+   "step": "item reset",
+   "value": "Summarise the synthetic changelog\nEnded\nCodex · 1 turn · 19/12/2026, 9:52:37 am"
+  },
+  {
+   "step": "open",
+   "value": 1
+  },
+  {
+   "shot": "T03-after-reset-1366.png",
+   "viewport": "1366x768"
+  }
+ ],
+ "console": []
+}

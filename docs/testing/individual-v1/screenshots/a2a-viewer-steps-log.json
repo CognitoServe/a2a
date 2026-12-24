@@ -1,0 +1,352 @@
+{
+ "results": [
+  {
+   "shot": "V01-list-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "open alpha",
+   "value": 5
+  },
+  {
+   "shot": "V02-conversation-markdown-task-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "xss check",
+   "value": "{\"scripts\":0,\"jsLinks\":0,\"imgs\":0,\"onerror\":0,\"code\":3,\"tables\":0,\"scriptTextShown\":true}"
+  },
+  {
+   "step": "scroll to timeline",
+   "value": 1330
+  },
+  {
+   "shot": "V03-conversation-timeline-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "open beta",
+   "value": 5
+  },
+  {
+   "shot": "V04-long-response-failed-turn-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "open gamma",
+   "value": 5
+  },
+  {
+   "step": "pagination",
+   "value": "{\"turnsShown\":30,\"earlierButton\":[\"Load earlier turns\"]}"
+  },
+  {
+   "shot": "V05-paginated-70-turns-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "open delta (working)",
+   "value": 5
+  },
+  {
+   "shot": "V06-working-session-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "search rounding",
+   "value": "Uncaught"
+  },
+  {
+   "step": "search result",
+   "value": "{\"items\":2,\"marks\":3,\"text\":\"1 conversation matchFix the checkout total rounding bug in the demo shop ★EndedClaude Code · demo-shop · 2 turns · 23/12/2026, 9:30:12 amMatched: your prompt, agent message, nameYou wrote · turn 1Fix \"}"
+  },
+  {
+   "shot": "V07-search-highlight-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "jump to turn",
+   "value": true
+  },
+  {
+   "shot": "V08-search-jump-to-turn-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "search none",
+   "value": "Uncaught"
+  },
+  {
+   "shot": "V09-search-empty-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "filters codex",
+   "value": ",claude-code,codex"
+  },
+  {
+   "step": "filter result",
+   "value": "2 conversationsDocs lighthouse section ✎EndedCodex · docs-site · 2 turns · 22/12/2026, 9:29:37 amSummarise the synthetic changelogEndedCodex · 1 turn · 19/12/2026, 11:26:52 am"
+  },
+  {
+   "shot": "V10-filter-provider-codex-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "bookmarked filter",
+   "value": 1
+  },
+  {
+   "step": "bookmark result",
+   "value": "1 conversationFix the checkout total rounding bug in the demo shop ★EndedClaude Code · demo-shop · 2 turns · 23/12/2026, 9:30:12 am"
+  },
+  {
+   "shot": "V11-filter-bookmarked-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "activity",
+   "value": 1
+  },
+  {
+   "shot": "V12-activity-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "activity text",
+   "value": "Activity\nLast 24 hours\nLast 7 days\nLast 30 days\nLast 90 days\n\nFrom events the agents reported (observed) and times measured between them (derived). Time is not work done: an agent can be busy or idle without events, and A2A cannot tell which. Active time counts gaps of at most 5 min between events.\n\nSessions\n5\n76 prompts\nObserved active time\n1.4 h\nderived\nWaiting for you\n24 min\nturn end → your next prompt\nWaiting for approval\n1 min\npermission request → next event\nTool runs\n82\nobserved\nFailures\n4\n3 tool, 1 turn; 1 runs of 3+\nPrompts sent mid-turn\n0\na prompt arrived before the previous turn ended (yours, or a background-task notice)\nOBSERVED ACTIVE TIME PER DAY\n2026-12-18\n2026-12-24\nTOOL ACTIVITY (OBSERVED)\nCategory\tRuns\nedit\t72\ncommand\t5\nread\t3\nsearch\t2\nBY PROJECT\nProject\tSessions\tPrompts\tActive\tFailures\ndemo-shop\t2\t72\t1.3 h\t0\ndocs-site\t2\t3\t5 min\t4\nNo project\t1\t1\t1 min\t0\nSESSIONS\nSession\tAgent\tLength\tActive\tWaiting for you\tApproval wait\tTools\tFailures\tMid-turn prompts\tNote\nCheck the broken link report for the pelican page\tClaude Code\t1 min\t1 min\t0 min\t0 min\t2\t0\t0\t\nSynthetic step 1: rename variable v0 to count0\tClaude Code\t1.3 h\t1.3 h\t23 min\t0 min\t70\t0\t0\t\nFix the checkout total rounding bug in the demo shop\tClaude Code\t4 min\t4 min\t0 min\t1 min\t5\t0\t0\t\nDocs lighthouse section\tCodex\t4 min\t4 min\t0 min\t0 min\t5\t4 (1 runs of 3+)\t0\t\nSummarise the synthetic changelog\tCodex\t1 min\t1 min\t0 min\t0 min\t0\t0\t0\t\n\n\"No event\" appears when the last event is a tool start, permission request or prompt"
+  },
+  {
+   "step": "usage"
+  },
+  {
+   "shot": "V13-usage-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "usage text",
+   "value": "Usage intelligence\n\nToken counts the agents themselves export (OpenTelemetry), kept only on this computer and deleted with their conversations. Input excludes cache reads and writes; Codex input is calculated as its reported input minus cached tokens.\n\nToday\n910.2k\n71 requests\nYesterday\n21.9k\n2 requests\nLast 7 days\n968.8k\n76 requests\nLast 30 days\n968.8k\n76 requests\nDaily average (30 days)\n32.3k\n4 active days\nHighest day\n910.2k\n2026-12-24\nLAST 30 DAYS: WHERE THE TOKENS WENT\nInput 199.5k (21%)\nCache read 684.0k (71%)\nCache write 30.4k (3%)\nOutput 55.0k (6%)\n\nCache read is input served from the prompt cache. Every request reported all numbers.\n\nDAILY (LAST 30 DAYS)\n2026-11-25\n2026-12-24\nWEEKLY (WEEKS STARTING MONDAY)\nweek of 2026-12-14\nweek of 2026-12-21\nBY AGENT\nAgent\tTotal\tInput\tCache read\tCache write\tOutput\tRequests\tAPI-equivalent estimate\nClaude Code\t932.2k\t192.8k\t657.0k\t29.2k\t53.2k\t73\t$2.59\nCodex\t36.7k\t6671\t27.0k\t1200\t1813\t3\tnot reported\n\nCost is Claude Code's own estimate at API list prices for 73 requests. It is not what a Pro, Max or ChatGPT subscription charges you. Codex reports no cost, and A2A has no verified price for its models, so none is shown.\n\nBY MODEL\nAgent\tModel\tTo"
+  },
+  {
+   "step": "notify"
+  },
+  {
+   "shot": "V14-notifications-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "notify text",
+   "value": "Notifications\n\nWindows notifications about your agents. They never show conversation text: only the agent, what happened and the repository label you chose. Clicking one opens this history when it is unlocked in your browser.\n\nSETTINGS\nNotifications on\nWHAT TO NOTIFY\nWaiting for approval (observed)\nFinished its turn, waiting for you (observed)\nTurn failed, or 3 tool failures in a row (observed)\nNo activity for a while (inferred)\nCannot reach the A2A server (inferred after 3 failed tries)\nServer reachable again (observed)\nAGENTS\nClaude Code\nCodex\nTIMING\nSame notification for a session at most every (minutes)\n\"No activity\" after (minutes)\nQuiet hours (kept in the history, not shown), from\nto\nSave\nRECENT NOTIFICATIONS\nWhen\tBasis\tNotification\tResult\n24/12/2026, 11:26:10 am\tobserved\tCodex · docs-site: turn failed\tshown\n24/12/2026, 11:26:10 am\tobserved\tClaude Code · demo-shop: finished its turn\tshown\n24/12/2026, 11:26:10 am\tobserved\tClaude Code · demo-shop: waiting for your approval\tshown"
+  },
+  {
+   "step": "pause",
+   "value": "toggle:Pause recording"
+  },
+  {
+   "shot": "V15-recording-paused-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "status text",
+   "value": "5 conversations, 76 turns, 0.2 MB of 200 MB, kept 30 days | ❚❚ Paused | Resume recording"
+  },
+  {
+   "step": "resume",
+   "value": "Resume recording"
+  },
+  {
+   "step": "hash jump",
+   "value": 1
+  },
+  {
+   "step": "hash jump check",
+   "value": "{\"top\":981,\"turn3\":true}"
+  },
+  {
+   "shot": "V16-link-jump-turn3-1920.png",
+   "viewport": "1920x1080"
+  },
+  {
+   "step": "console overflow 1920",
+   "value": "no overflow"
+  },
+  {
+   "step": "overflow list 1366",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V20-list-1366.png",
+   "viewport": "1366x768"
+  },
+  {
+   "step": "open alpha 1366",
+   "value": 5
+  },
+  {
+   "step": "overflow convo 1366",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V21-conversation-1366.png",
+   "viewport": "1366x768"
+  },
+  {
+   "step": "activity 1366"
+  },
+  {
+   "step": "overflow activity 1366",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V22-activity-1366.png",
+   "viewport": "1366x768"
+  },
+  {
+   "step": "usage 1366"
+  },
+  {
+   "step": "overflow usage 1366",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V23-usage-1366.png",
+   "viewport": "1366x768"
+  },
+  {
+   "step": "overflow list 768",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V20-list-768.png",
+   "viewport": "768x1024"
+  },
+  {
+   "step": "open alpha 768",
+   "value": 5
+  },
+  {
+   "step": "overflow convo 768",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V21-conversation-768.png",
+   "viewport": "768x1024"
+  },
+  {
+   "step": "activity 768"
+  },
+  {
+   "step": "overflow activity 768",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V22-activity-768.png",
+   "viewport": "768x1024"
+  },
+  {
+   "step": "usage 768"
+  },
+  {
+   "step": "overflow usage 768",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V23-usage-768.png",
+   "viewport": "768x1024"
+  },
+  {
+   "step": "overflow list 390",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V20-list-390.png",
+   "viewport": "390x844"
+  },
+  {
+   "step": "open alpha 390",
+   "value": 5
+  },
+  {
+   "step": "overflow convo 390",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V21-conversation-390.png",
+   "viewport": "390x844"
+  },
+  {
+   "step": "activity 390"
+  },
+  {
+   "step": "overflow activity 390",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V22-activity-390.png",
+   "viewport": "390x844"
+  },
+  {
+   "step": "usage 390"
+  },
+  {
+   "step": "overflow usage 390",
+   "value": "no overflow"
+  },
+  {
+   "shot": "V23-usage-390.png",
+   "viewport": "390x844"
+  },
+  {
+   "step": "forget token",
+   "value": 1
+  },
+  {
+   "shot": "V30-locked-no-token-1366.png",
+   "viewport": "1366x768"
+  },
+  {
+   "step": "locked text",
+   "value": "A2A Personal history\nActivity\nUsage\nNotifications\nOnly on this computer. Your exact prompts, each turn's final agent message and the activity A2A observed; encrypted at rest, never sent to the A2A server or your team.\nPersonal history is locked\n\nOnly the person signed in to this computer can open it. In the A2A folder, run:\n\nnode reporter/dist/src/a2a.js personal open\n\nThe link changes every time "
+  },
+  {
+   "shot": "V31-wrong-token-1366.png",
+   "viewport": "1366x768"
+  },
+  {
+   "step": "wrong token text",
+   "value": "A2A Personal history\nActivity\nUsage\nNotifications\nOnly on this computer. Your exact prompts, each turn's final agent message and the activity A2A observed; encrypted at rest, never sent to the A2A server or your team.\nPersonal history is locked\n\nOnly the person signed in to this computer can open it. In the A2A folder, run:\n\nnode reporter/dist/src/a2a.js personal open\n\nThe link changes every time "
+  }
+ ],
+ "console": [
+  {
+   "kind": "log.error",
+   "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+   "url": "http://127.0.0.1:8896/api/conversations?limit=500"
+  },
+  {
+   "kind": "log.error",
+   "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+   "url": "http://127.0.0.1:8896/api/status"
+  },
+  {
+   "kind": "log.error",
+   "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+   "url": "http://127.0.0.1:8896/api/conversations?limit=100&offset=0"
+  },
+  {
+   "kind": "log.error",
+   "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+   "url": "http://127.0.0.1:8896/api/conversations?limit=500"
+  },
+  {
+   "kind": "log.error",
+   "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+   "url": "http://127.0.0.1:8896/api/status"
+  },
+  {
+   "kind": "log.error",
+   "text": "Failed to load resource: the server responded with a status of 401 (Unauthorized)",
+   "url": "http://127.0.0.1:8896/api/conversations?limit=100&offset=0"
+  }
+ ]
+}

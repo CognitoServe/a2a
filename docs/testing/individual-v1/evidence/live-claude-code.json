@@ -1,0 +1,230 @@
+{
+ "ZEBRAQUILL7": {
+  "matches": 1,
+  "ref": "f7d43e8b",
+  "provider": "claude-code",
+  "title": "Reply with exactly the single word ZEBRAQUILL7 and nothing else",
+  "turns": [
+   {
+    "seq": 1,
+    "prompt": "Reply with exactly the single word ZEBRAQUILL7 and nothing else.",
+    "prompt_at": "2026-12-24T04:26:49.461Z",
+    "response": "ZEBRAQUILL7",
+    "response_at": "2026-12-24T04:26:52.348Z",
+    "status": "final"
+   },
+   {
+    "seq": 2,
+    "prompt": "Second turn: reply with exactly the single word MARMOTRESUME5 and nothing else.",
+    "prompt_at": "2026-12-24T04:27:21.150Z",
+    "response": "MARMOTRESUME5",
+    "response_at": "2026-12-24T04:27:23.232Z",
+    "status": "final"
+   }
+  ],
+  "timeline": [
+   "session_start",
+   "prompt_submit",
+   "agent_stop",
+   "session_end",
+   "session_start",
+   "prompt_submit",
+   "agent_stop",
+   "session_end"
+  ],
+  "ordered": true,
+  "ended": true,
+  "state": "ended",
+  "summary_keys": [
+   "state",
+   "reason",
+   "attention",
+   "objective",
+   "latest_instruction",
+   "instruction_changed",
+   "observed",
+   "reported",
+   "problems",
+   "last_activity",
+   "tokens",
+   "started_at",
+   "last_at",
+   "duration_ms",
+   "turns"
+  ],
+  "reported": [
+   {
+    "seq": 1,
+    "text": "ZEBRAQUILL7"
+   },
+   {
+    "seq": 2,
+    "text": "MARMOTRESUME5"
+   }
+  ]
+ },
+ "PELICANHOP3": {
+  "matches": 1,
+  "ref": "cf52e135",
+  "provider": "claude-code",
+  "title": "Use the Bash tool to run: echo PELICANHOP3",
+  "turns": [
+   {
+    "seq": 1,
+    "prompt": "Use the Bash tool to run: echo PELICANHOP3 . Then reply with a short markdown answer: a heading '## Result', one bullet, and a fenced code block containing the command you ran.",
+    "prompt_at": "2026-12-24T04:27:03.623Z",
+    "response": "## Result\n\n- Successfully executed the echo command\n\n```bash\necho PELICANHOP3\n```",
+    "response_at": "2026-12-24T04:27:10.637Z",
+    "status": "final"
+   }
+  ],
+  "timeline": [
+   "session_start",
+   "prompt_submit",
+   "tool_use_start:command",
+   "tool_use_end:command",
+   "agent_stop",
+   "session_end"
+  ],
+  "ordered": true,
+  "ended": true,
+  "state": "ended",
+  "summary_keys": [
+   "state",
+   "reason",
+   "attention",
+   "objective",
+   "latest_instruction",
+   "instruction_changed",
+   "observed",
+   "reported",
+   "problems",
+   "last_activity",
+   "tokens",
+   "started_at",
+   "last_at",
+   "duration_ms",
+   "turns"
+  ],
+  "reported": [
+   {
+    "seq": 1,
+    "text": "Result Successfully executed the echo command"
+   }
+  ]
+ },
+ "QUOKKAFAIL9": {
+  "matches": 1,
+  "ref": "699d2d04",
+  "provider": "claude-code",
+  "title": "Use the Bash tool to run exactly: ls a2a-missing-dir-QUOKKAFAIL9",
+  "turns": [
+   {
+    "seq": 1,
+    "prompt": "Use the Bash tool to run exactly: ls a2a-missing-dir-QUOKKAFAIL9 . It will fail; then reply with one sentence saying it failed.",
+    "prompt_at": "2026-12-24T04:27:03.650Z",
+    "response": "The command failed with exit code 2 because the directory `a2a-missing-dir-QUOKKAFAIL9` does not exist.",
+    "response_at": "2026-12-24T04:27:11.013Z",
+    "status": "final"
+   }
+  ],
+  "timeline": [
+   "session_start",
+   "prompt_submit",
+   "tool_use_start:command",
+   "tool_use_failure:command",
+   "agent_stop",
+   "session_end"
+  ],
+  "ordered": true,
+  "ended": true,
+  "state": "ended",
+  "summary_keys": [
+   "state",
+   "reason",
+   "attention",
+   "objective",
+   "latest_instruction",
+   "instruction_changed",
+   "observed",
+   "reported",
+   "problems",
+   "last_activity",
+   "tokens",
+   "started_at",
+   "last_at",
+   "duration_ms",
+   "turns"
+  ],
+  "reported": [
+   {
+    "seq": 1,
+    "text": "The command failed with exit code 2 because the directory a2a-missing-dir-QUOKKAFAIL9 does not exist."
+   }
+  ]
+ },
+ "MARMOTRESUME5": {
+  "matches": 1,
+  "ref": "f7d43e8b",
+  "provider": "claude-code",
+  "title": "Reply with exactly the single word ZEBRAQUILL7 and nothing else",
+  "turns": [
+   {
+    "seq": 1,
+    "prompt": "Reply with exactly the single word ZEBRAQUILL7 and nothing else.",
+    "prompt_at": "2026-12-24T04:26:49.461Z",
+    "response": "ZEBRAQUILL7",
+    "response_at": "2026-12-24T04:26:52.348Z",
+    "status": "final"
+   },
+   {
+    "seq": 2,
+    "prompt": "Second turn: reply with exactly the single word MARMOTRESUME5 and nothing else.",
+    "prompt_at": "2026-12-24T04:27:21.150Z",
+    "response": "MARMOTRESUME5",
+    "response_at": "2026-12-24T04:27:23.232Z",
+    "status": "final"
+   }
+  ],
+  "timeline": [
+   "session_start",
+   "prompt_submit",
+   "agent_stop",
+   "session_end",
+   "session_start",
+   "prompt_submit",
+   "agent_stop",
+   "session_end"
+  ],
+  "ordered": true,
+  "ended": true,
+  "state": "ended",
+  "summary_keys": [
+   "state",
+   "reason",
+   "attention",
+   "objective",
+   "latest_instruction",
+   "instruction_changed",
+   "observed",
+   "reported",
+   "problems",
+   "last_activity",
+   "tokens",
+   "started_at",
+   "last_at",
+   "duration_ms",
+   "turns"
+  ],
+  "reported": [
+   {
+    "seq": 1,
+    "text": "ZEBRAQUILL7"
+   },
+   {
+    "seq": 2,
+    "text": "MARMOTRESUME5"
+   }
+  ]
+ }
+}

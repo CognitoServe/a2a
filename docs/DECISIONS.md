@@ -668,6 +668,16 @@ Proposed technology choices are never recorded as Accepted.
   have made upgrades of large databases fail.
 - **Status:** Implemented (EXP-4.19), awaiting review.
 
+## D-065 — Usage only for conversations the hooks recorded (2026-12-24)
+- **Context:** Acceptance test BUG-01: the unauthenticated 127.0.0.1 usage receiver let any local process (including
+  other Windows users) create conversations and, with future dates, push real history out through the size cap.
+- **Decision:** Store a usage record only for an existing conversation of the same provider; refuse timestamps more than
+  10 minutes ahead; at most 20,000 usage rows per conversation. No exporter authentication yet: it would change the
+  agents' telemetry settings, which needs the owner's approval, and usage export is not enabled.
+- **Consequence:** usage that arrives for a session the hooks never saw (for example Codex sessions while its hooks are
+  untrusted) is dropped. A local process that knows a real session id can still add made-up counts to it, bounded.
+- **Status:** Accepted within the approved acceptance-test scope (fix of a confirmed vulnerability).
+
 ## D-064 — Activity analytics without scores (2026-12-24)
 - **Decision:** observed counts and derived durations from the timeline; thresholds are parameters (idle gap,
   "no event" minutes) shown with every result; agent claims are quoted, never scored. No productivity score, completion

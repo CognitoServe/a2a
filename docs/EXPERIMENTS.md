@@ -1991,3 +1991,16 @@ Reporter restarted on the final build; synthetic prompts from a scratch folder; 
 - **Observed side effect:** `a2a status` reports 121 events lost in 7 days "because the reporter was not running",
   latest 01:30 local: the reporter restarts tonight (to load new builds) dropped hook events from live sessions.
   Agents were not affected (hooks fail open), but those sessions may show gaps.
+
+## EXP-4.50 — Individual V1 acceptance test (2026-12-24)
+Full record: `docs/testing/individual-v1/` (report, matrix, bugs, readiness, sanitized screenshots, scripts).
+- 122 acceptance tests: 103 pass, 10 failed and were fixed in the run (BUG-01–07), 9 blocked (owner actions or not
+  re-measured), 0 open failures. Live: Claude Code 2.1.168 (5 synthetic prompts, concurrency, resume, tool failure,
+  pause, restart, deletion). Codex 0.179.0 answered but sent no hook event: blocked.
+- BUG-01 (usage receiver abuse): 80,000 fabricated records created 49 conversations and evicted the real one before the
+  fix; none after (D-065).
+- Privacy: 6 test words, 0 matches in the server `pg_dump`, server and database logs, the reporter folder outside
+  `personal/` and the encrypted `history.db`.
+- Server suite, full parallel run: failures that changed run to run (timeouts, `storage_unavailable`) with 2.4 GB of
+  16 GB RAM free; two were real test defects (BUG-09: stale migration list, wrong pool in the migration test, a 413
+  vs reset race). Final run one file at a time: see `TEST_REPORT.md` §14.
