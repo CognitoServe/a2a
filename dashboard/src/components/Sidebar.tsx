@@ -44,7 +44,7 @@ export function Sidebar({
   const inContact = reporters?.filter((d) => d.last_seen_at !== null && time - Date.parse(d.last_seen_at) < CONTACT_MS).length;
   const newest = reporters?.map((d) => d.last_seen_at).filter((t): t is string => t !== null).sort().at(-1);
   return (
-    <aside className="flex w-60 shrink-0 flex-col border-r border-zinc-800 bg-zinc-950/80 backdrop-blur">
+    <aside className="flex max-h-[38vh] w-full shrink-0 flex-col overflow-y-auto border-b border-zinc-800 bg-zinc-950/80 backdrop-blur md:max-h-none md:w-60 md:border-r md:border-b-0">
       <div className="px-5 pt-5 pb-4">
         <div className="flex items-center gap-2">
           <span aria-hidden="true" className="inline-block size-2.5 rounded-sm bg-cyan-300 shadow-[0_0_12px_2px_rgb(103_232_249/0.45)]" />

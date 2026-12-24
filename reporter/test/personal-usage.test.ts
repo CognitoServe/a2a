@@ -122,6 +122,9 @@ describe('parsing the agents\' telemetry', () => {
 });
 
 const ref = (c: string) => c.repeat(64);
+/** Usage is only kept for a conversation the hooks recorded (SEC-USAGE): this stands in for its session_start. */
+const seen = (st: PersonalStore, sessionRef: string, at = new Date().toISOString(), provider: 'claude-code' | 'codex' = 'claude-code') =>
+  st.addEvent({ provider, sessionRef, at, type: 'session_start' });
 const usage = (over: Partial<Parameters<PersonalStore['addUsage']>[0]> = {}): Parameters<PersonalStore['addUsage']>[0] => ({
   provider: 'claude-code',
   sessionRef: ref('a'),
@@ -157,6 +160,8 @@ describe('usage accounting', () => {
       usage({ requestKey: 'cc:3', at: yesterday, output: null }),
       usage({ requestKey: 'cx:1', provider: 'codex', sessionRef: ref('b'), model: 'gpt-6-luna', input: 4103, inputCalculated: true, cacheRead: 11520, cacheWrite: 0, output: 7, reasoning: 2, costUsd: null }),
     ];
+    seen(st, ref('a'), yesterday);
+    seen(st, ref('b'), now.toISOString(), 'codex');
     for (const r of rows) assert.equal(st.addUsage(r), 'stored');
     assert.equal(st.addUsage(rows[0] as Parameters<PersonalStore['addUsage']>[0]), 'duplicate');
     st.setProject(ref('b'), 'Payments');
@@ -198,12 +203,31 @@ describe('usage accounting', () => {
     assert.equal(summary.tokens?.requests, 3);
     assert.equal(st.deleteConversation(ref('c')), true);
     assert.equal(st.usageReport().providers.length, 0);
-    st.addUsage(usage({ sessionRef: ref('d'), at: new Date(Date.now() - 3 * 86_400_000).toISOString(), requestKey: 'cc:old' }));
+    const old = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    seen(st, ref('d'), old);
+    assert.equal(st.addUsage(usage({ sessionRef: ref('d'), at: old, requestKey: 'cc:old' })), 'stored');
     st.purge();
     assert.equal(st.usageStamp(), '0:0');
-    st.addUsage(usage({ sessionRef: ref('e'), requestKey: 'cc:e' }));
+    seen(st, ref('e'));
+    assert.equal(st.addUsage(usage({ sessionRef: ref('e'), requestKey: 'cc:e' })), 'stored');
     st.deleteAll();
     assert.equal(st.usageReport().sessions.length, 0);
+  });
+});
+
+describe('usage abuse (SEC-USAGE)', () => {
+  it('refuses usage for unknown conversations, future dates and past the per-conversation cap', async () => {
+    const st = await store('abuse.db');
+    // An unknown session: no conversation is created, so fabricated exports cannot fill or reorder the history.
+    assert.equal(st.addUsage(usage({ sessionRef: ref('f') })), 'refused');
+    assert.equal(st.stats().conversations, 0);
+    seen(st, ref('f'));
+    // The wrong provider for a known session is refused too.
+    assert.equal(st.addUsage(usage({ sessionRef: ref('f'), provider: 'codex', requestKey: 'cx:wrong' })), 'refused');
+    // A date beyond the clock allowance would outlive retention and survive the size cap: refused.
+    assert.equal(st.addUsage(usage({ sessionRef: ref('f'), at: '2099-01-01T00:00:00.000Z' })), 'refused');
+    assert.equal(st.addUsage(usage({ sessionRef: ref('f'), at: new Date(Date.now() + 60_000).toISOString() })), 'stored', 'small clock differences are fine');
+    assert.equal(st.usageReport().providers[0]?.requests, 1);
   });
 });
 

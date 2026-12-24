@@ -117,6 +117,14 @@ describe('no event for a long time', () => {
 });
 
 describe('rendering', () => {
+  it('has no fixed minimum width, and stacks navigation above the content on narrow screens (BUG-07)', () => {
+    const { container } = renderApp();
+    const root = container.firstElementChild as HTMLElement;
+    expect(root.className).not.toMatch(/min-w-\[/);
+    expect(root.className).toContain('flex-col');
+    expect(root.className).toContain('md:flex-row');
+  });
+
   it('shows the sidebar, the overview counters and every session card in API order', async () => {
     renderApp();
     expect(screen.getByRole('navigation', { name: 'Main' })).toHaveProperty('textContent', 'OverviewLive agentsActivity historyPersonal historyDevices and connectionsSettings');

@@ -94,8 +94,9 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
     </li>
   );
 
+  // Below 768 px the navigation sits above the content instead of beside it (BUG-07: a fixed 960 px minimum cut the page off).
   return (
-    <div className="flex h-screen min-w-[960px] overflow-hidden">
+    <div className="flex h-screen flex-col overflow-hidden md:flex-row">
       <Sidebar sessions={sessions} devices={devices} view={view} onView={(v) => { setView(v); }} attention={loaded?.filter((s) => s.status === 'needs_approval' || s.status === 'failed').length ?? 0} now={time} />
       <main id="sessions" className="flex min-w-0 flex-1 flex-col">
         <header className="flex items-center justify-between gap-4 border-b border-zinc-800 px-6 py-3">
@@ -105,8 +106,8 @@ export function App({ api, now = Date.now, tickMs = 1000, refreshMs = REFRESH_MS
           </div>
           {user}
         </header>
-        <div className="flex min-h-0 flex-1">
-          <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5">
+        <div className="relative flex min-h-0 flex-1">
+          <div className="flex min-w-0 flex-1 flex-col gap-4 overflow-y-auto px-4 py-5 md:px-6">
             {view === 'overview' && <OverviewView sessions={sessions} devices={devices} now={time} selected={selected} onSelect={setSelected} />}
             {view === 'live' && (
               <>

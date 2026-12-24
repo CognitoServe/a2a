@@ -83,6 +83,16 @@ describe('notifications', () => {
     assert.equal(h.shown.filter((x) => x.includes('no activity')).length, 1, 'a finished turn is not a stall');
   });
 
+  it('reports 3 tool failures in a row when a tool start comes before each, as real hooks send them (BUG-05)', async () => {
+    const h = harness();
+    for (let n = 0; n < 3; n += 1) {
+      h.notifier.event({ provider: 'claude-code', sessionRef: REF, type: 'tool_use_start' });
+      h.notifier.event({ provider: 'claude-code', sessionRef: REF, type: 'tool_use_failure' });
+    }
+    await h.flush();
+    assert.equal(h.shown.filter((x) => x.includes('repeated tool failures')).length, 1);
+  });
+
   it('report repeated tool failures, server loss and return, and keep quiet hours in the history only', async () => {
     const h = harness({ quiet: { from: '09:00', to: '11:00' } });
     for (let n = 0; n < 4; n += 1) h.notifier.event({ provider: 'claude-code', sessionRef: REF, type: 'tool_use_failure' });

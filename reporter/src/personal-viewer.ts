@@ -124,6 +124,12 @@ export async function startViewer(
       response.end(asset.body);
       return;
     }
+    // Browsers ask for an icon on every load; there is none, and a 404 is a console error each time (BUG-04).
+    if (request.method === 'GET' && url.pathname === '/favicon.ico') {
+      response.writeHead(204, SECURITY_HEADERS);
+      response.end();
+      return;
+    }
     if (!url.pathname.startsWith('/api/')) return send(response, 404, { error: 'not_found' });
     const presented = Buffer.from(request.headers.authorization ?? '');
     if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return send(response, 401, { error: 'unauthorized' });

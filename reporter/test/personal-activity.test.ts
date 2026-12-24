@@ -47,6 +47,13 @@ describe('activity analytics', () => {
     assert.equal(s.no_activity_for_ms, null, 'ended sessions are never "quiet"');
   });
 
+  it('counts a run of 3 failures with a tool start before each, as real hooks send them (BUG-05)', () => {
+    const real = { ...input, events: [e(0, 'prompt_submit'), e(1, 'tool_use_start', 'command'), e(2, 'tool_use_failure', 'command'), e(3, 'tool_use_start', 'command'), e(4, 'permission_request', 'command'), e(5, 'tool_use_failure', 'command'), e(6, 'tool_use_start', 'command'), e(7, 'tool_use_failure', 'command'), e(8, 'agent_stop')] };
+    assert.equal(analyzeSession(real, 5 * MIN, T0 + 60 * MIN, 15 * MIN)?.repeated_failure_runs, 1);
+    const broken = { ...input, events: [e(0, 'tool_use_start'), e(1, 'tool_use_failure'), e(2, 'tool_use_start'), e(3, 'tool_use_end'), e(4, 'tool_use_start'), e(5, 'tool_use_failure'), e(6, 'tool_use_start'), e(7, 'tool_use_failure')] };
+    assert.equal(analyzeSession(broken, 5 * MIN, T0 + 60 * MIN, 15 * MIN)?.repeated_failure_runs, 0, 'a success in between ends the run');
+  });
+
   it('flags "no event" only after a start, permission request or prompt older than the threshold', () => {
     const running = { ...input, events: [e(0, 'prompt_submit'), e(1, 'tool_use_start', 'command')] };
     assert.equal(analyzeSession(running, 5 * MIN, T0 + 10 * MIN, 15 * MIN)?.no_activity_for_ms, null);
@@ -65,6 +72,10 @@ describe('activity analytics', () => {
     assert.deepEqual(r.totals.tools, { read: 2, command: 1, edit: 1 });
     assert.equal(r.daily.reduce((a, d) => a + d.events, 0), events.length + 3);
     assert.equal(r.daily.reduce((a, d) => a + d.active_ms, 0), r.totals.active_ms);
+    // BUG-06: all 7 days are there, quiet ones as zero, in date order, so the chart's spacing is time.
+    assert.equal(r.daily.length, 7);
+    assert.ok(r.daily.some((d) => d.events === 0));
+    assert.deepEqual(r.daily.map((d) => d.day), [...r.daily.map((d) => d.day)].sort());
     assert.deepEqual(r.projects.map((p) => [p.project, p.sessions]), [['P', 1], [null, 1]]);
     assert.equal(r.sessions[0]?.session_ref, 'b'.repeat(64), 'newest first');
   });

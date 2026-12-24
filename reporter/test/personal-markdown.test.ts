@@ -39,6 +39,10 @@ describe('personal history Markdown', () => {
     const js = VIEWER_ASSETS['/app.js']?.body ?? '';
     assert.doesNotThrow(() => new Script(js));
     assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(js));
+    // BUG-02: the list shows the state badge once, not the badge and the same words again.
+    assert.ok(!js.includes("st.append(el('span', 'attn'"));
+    // BUG-03: charts are drawn as wide as their panel, not at a fixed 640 units that leave wide screens half empty.
+    assert.ok(!/const w = 640/.test(js) && js.includes('chartWidth()'));
   });
 
   it('the viewer uses its fixed port when free and another free port when it is taken', async () => {
@@ -52,6 +56,10 @@ describe('personal history Markdown', () => {
     blocker.close();
     const free = await startViewer(() => undefined, 'f'.repeat(64), () => ({}), () => false, taken);
     assert.equal(new URL(free?.link ?? '').port, String(taken));
+    // BUG-04: the browser's icon request gets an empty answer, not a 404 console error.
+    const icon = await fetch(new URL('/favicon.ico', free?.link ?? ''));
+    assert.equal(icon.status, 204);
+    assert.equal((await fetch(new URL('/nothing', free?.link ?? ''))).status, 404);
     await free?.close();
   });
 });

@@ -192,7 +192,7 @@ const JS = `'use strict';
   let selected = null; let shown = 0;
   function item(c) {
     const li = el('li'); li.tabIndex = 0; li.setAttribute('aria-selected', String(c.session_ref === selected)); li.dataset.ref = c.session_ref;
-    const st = el('div', 'small'); if (c.state) { st.append(el('span', 'st ' + c.state.state, STATE[c.state.state])); if (c.state.attention) st.append(el('span', 'attn', c.state.attention)); }
+    const st = el('div', 'small'); if (c.state) st.append(el('span', 'st ' + c.state.state, STATE[c.state.state])); // The badge says it; the reason is in the conversation (BUG-02).
     li.append(el('div', 't', (c.title || (c.turns ? 'Untitled: no prompt recorded' : 'Activity only, no prompt recorded')) + (c.custom_title ? ' ✎' : '') + (c.bookmarked ? ' ★' : '')), st, el('div', 'muted small', NAME[c.provider] + (c.project ? ' · ' + c.project : '') + ' · ' + c.turns + (c.turns === 1 ? ' turn · ' : ' turns · ') + when(c.last_at)));
     li.onclick = () => open(c.session_ref).catch(fail); li.onkeydown = (e) => { if (e.key === 'Enter') open(c.session_ref).catch(fail); };
     return li;
@@ -402,8 +402,10 @@ const JS = `'use strict';
     }
     box.append(bar, legend); return box;
   }
+  // The drawing is as wide as the panel, so wide screens are filled instead of a small centred chart (BUG-03).
+  const chartWidth = () => Math.max(320, Math.min(1800, ($('detail').clientWidth || 680) - 70));
   function bars(rows, keyName, labelOf) {
-    const max = Math.max(1, ...rows.map((r) => r.total)); const w = 640, h = 140, gap = 2; const bw = rows.length ? (w / rows.length) - gap : 0;
+    const max = Math.max(1, ...rows.map((r) => r.total)); const w = chartWidth(), h = 140, gap = 2; const bw = rows.length ? (w / rows.length) - gap : 0;
     const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': 'Tokens per ' + keyName });
     rows.forEach((r, i) => {
       let y = h;
@@ -499,7 +501,7 @@ const JS = `'use strict';
   // ---------- activity (D-064)
   const dur = (msv) => { const m = Math.round(msv / 60000); return m < 60 ? m + ' min' : (m / 60).toFixed(1) + ' h'; };
   function simpleBars(rows, valueOf, labelOf, tipOf) {
-    const max = Math.max(1, ...rows.map(valueOf)); const w = 640, h = 120, gap = 3; const bw = rows.length ? (w / rows.length) - gap : 0;
+    const max = Math.max(1, ...rows.map(valueOf)); const w = chartWidth(), h = 120, gap = 3; const bw = rows.length ? (w / rows.length) - gap : 0;
     const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': 'Observed active time per day' });
     rows.forEach((r, i) => { const bh = (valueOf(r) / max) * h; const rect = svgEl('rect', { x: i * (bw + gap), y: h - bh, width: Math.max(1, bw), height: Math.max(0, bh), rx: 2 }); rect.style.fill = 'var(--cyan)'; const t = svgEl('title', {}); t.textContent = tipOf(r); rect.append(t); svg.append(rect); });
     if (rows.length) for (const [i, anchor] of [[0, 'start'], [rows.length - 1, 'end']]) { const t = svgEl('text', { x: anchor === 'start' ? 0 : w, y: h + 14, 'text-anchor': anchor, class: 'axis' }); t.textContent = labelOf(rows[i]); svg.append(t); }
@@ -517,7 +519,7 @@ const JS = `'use strict';
     if (!a.sessions.length) { box.append(el('div', 'task', 'No activity recorded in this period.')); return; }
     const t = a.totals; const cards = el('div', 'cards');
     const failures = t.tool_failures + t.turn_failures;
-    for (const [label, value, sub] of [['Sessions', String(t.sessions), t.turns + ' prompts'], ['Observed active time', dur(t.active_ms), 'derived'], ['Waiting for you', dur(t.waiting_for_you_ms), 'turn end → your next prompt'], ['Waiting for approval', dur(t.waiting_for_approval_ms), 'permission request → next event'], ['Tool runs', String(Object.values(t.tools).reduce((x, y) => x + y, 0)), 'observed'], ['Failures', String(failures), t.tool_failures + ' tool, ' + t.turn_failures + ' turn; ' + t.repeated_failure_runs + ' runs of 3+'], ['Prompts sent mid-turn', String(t.unfinished_turns), 'a prompt arrived before the previous turn ended (yours, or a background-task notice)']]) {
+    for (const [label, value, sub] of [['Sessions', String(t.sessions), t.turns + ' prompts'], ['Observed active time', dur(t.active_ms), 'derived'], ['Waiting for you', dur(t.waiting_for_you_ms), 'turn end → your next prompt'], ['Waiting for approval', dur(t.waiting_for_approval_ms), 'permission request → next event'], ['Tool runs', String(Object.values(t.tools).reduce((x, y) => x + y, 0)), 'observed'], ['Failures', String(failures), t.tool_failures + ' tool, ' + t.turn_failures + ' turn; ' + t.repeated_failure_runs + (t.repeated_failure_runs === 1 ? ' run' : ' runs') + ' of 3+'], ['Prompts sent mid-turn', String(t.unfinished_turns), 'a prompt arrived before the previous turn ended (yours, or a background-task notice)']]) {
       const c = el('div', 'card'); c.append(el('div', 'muted small', label), el('div', 'big', value), el('div', 'muted small', sub)); cards.append(c);
     }
     box.append(cards);
@@ -526,7 +528,7 @@ const JS = `'use strict';
     sec('Tool activity (observed)', table(['Category', 'Runs'], Object.entries(t.tools).sort((x, y) => y[1] - x[1]).map(([k, n]) => ({ cells: [k, String(n)] }))));
     sec('By project', table(['Project', 'Sessions', 'Prompts', 'Active', 'Failures'], a.projects.map((p) => ({ cells: [p.project || 'No project', String(p.sessions), String(p.turns), dur(p.active_ms), String(p.tool_failures)] }))));
     const quietNote = (s) => s.no_activity_for_ms ? 'No event for ' + dur(s.no_activity_for_ms) + ' (inferred; it may be running a long command)' : '';
-    sec('Sessions', table(['Session', 'Agent', 'Length', 'Active', 'Waiting for you', 'Approval wait', 'Tools', 'Failures', 'Mid-turn prompts', 'Note'], a.sessions.map((s) => ({ cells: [s.title || 'Untitled', NAME[s.provider], dur(s.duration_ms), dur(s.active_ms), dur(s.waiting_for_you_ms), dur(s.waiting_for_approval_ms), String(Object.values(s.tools).reduce((x, y) => x + y, 0)), String(s.tool_failures + s.turn_failures) + (s.repeated_failure_runs ? ' (' + s.repeated_failure_runs + ' runs of 3+)' : ''), String(s.unfinished_turns), quietNote(s)], onclick: () => { location.hash = 'session=' + s.session_ref; } }))),
+    sec('Sessions', table(['Session', 'Agent', 'Length', 'Active', 'Waiting for you', 'Approval wait', 'Tools', 'Failures', 'Mid-turn prompts', 'Note'], a.sessions.map((s) => ({ cells: [s.title || 'Untitled', NAME[s.provider], dur(s.duration_ms), dur(s.active_ms), dur(s.waiting_for_you_ms), dur(s.waiting_for_approval_ms), String(Object.values(s.tools).reduce((x, y) => x + y, 0)), String(s.tool_failures + s.turn_failures) + (s.repeated_failure_runs ? ' (' + s.repeated_failure_runs + (s.repeated_failure_runs === 1 ? ' run' : ' runs') + ' of 3+)' : ''), String(s.unfinished_turns), quietNote(s)], onclick: () => { location.hash = 'session=' + s.session_ref; } }))),
       el('p', 'muted small', '"No event" appears when the last event is a tool start, permission request or prompt older than ' + a.quiet_minutes + ' min.'));
     if (a.agent_reports.length) {
       const list = el('div');

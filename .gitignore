@@ -18,3 +18,6 @@ deploy/tls/*
 # Development knowledge graph (Graphify): environment, mirror, graph and state
 .graphify/
 graphify-out/
+
+# Acceptance-test screenshots of the real deployment (real metadata; never commit)
+docs/testing/individual-v1/screenshots/private/

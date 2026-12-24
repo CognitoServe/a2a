@@ -169,8 +169,12 @@ export interface PersonalStore {
   addResponse(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string | null; truncated: boolean }): 'stored' | 'duplicate';
   /** A Level 1 event of a session (D-057): kept in the conversation's timeline; a failure marks its turn. */
   addEvent(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string }): void;
-  /** One request's token usage; a repeated `requestKey` is ignored. */
-  addUsage(input: { provider: Provider; sessionRef: string; at: string; requestKey: string; model: string | null; promptId: string | null; input: number | null; inputCalculated: boolean; cacheRead: number | null; cacheWrite: number | null; output: number | null; reasoning: number | null; costUsd: number | null }): 'stored' | 'duplicate';
+  /**
+   * One request's token usage; a repeated `requestKey` is ignored. Usage is only added to a conversation the hooks already
+   * recorded, never dated in the future and at most USAGE_PER_SESSION rows a conversation: the receiver is unauthenticated,
+   * so a local process must not be able to create conversations or push real history out (acceptance test SEC-USAGE).
+   */
+  addUsage(input: { provider: Provider; sessionRef: string; at: string; requestKey: string; model: string | null; promptId: string | null; input: number | null; inputCalculated: boolean; cacheRead: number | null; cacheWrite: number | null; output: number | null; reasoning: number | null; costUsd: number | null }): 'stored' | 'duplicate' | 'refused';
   /** Changes whenever usage is added or deleted: for caching reports. */
   usageStamp(): string;
   /** Usage totals by period, day, week, provider, model, project and session; local dates. */
@@ -666,8 +670,15 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     },
 
     addUsage(u) {
+      if (Date.parse(u.at) > Date.now() + USAGE_FUTURE_MS) return 'refused';
+      let refused = false;
       const stored = transaction(() => {
         if (q('SELECT 1 FROM usage WHERE request_key = ?').get(u.requestKey) !== undefined) return false;
+        const known = q('SELECT 1 FROM conversations WHERE session_ref = ? AND provider = ?').get(u.sessionRef, u.provider) !== undefined;
+        if (!known || (q('SELECT count(*) AS n FROM usage WHERE session_ref = ?').get(u.sessionRef) as { n: number }).n >= USAGE_PER_SESSION) {
+          refused = true;
+          return false;
+        }
         touch(u.provider, u.sessionRef, u.at);
         q(
           'INSERT INTO usage (session_ref, provider, at, request_key, model, prompt_id, input, input_calculated, cache_read, cache_write, output, reasoning, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -675,7 +686,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
         return true;
       });
       if (stored) afterWrite();
-      return stored ? 'stored' : 'duplicate';
+      return stored ? 'stored' : refused ? 'refused' : 'duplicate';
     },
 
     usageStamp() {
@@ -831,6 +842,10 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
 }
 
 const PROJECT_CHARS = 60;
+/** Usage rows kept per conversation; the conversation view reads at most 20,000 (SEC-USAGE). */
+const USAGE_PER_SESSION = 20_000;
+/** Allowed clock difference for a usage timestamp: later ones are refused, so they cannot outlive retention. */
+const USAGE_FUTURE_MS = 10 * 60_000;
 
 /** Sums that keep missing numbers visible: SUM skips NULL, and each `missing_*` counts the requests without it. */
 const SUM_COLUMNS = `count(*) AS requests,

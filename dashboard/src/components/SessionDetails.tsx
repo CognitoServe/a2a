@@ -38,7 +38,7 @@ export function SessionDetails({
   const value: typeof detail.value = listFailure === undefined ? detail.value : { state: 'failed', failure: listFailure };
   const loadMore = detail.loadMore;
   return (
-    <aside aria-label="Session details" className="flex w-[26rem] shrink-0 flex-col border-l border-zinc-800 bg-zinc-950">
+    <aside aria-label="Session details" className="absolute inset-0 z-20 flex flex-col border-l border-zinc-800 bg-zinc-950 lg:static lg:w-[26rem] lg:shrink-0">
       <div className="flex items-center justify-between border-b border-zinc-800 px-5 py-3">
         <h2 className="text-sm font-semibold text-zinc-100">Session details</h2>
         <button type="button" onClick={onClose} className="rounded px-2 py-0.5 text-sm text-zinc-400 hover:bg-zinc-800 hover:text-zinc-200" aria-label="Close details">

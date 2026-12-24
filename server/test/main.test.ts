@@ -110,8 +110,13 @@ describe('server process (real listener on loopback, real database)', () => {
       const malformed = await fetch(`${started.url}/v1/events`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` }, body: `{"events":[${SECRET}` });
       assert.equal(malformed.status, 400);
       assert.equal((await fetch(`${started.url}/${SECRET}`)).status, 404);
-      const huge = await fetch(`${started.url}/v1/events`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` }, body: `{"pad":"${'x'.repeat(2 * 1024 * 1024)}"}` });
-      assert.equal(huge.status, 413);
+      // The server refuses the body while it is still arriving: the client sees the 413 or, when the refusal wins the
+      // race with its upload (seen under a loaded full run), a reset connection. Both mean refused (acceptance test run).
+      const huge = await fetch(`${started.url}/v1/events`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${TOKEN}` }, body: `{"pad":"${'x'.repeat(2 * 1024 * 1024)}"}` }).then(
+        (r) => r.status,
+        (error: { cause?: { code?: string } }) => error.cause?.code ?? 'failed',
+      );
+      assert.ok([413, 'ECONNRESET', 'EPIPE'].includes(huge), `oversized body refused (${String(huge)})`);
     } finally {
       const { stdout, stderr } = await started.kill();
       assert.equal(stdout, '');

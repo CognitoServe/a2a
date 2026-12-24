@@ -38,7 +38,9 @@ async function dir(files: Record<string, string>): Promise<URL> {
 }
 
 async function withPool<T>(url: string, run: (pool: pg.Pool) => Promise<T>): Promise<T> {
-  const pool = createPool(url);
+  // The maintenance pool, as main.ts uses for migrations: under a loaded full run, a server waiting for the migration
+  // lock outlasted the request pool's 5 s statement timeout (acceptance test BUG-09).
+  const pool = createPool(url, 'maintenance');
   try {
     return await run(pool);
   } finally {

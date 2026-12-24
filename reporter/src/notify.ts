@@ -229,7 +229,8 @@ export function createNotifier(options: NotifierOptions): Notifier {
           if (busy.size > 500) busy.delete(busy.keys().next().value as string);
         }
         if (type === 'agent_stop' || type === 'session_end' || type === 'agent_turn_failure' || type === 'agent_exit') busy.delete(sessionRef);
-        if (type !== 'tool_use_failure') repeatedFailures.delete(sessionRef);
+        // "In a row" counts tool outcomes: the start (and permission request) before each failure does not end the run (BUG-05).
+        if (type !== 'tool_use_failure' && type !== 'tool_use_start' && type !== 'permission_request') repeatedFailures.delete(sessionRef);
         if (type === 'permission_request') fire('approval', provider, sessionRef, `${label}: waiting for your approval`, 'The agent asked for permission. Answer it in the agent.');
         else if (type === 'agent_stop') fire('finished', provider, sessionRef, `${label}: finished its turn`, 'It is waiting for your next instruction.');
         else if (type === 'agent_turn_failure') fire('failure', provider, sessionRef, `${label}: turn failed`, 'The agent reported that its turn failed.');

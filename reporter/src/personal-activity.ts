@@ -79,7 +79,9 @@ export function analyzeSession(input: ActivityInput, idleMs: number, now: number
       toolFailures += 1;
       run += 1;
       if (run === 3) runs += 1;
-    } else if (e.type !== 'tool_use_end') run = 0;
+    } else if (e.type !== 'tool_use_start' && e.type !== 'permission_request') run = 0;
+    // A tool start (or its permission request) comes before each failure with real hooks, so only an outcome or another
+    // kind of event ends a run; before BUG-05 the start reset it and no run of 3 was ever counted.
     if (e.type === 'agent_turn_failure') turnFailures += 1;
     if (e.type === 'permission_request') {
       permissions += 1;
@@ -148,6 +150,15 @@ const localDay = (iso: string) => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+/** The local days of the last `days` days, oldest first, with what was found for each; days outside the window are kept. */
+function windowDays<T>(now: number, days: number, found: ReadonlyMap<string, T>): [string, T | undefined][] {
+  const keys = new Set<string>();
+  const today = new Date(now);
+  for (let i = Math.max(1, Math.min(days, 366)) - 1; i >= 0; i -= 1) keys.add(localDay(new Date(today.getFullYear(), today.getMonth(), today.getDate() - i, 12).toISOString()));
+  for (const k of found.keys()) keys.add(k);
+  return [...keys].sort().map((k) => [k, found.get(k)]);
+}
+
 export function activityReport(inputs: readonly ActivityInput[], options: { days: number; idleMinutes: number; quietMinutes: number; now?: number }): ActivityReport {
   const now = options.now ?? Date.now();
   const idle = options.idleMinutes * 60_000;
@@ -197,7 +208,8 @@ export function activityReport(inputs: readonly ActivityInput[], options: { days
       repeated_failure_runs: sum((s) => s.repeated_failure_runs),
       unfinished_turns: sum((s) => s.unfinished_turns),
     },
-    daily: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([day, d]) => ({ day, sessions: d.sessions.size, events: d.events, active_ms: d.active })),
+    // Every day of the window, quiet ones as zero, so the chart's spacing is time (BUG-06: quiet days were left out).
+    daily: windowDays(now, options.days, daily).map(([day, d]) => ({ day, sessions: d?.sessions.size ?? 0, events: d?.events ?? 0, active_ms: d?.active ?? 0 })),
     projects: [...projects.entries()].map(([project, p]) => ({ project, sessions: p.sessions, turns: p.turns, active_ms: p.active, tool_failures: p.failures })).sort((a, b) => b.active_ms - a.active_ms),
     sessions: sessions.sort((a, b) => b.last_at.localeCompare(a.last_at)),
   };
