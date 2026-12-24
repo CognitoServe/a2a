@@ -74,6 +74,7 @@ import {
 import { scanAgents, startDiscovery } from './discovery.js';
 import { createClosedAppTracker, createExitTracker, readClaudeRegistry } from './process-exit.js';
 import { createIntegrationWatch } from './integrations.js';
+import { createLive, LIVE_FILE_NAME } from './live.js';
 import { createNotifier, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, type HistoryEntry, type Notifier } from './notify.js';
 import { VIEWER_PORT } from './personal-viewer.js';
 import { deriveSessionRef } from './session-ref.js';
@@ -274,8 +275,11 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
         write: (entries) => void writeAtomically(root, NOTIFY_HISTORY_FILE, `${JSON.stringify(entries)}\n`),
       },
     });
+    // For the desktop app's tray (D-075).
+    const live = createLive((board) => void writeAtomically(directory, LIVE_FILE_NAME, `${JSON.stringify(board)}\n`));
     const notifyTimer = setInterval(() => {
       notifier.tick();
+      live.tick();
       const stats = sender?.stats();
       if (stats !== undefined) notifier.delivery(stats.consecutive_failures, true);
     }, 60_000);
@@ -315,7 +319,13 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     });
     service = createService({
       personal,
-      notifier,
+      notifier: {
+        ...notifier,
+        event: (input) => {
+          notifier.event(input);
+          live.event(input.provider, input.sessionRef, input.type, input.project);
+        },
+      },
       key: keyResult.key,
       queue: queueResult.queue,
       localOnly: localOnlyReader(directory),
@@ -375,6 +385,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       return fail('storage_failed');
     }
     service.markReady(loaded);
+    live.tick(); // replaces what an earlier run left
     if (readPersonalSettings(root)?.enabled === true) void personal.reload();
 
     let saveTimer: NodeJS.Timeout | undefined;
@@ -389,6 +400,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
             for (const [provider, sessionId] of left) {
               const ref = deriveSessionRef(keyResult.key, provider, sessionId);
               if (!ref.ok) continue;
+              live.event(provider, ref.sessionRef, 'agent_exit', undefined);
               const event = validateEvent({ schema_version: 1, event_id: randomUUID(), provider, session_ref: ref.sessionRef, event_type: 'agent_exit', observed_at: new Date().toISOString() });
               if (event.ok && queueResult.queue.enqueue(event.event).ok) sender?.notify();
             }
@@ -454,6 +466,8 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     const close = () => {
       closing ??= (async () => {
         clearInterval(notifyTimer);
+        live.stop();
+        removeFile(join(directory, LIVE_FILE_NAME));
         discovery?.stop();
         integrations?.stop();
         await credentials?.stop();
@@ -826,8 +840,8 @@ function createService(options: ServiceOptions) {
         options.notifier?.event({ provider, sessionRef, type, project });
       }
       if (!stored.duplicate && options.personal?.isOpen() === true) {
-        const { session_ref: sessionRef, observed_at: at, event_type: type, repository: project } = event.event;
-        options.personal.event({ provider, sessionRef, at, type, ...(model === undefined ? {} : { model: model as string }), ...(activity === undefined ? {} : { activity }), ...(project === undefined ? {} : { project }) });
+        const { session_ref: sessionRef, observed_at: at, event_type: type, repository: project, branch: onBranch } = event.event;
+        options.personal.event({ provider, sessionRef, at, type, ...(model === undefined ? {} : { model: model as string }), ...(activity === undefined ? {} : { activity }), ...(project === undefined ? {} : { project }), ...(onBranch === undefined ? {} : { branch: onBranch }) });
       }
     }
 
@@ -865,6 +879,7 @@ function createService(options: ServiceOptions) {
       const result = personal.content({
         provider,
         sessionRef: normalized.event.session_ref,
+        sessionId: String(sessionId).toLowerCase(),
         kind,
         at: Number.isFinite(observed) && Math.abs(observed - now.getTime()) <= MAX_CONTENT_SKEW_MS ? new Date(observed).toISOString() : now.toISOString(),
         text,

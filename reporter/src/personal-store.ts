@@ -17,6 +17,8 @@ import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:
 import type { DatabaseSync, StatementSync } from 'node:sqlite';
 
 import { isToolRun, type Provider } from './event.js';
+import { createGithubCache, type GithubCache } from './personal-github.js';
+import { createLibrary, type Library } from './personal-library.js';
 
 export type ResponseStatus = 'final' | 'none' | 'missing' | 'failed' | 'unavailable';
 
@@ -59,6 +61,8 @@ export interface Conversation {
   readonly turns: number;
   /** The repository label the person chose for the folder (D-040), if any; not content. */
   readonly project: string | null;
+  /** The branch last seen, where the person also shares branches of the folder (D-040, D-075). */
+  readonly branch: string | null;
   /** For the list's state (D-059): the last turn's response status, the last observed event, an observed end. */
   readonly last_turn_status: string | null;
   readonly last_event: { readonly type: string; readonly at: string } | null;
@@ -168,10 +172,10 @@ export interface StoreStats {
 }
 
 export interface PersonalStore {
-  addPrompt(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string; truncated: boolean }): 'stored' | 'duplicate';
+  addPrompt(input: { provider: Provider; sessionRef: string; sessionId?: string; turnKey?: string; at: string; text: string; truncated: boolean }): 'stored' | 'duplicate';
   addResponse(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string | null; truncated: boolean }): 'stored' | 'duplicate';
   /** A Level 1 event of a session (D-057): kept in the conversation's timeline; a failure marks its turn. */
-  addEvent(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; model?: string }): void;
+  addEvent(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; branch?: string; model?: string }): void;
   /**
    * One request's token usage; a repeated `requestKey` is ignored. Usage is only added to a conversation the hooks already
    * recorded, never dated in the future and at most USAGE_PER_SESSION rows a conversation: the receiver is unauthenticated,
@@ -182,6 +186,8 @@ export interface PersonalStore {
   usageStamp(): string;
   /** Usage totals by period, day, week, provider, model, project and session; local dates. */
   usageReport(now?: Date): UsageReport;
+  /** Usage sums per local day, session and model in [since, until): the base of project and comparison views. */
+  usageRows(since: string, until?: string): readonly (UsageSums & { readonly day: string; readonly session_ref: string; readonly provider: Provider; readonly model: string | null; readonly project: string | null })[];
   /** The person's own name for a conversation; null resets it to the automatic title. False if unknown or invalid. */
   rename(sessionRef: string, title: string | null): boolean;
   setBookmark(sessionRef: string, on: boolean): boolean;
@@ -199,6 +205,18 @@ export interface PersonalStore {
   conversationInfo(sessionRef: string): Conversation | undefined;
   conversation(sessionRef: string, page?: { readonly before?: number; readonly limit?: number }): ConversationPage | undefined;
   search(query: string, limit?: number): SearchHit[];
+  /** The agent's own session ID, for its resume command (D-075); undefined for sessions recorded before it was kept. */
+  sessionId(sessionRef: string): string | undefined;
+  /** Branches observed for each session (D-075), newest first. */
+  branches(sessionRefs: readonly string[]): readonly { readonly session_ref: string; readonly branch: string; readonly first_at: string; readonly last_at: string }[];
+  /** Local days with observed events since `since`: for the calendar. */
+  calendar(since: string): readonly { readonly day: string; readonly sessions: number; readonly prompts: number; readonly events: number }[];
+  /** Small encrypted values: the person's preferences and connection secrets (D-075). Null removes. */
+  vault: { get(name: string): string | undefined; set(name: string, value: string | null): void };
+  /** The person's own library (D-077); deleting history leaves it. */
+  library: Library;
+  /** What the GitHub connection last read (D-078). */
+  github: GithubCache;
   deleteConversation(sessionRef: string): boolean;
   deleteAll(): void;
   /** Applies retention and the size cap; returns the number of conversations deleted. */
@@ -207,17 +225,26 @@ export interface PersonalStore {
   close(): void;
 }
 
+/** What the parts of the store share: prepared statements, one transaction, and texts sealed for one place only. */
+export interface StoreAccess {
+  q(sql: string): StatementSync;
+  transaction<T>(work: () => T): T;
+  seal(text: string, name: string): Buffer;
+  open(value: unknown, name: string): string | undefined;
+}
+
 export interface StoreLimits {
   readonly retentionDays: number;
   readonly maxBytes: number;
 }
 
-const SCHEMA_VERSION = '6';
+const SCHEMA_VERSION = '7';
 /** Per-conversation columns for lists: turn count, last turn status, last observed event, observed end. */
 const LIST_COLUMNS = `(SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns,
   (SELECT response_status FROM turns t WHERE t.session_ref = c.session_ref ORDER BY seq DESC LIMIT 1) AS last_turn_status,
   (SELECT type FROM timeline x WHERE x.session_ref = c.session_ref ORDER BY at DESC, id DESC LIMIT 1) AS last_event_type,
   (SELECT at FROM timeline x WHERE x.session_ref = c.session_ref ORDER BY at DESC, id DESC LIMIT 1) AS last_event_at,
+  (SELECT branch FROM session_branches b WHERE b.session_ref = c.session_ref ORDER BY last_at DESC LIMIT 1) AS branch,
   EXISTS (SELECT 1 FROM timeline x WHERE x.session_ref = c.session_ref AND type = 'session_end') AS ended`;
 /** Timeline events kept per conversation; later ones are dropped (the page says so). */
 export const TIMELINE_CAP = 5000;
@@ -329,7 +356,41 @@ const MIGRATIONS: readonly (readonly [string, (db: DatabaseSync, key: Buffer) =>
   ['3', migrateToV4],
   ['4', migrateToV5],
   ['5', migrateToV6],
+  ['6', migrateToV7],
 ];
+
+/**
+ * Schema 6 → 7 (D-075): the agent's session ID (encrypted) for its resume command, branches seen, a vault for preferences
+ * and connection secrets, the library, and what the GitHub connection read. Everything a person wrote or that could name
+ * private work is encrypted; the rest is times, states and labels.
+ */
+function migrateToV7(db: DatabaseSync): void {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec(`
+      ALTER TABLE conversations ADD COLUMN session_id BLOB;
+      CREATE TABLE session_branches (
+        session_ref TEXT NOT NULL REFERENCES conversations ON DELETE CASCADE, branch TEXT NOT NULL,
+        first_at TEXT NOT NULL, last_at TEXT NOT NULL, PRIMARY KEY (session_ref, branch));
+      CREATE INDEX timeline_at ON timeline (at);
+      CREATE TABLE vault (name TEXT PRIMARY KEY, value BLOB NOT NULL);
+      CREATE TABLE library (
+        id TEXT PRIMARY KEY, kind TEXT NOT NULL, project TEXT, item BLOB NOT NULL, bookmarked INTEGER NOT NULL DEFAULT 0,
+        source_ref TEXT, source_seq INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      CREATE TABLE github_items (
+        repo TEXT NOT NULL, kind TEXT NOT NULL, ref TEXT NOT NULL, item BLOB NOT NULL, updated_at TEXT NOT NULL,
+        PRIMARY KEY (repo, kind, ref));
+      CREATE TABLE github_links (
+        session_ref TEXT NOT NULL REFERENCES conversations ON DELETE CASCADE, repo TEXT NOT NULL, kind TEXT NOT NULL,
+        ref TEXT NOT NULL, verdict TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (session_ref, repo, kind, ref));
+    `);
+    db.prepare("UPDATE meta SET v = CAST('7' AS BLOB) WHERE k = 'schema'").run();
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
 
 /** Schema 4 → 5 (D-063): bookmarks. */
 function migrateToV5(db: DatabaseSync): void {
@@ -463,6 +524,8 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       throw error;
     }
   };
+  /** What the store's parts (library, GitHub cache) need: statements, transactions and this store's encryption. */
+  const access: StoreAccess = { q, transaction, seal: (text, name) => seal(key, text, name), open: (value, name) => (value instanceof Uint8Array ? open(key, Buffer.from(value), name) : undefined) };
   let writes = 0;
 
   const touch = (provider: Provider, sessionRef: string, at: string) => {
@@ -535,6 +598,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     custom_title: custom,
     turns: Number(row['turns'] ?? 0),
     project: customProject ?? repository,
+    branch: (row['branch'] as string | null) ?? null,
     project_source: customProject !== null ? 'custom' : repository !== null ? 'repository' : null,
     bookmarked: Number(row['bookmarked'] ?? 0) === 1,
     last_turn_status: (row['last_turn_status'] as string | null) ?? null,
@@ -557,9 +621,10 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
   });
 
   const store: PersonalStore = {
-    addPrompt({ provider, sessionRef, turnKey, at, text, truncated }) {
+    addPrompt({ provider, sessionRef, sessionId, turnKey, at, text, truncated }) {
       const result = transaction(() => {
         touch(provider, sessionRef, at);
+        if (sessionId !== undefined && SESSION_ID.test(sessionId)) q('UPDATE conversations SET session_id = ? WHERE session_ref = ? AND session_id IS NULL').run(seal(key, sessionId, `${sessionRef}|session_id`), sessionRef);
         if (turnKey !== undefined) {
           const existing = byKey(sessionRef, turnKey);
           if (existing !== undefined && existing['prompt'] !== null) return 'duplicate' as const;
@@ -701,10 +766,11 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       if (clean === undefined) return false;
       return Number(q('UPDATE conversations SET custom_project = ? WHERE session_ref = ?').run(clean, sessionRef).changes) === 1;
     },
-    addEvent({ provider, sessionRef, at, type, activity, project, model }) {
+    addEvent({ provider, sessionRef, at, type, activity, project, branch, model }) {
       transaction(() => {
         touch(provider, sessionRef, at);
         if (project !== undefined) q('UPDATE conversations SET project = ? WHERE session_ref = ?').run(project, sessionRef);
+        if (branch !== undefined) q('INSERT INTO session_branches (session_ref, branch, first_at, last_at) VALUES (?, ?, ?, ?) ON CONFLICT (session_ref, branch) DO UPDATE SET last_at = max(last_at, excluded.last_at)').run(sessionRef, branch, at, at);
         if ((q('SELECT count(*) AS n FROM timeline WHERE session_ref = ?').get(sessionRef) as { n: number }).n < TIMELINE_CAP) {
           q('INSERT INTO timeline (session_ref, at, type, activity) VALUES (?, ?, ?, ?)').run(sessionRef, at, type, activity ?? null);
         }
@@ -795,6 +861,14 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       };
     },
 
+    usageRows(since, until = '\uffff') {
+      return (
+        q(
+          `SELECT date(u.at, 'localtime') AS day, u.session_ref, u.provider, u.model, COALESCE(c.custom_project, c.project) AS label, ${SUM_COLUMNS} FROM usage u JOIN conversations c USING (session_ref) WHERE u.at >= ? AND u.at < ? GROUP BY day, u.session_ref, u.model ORDER BY day LIMIT 50000`,
+        ).all(since, until) as Row[]
+      ).map((r) => ({ day: r['day'] as string, session_ref: r['session_ref'] as string, provider: r['provider'] as Provider, model: (r['model'] as string | null) ?? null, project: (r['label'] as string | null) ?? null, ...toSums(r) }));
+    },
+
     conversations(limit = 200, offset = 0) {
       const rows = q(
         `SELECT c.*, ${LIST_COLUMNS} FROM conversations c ORDER BY last_at DESC LIMIT ? OFFSET ?`,
@@ -846,6 +920,30 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       return hits;
     },
 
+    sessionId(sessionRef) {
+      const row = q('SELECT session_id FROM conversations WHERE session_ref = ?').get(sessionRef) as Row | undefined;
+      return row?.['session_id'] instanceof Uint8Array ? open(key, Buffer.from(row['session_id']), `${sessionRef}|session_id`) : undefined;
+    },
+    branches(sessionRefs) {
+      return sessionRefs.flatMap((ref) => (q('SELECT branch, first_at, last_at FROM session_branches WHERE session_ref = ? ORDER BY last_at DESC').all(ref) as { branch: string; first_at: string; last_at: string }[]).map((b) => ({ session_ref: ref, ...b })));
+    },
+    calendar(since) {
+      return (
+        q("SELECT date(at, 'localtime') AS day, count(DISTINCT session_ref) AS sessions, sum(type = 'prompt_submit') AS prompts, count(*) AS events FROM timeline WHERE at >= ? GROUP BY day ORDER BY day").all(since) as Row[]
+      ).map((r) => ({ day: r['day'] as string, sessions: Number(r['sessions']), prompts: Number(r['prompts']), events: Number(r['events']) }));
+    },
+    vault: {
+      get(name) {
+        const row = q('SELECT value FROM vault WHERE name = ?').get(name) as Row | undefined;
+        return row?.['value'] instanceof Uint8Array ? open(key, Buffer.from(row['value']), `vault|${name}`) : undefined;
+      },
+      set(name, value) {
+        if (value === null) q('DELETE FROM vault WHERE name = ?').run(name);
+        else q('INSERT INTO vault (name, value) VALUES (?, ?) ON CONFLICT (name) DO UPDATE SET value = excluded.value').run(name, seal(key, value, `vault|${name}`));
+      },
+    },
+    library: createLibrary(access),
+    github: createGithubCache(access),
     deleteConversation(sessionRef) {
       const deleted = transaction(() => {
         deleteIndexed('WHERE session_ref = ?', sessionRef);
@@ -886,7 +984,9 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     stats() {
       const counts = q('SELECT (SELECT count(*) FROM conversations) AS c, (SELECT count(*) FROM turns) AS t').get() as { c: number; t: number };
       const pages = q('SELECT (SELECT page_count FROM pragma_page_count()) - (SELECT freelist_count FROM pragma_freelist_count()) AS p, (SELECT page_size FROM pragma_page_size()) AS s').get() as { p: number; s: number };
-      return { conversations: counts.c, turns: counts.t, bytes: pages.p * pages.s };
+      // The library and GitHub's cache do not count towards the history's size cap: they never push conversations out.
+      const other = q('SELECT (SELECT coalesce(sum(length(item)), 0) FROM library) + (SELECT coalesce(sum(length(item)), 0) FROM github_items) AS n').get() as { n: number };
+      return { conversations: counts.c, turns: counts.t, bytes: Math.max(0, pages.p * pages.s - Math.ceil(other.n / pages.s) * pages.s) };
     },
 
     close() {
@@ -896,7 +996,9 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
   return store;
 }
 
-const PROJECT_CHARS = 60;
+/** The agents' session IDs are UUIDs; anything else is not kept, since it becomes part of a command (D-075). */
+const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+export const PROJECT_CHARS = 60;
 /** Usage rows kept per conversation; the conversation view reads at most 20,000 (SEC-USAGE). */
 const USAGE_PER_SESSION = 20_000;
 /** Allowed clock difference for a usage timestamp: later ones are refused, so they cannot outlive retention. */
@@ -945,7 +1047,7 @@ function toUsageRow(r: Record<string, unknown>): UsageRow {
 }
 
 /** A name the person typed: one line, no control characters, trimmed; undefined when empty or too long. */
-function cleanLabel(text: string, max: number): string | undefined {
+export function cleanLabel(text: string, max: number): string | undefined {
   const clean = text.replace(/[\p{Cc}\p{Cf}]+/gu, ' ').replace(/\s+/g, ' ').trim();
   return clean === '' || clean.length > max ? undefined : clean;
 }
@@ -997,7 +1099,7 @@ export function deriveTitle(text: string): string | undefined {
 }
 
 /** Lower-case words (letters, digits, underscore) in normalized form; the unit of search. */
-function wordsOf(text: string): string[] {
+export function wordsOf(text: string): string[] {
   return (text.normalize('NFKC').toLowerCase().match(/[\p{L}\p{N}_]+/gu) ?? []).filter((word) => word.length <= 64);
 }
 

@@ -36,7 +36,7 @@ const turn = (seq: number, prompt: string | null, response: string | null, statu
 });
 const ev = (s: number, type: string, activity: string | null = null): TimelineEvent => ({ at: at(s), type, activity });
 const page = (turns: Turn[], timeline: TimelineEvent[], ended = false): ConversationPage => ({
-  conversation: { session_ref: 'a'.repeat(64), provider: 'claude-code', first_at: at(0), last_at: timeline.at(-1)?.at ?? at(0), title: null, auto_title: null, custom_title: null, project_source: null, bookmarked: false, turns: turns.length, project: null, last_turn_status: null, last_event: null, ended },
+  conversation: { session_ref: 'a'.repeat(64), provider: 'claude-code', first_at: at(0), last_at: timeline.at(-1)?.at ?? at(0), title: null, auto_title: null, custom_title: null, project_source: null, bookmarked: false, turns: turns.length, project: null, branch: null, last_turn_status: null, last_event: null, ended },
   turns,
   timeline,
   has_earlier: false,
@@ -145,15 +145,5 @@ describe('a2a command line', () => {
     const code = await new Promise<number | null>((resolve) => child.on('close', resolve));
     assert.equal(code, 2, 'the usage exit code of `a2a help`, not a crash (1)');
     assert.doesNotMatch(stderr, /EPIPE|Unhandled/);
-  });
-});
-
-describe('viewer page script', () => {
-  it('parses (an escape lost inside the template literal once broke the whole page)', async () => {
-    const { VIEWER_ASSETS } = await import('../src/personal-viewer-assets.js');
-    const { Script } = await import('node:vm');
-    const body = VIEWER_ASSETS['/app.js']?.body;
-    assert.ok(body !== undefined);
-    assert.doesNotThrow(() => new Script(body.toString()));
   });
 });

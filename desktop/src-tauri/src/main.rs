@@ -85,6 +85,70 @@ fn configured(rt: &Runtime) -> bool {
     }).unwrap_or(false)
 }
 
+/// What the reporter last wrote for the tray (`live.ts`): counts, and at most six sessions by agent and project label.
+#[derive(Default, PartialEq, serde::Deserialize)]
+struct Live {
+    counts: std::collections::BTreeMap<String, u32>,
+    sessions: Vec<LiveSession>,
+}
+#[derive(PartialEq, serde::Deserialize)]
+struct LiveSession {
+    provider: String,
+    project: Option<String>,
+    state: String,
+}
+
+fn live(rt: &Runtime) -> Live {
+    data_folder(rt)
+        .map(|root| root.join("reporter").join("live.json"))
+        .filter(|file| std::fs::metadata(file).is_ok_and(|m| m.len() < 64 * 1024))
+        .and_then(|file| std::fs::read_to_string(file).ok())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+const STATES: [(&str, &str); 4] = [("needs_approval", "needs approval"), ("failed", "failed"), ("working", "working"), ("your_turn", "waiting for you")];
+
+/// "1 needs approval, 2 working"; nothing without sessions.
+fn live_summary(live: &Live) -> Option<String> {
+    let parts: Vec<String> = STATES.iter().filter_map(|(key, text)| live.counts.get(*key).filter(|n| **n > 0).map(|n| format!("{n} {text}"))).collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+/// One menu line. `&` marks a shortcut letter in Windows menus, so one in a label is doubled.
+fn live_line(session: &LiveSession) -> String {
+    let agent = match session.provider.as_str() {
+        "claude-code" => "Claude Code",
+        "codex" => "Codex",
+        "antigravity" => "Antigravity",
+        _ => "Agent",
+    };
+    let state = STATES.iter().find(|(key, _)| *key == session.state).map_or("active", |(_, text)| text);
+    let project = session.project.as_deref().map(|p| format!(" · {}", p.chars().take(40).collect::<String>().replace('&', "&&"))).unwrap_or_default();
+    format!("{agent}{project}: {state}")
+}
+
+/// The tray menu for the current state. A session line opens personal history; nothing here acts on an agent.
+fn tray_menu(app: &AppHandle, running: bool, live: &Live) -> tauri::Result<Menu<tauri::Wry>> {
+    let item = |id: &str, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
+    let menu = Menu::new(app)?;
+    if running && !live.sessions.is_empty() {
+        for (i, session) in live.sessions.iter().take(6).enumerate() {
+            menu.append(&item(&format!("session-{i}"), &live_line(session), true)?)?;
+        }
+        menu.append(&PredefinedMenuItem::separator(app)?)?;
+    }
+    menu.append(&item("open", "Open A2A", true)?)?;
+    menu.append(&item("history", "Open personal history", true)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&item("monitoring", if running { "Monitoring: on" } else { "Monitoring: off" }, false)?)?;
+    menu.append(&item("toggle", if running { "Stop monitoring" } else { "Start monitoring" }, true)?)?;
+    menu.append(&PredefinedMenuItem::separator(app)?)?;
+    menu.append(&item("version", &format!("Version {}", app.package_info().version), false)?)?;
+    menu.append(&item("exit", "Exit A2A (stops monitoring)", true)?)?;
+    Ok(menu)
+}
+
 /// Personal history opens a few seconds after it is turned on. Waits until it records, at most 30 s: a slow computer
 /// still finishes setting up.
 fn wait_for_history(rt: &Runtime) {
@@ -320,13 +384,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![state, details, action, link, cancel_link, open_dashboard, set_autostart, open_history, exit_app])
         .setup(|app| {
             let handle = app.handle().clone();
-            let open = MenuItem::with_id(app, "open", "Open A2A", true, None::<&str>)?;
-            let history = MenuItem::with_id(app, "history", "Open personal history", true, None::<&str>)?;
-            let monitoring = MenuItem::with_id(app, "monitoring", "Monitoring: checking…", false, None::<&str>)?;
-            let toggle = MenuItem::with_id(app, "toggle", "Start monitoring", true, None::<&str>)?;
-            let version = MenuItem::with_id(app, "version", format!("Version {}", app.package_info().version), false, None::<&str>)?;
-            let exit = MenuItem::with_id(app, "exit", "Exit A2A (stops monitoring)", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open, &history, &PredefinedMenuItem::separator(app)?, &monitoring, &toggle, &PredefinedMenuItem::separator(app)?, &version, &exit])?;
+            let menu = tray_menu(app.handle(), false, &Live::default())?;
             let tray = TrayIconBuilder::with_id("a2a")
                 .icon(app.default_window_icon().cloned().ok_or("no icon")?)
                 .tooltip("A2A")
@@ -334,7 +392,7 @@ fn main() {
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
                     "open" => show_main(app),
-                    "history" => {
+                    id if id == "history" || id.starts_with("session-") => {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
                             if open_history(app.clone()).await.is_err() {
@@ -360,18 +418,29 @@ fn main() {
                 })
                 .build(app)?;
 
-            // Start monitoring once set up; refresh the tray's state every 10 s (a pipe listing, no Node.js run).
+            // Start monitoring once set up; then keep the tray current: the reporter's small live file every 3 s, its pipe
+            // every 9 s. The menu is only replaced when something changed, so an open menu is left alone.
             std::thread::spawn(move || {
                 let Ok(rt) = runtime(&handle) else { return };
                 if configured(&rt) && !reporter_running(&rt) {
                     let _ = cli(&rt, &["start"]);
                 }
-                loop {
-                    let running = reporter_running(&rt);
-                    let _ = monitoring.set_text(if running { "Monitoring: on" } else { "Monitoring: off" });
-                    let _ = toggle.set_text(if running { "Stop monitoring" } else { "Start monitoring" });
-                    let _ = tray.set_tooltip(Some(if running { "A2A: monitoring" } else { "A2A: not monitoring" }));
-                    std::thread::sleep(Duration::from_secs(10));
+                let mut shown: Option<(bool, Live)> = None;
+                let mut running = false;
+                for round in 0u64.. {
+                    if round % 3 == 0 {
+                        running = reporter_running(&rt);
+                    }
+                    let now = (running, if running { live(&rt) } else { Live::default() });
+                    if shown.as_ref() != Some(&now) {
+                        let text = if !running { "A2A: not monitoring".to_string() } else { live_summary(&now.1).map_or("A2A: monitoring".to_string(), |s| format!("A2A: {s}")) };
+                        let _ = tray.set_tooltip(Some(text));
+                        if let Ok(menu) = tray_menu(&handle, now.0, &now.1) {
+                            let _ = tray.set_menu(Some(menu));
+                        }
+                        shown = Some(now);
+                    }
+                    std::thread::sleep(Duration::from_secs(3));
                 }
             });
 
@@ -389,4 +458,19 @@ fn main() {
                 api.prevent_exit();
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tray_texts_name_agent_project_and_state_only() {
+        let live: Live = serde_json::from_str(r#"{"v":1,"at":"x","counts":{"working":2,"needs_approval":1,"your_turn":0,"failed":0},"sessions":[{"provider":"codex","project":"R&D","state":"needs_approval","since":"x"},{"provider":"new","project":null,"state":"later","since":"x"}]}"#).unwrap();
+        assert_eq!(live_summary(&live).as_deref(), Some("1 needs approval, 2 working"));
+        assert_eq!(live_line(&live.sessions[0]), "Codex · R&&D: needs approval");
+        assert_eq!(live_line(&live.sessions[1]), "Agent: active");
+        assert_eq!(live_summary(&Live::default()), None);
+        assert!(serde_json::from_str::<Live>("{}").is_err());
+    }
 }

@@ -584,7 +584,7 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
       for (const path of [secretPath(root), countersPath(root), join(reporterDir(root), 'reporter-id')]) {
         assert.equal(isOwnerOnlySddl(sddlOf(path), USER_SID, false), true);
       }
-      assert.deepEqual(readdirSync(reporterDir(root)).sort(), ['counters.json', 'ipc-secret', 'reporter-id']);
+      assert.deepEqual(readdirSync(reporterDir(root)).sort(), ['counters.json', 'ipc-secret', 'live.json', 'reporter-id']);
       // The installation ID is a random UUID and survives a restart (D-033).
       const id = readFileSync(join(reporterDir(root), 'reporter-id'), 'utf8');
       assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\n$/);

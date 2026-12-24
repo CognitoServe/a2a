@@ -6,7 +6,7 @@ owner's server, app, data or agent settings. States: **done**, **in progress**, 
 | Block | State |
 |---|---|
 | 1 Antigravity integration | done, except a live session (blocked, below) |
-| 2 Daily developer workspace | not started |
+| 2 Daily developer workspace | done; the tray menu itself was not looked at in an installed app |
 | 3 Project intelligence | not started |
 | 4 GitHub integration | not started |
 | 5 Personal knowledge library | not started |
@@ -50,3 +50,25 @@ A closed session is noticed only when no Antigravity program runs any more (two 
 | **Live session in the Antigravity app** | **blocked**: needs the hooks in the owner's settings or a trusted folder in the owner's running app, and the owner's account and quota. The CLI is not installed here. |
 
 Automated: reporter 660/660, server 424/424 (3 failures of the first run were WE-02), dashboard 97/97.
+
+## Block 2: daily workspace
+
+| Feature | Where |
+|---|---|
+| Daily briefing, attention overview, recent sessions, activity calendar | *Today*, the viewer's first page |
+| Session recovery | *Pick up again*: the agent's own resume command to copy, and a written context |
+| Global search and command palette | Ctrl K: pages, actions, projects and conversations in one list |
+| Notification centre | the bell: history with what is new, a filter, and the existing settings |
+| Tray live monitoring | sessions by agent, project and state in the tray menu; counts in its tooltip |
+
+| Check | Result |
+|---|---|
+| Order of attention (approval, failure, quiet), only the last two days; counts from midnight only | pass |
+| Resume command per agent; an ID that is not a UUID is never kept; the ID is not readable in the file and goes with its conversation | pass |
+| Every new route refuses a missing token and, for changes, another origin; only listed scripts are served | pass |
+| Tray file: counts, order, ended and long quiet sessions leave, no session reference | pass |
+| Upgrade from schemas 1, 2, 5 and 6 | pass |
+| Pages at 1360 and 760 px, palette and dialogs, no console errors (Edge, invented data) | pass |
+| Desktop shell compiles; tray texts (1 Rust test) | pass |
+
+`reporter/test/live/viewer-preview.ts` serves the viewer with invented data for this kind of check.

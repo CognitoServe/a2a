@@ -2,11 +2,10 @@
 
 import assert from 'node:assert/strict';
 import { createServer } from 'node:net';
-import { Script } from 'node:vm';
 import { describe, it } from 'node:test';
 
 import { parseMarkdown, type Block } from '../src/personal-markdown.js';
-import { VIEWER_ASSETS } from '../src/personal-viewer-assets.js';
+import { VIEWER_ASSETS, VIEWER_SCRIPTS, viewerScript } from '../src/personal-viewer-assets.js';
 import { startViewer } from '../src/personal-viewer.js';
 
 const texts = (blocks: Block[]) => JSON.stringify(blocks);
@@ -36,8 +35,15 @@ describe('personal history Markdown', () => {
   });
 
   it('the viewer page script parses and builds text with textContent only', () => {
-    const js = VIEWER_ASSETS['/app.js']?.body ?? '';
-    assert.doesNotThrow(() => new Script(js));
+    const js = VIEWER_SCRIPTS.map((path) => viewerScript(path) ?? '').join('\n');
+    // Every module imports only modules that are served, so the page never loads half of itself.
+    for (const path of VIEWER_SCRIPTS) {
+      const body = viewerScript(path);
+      assert.ok(body !== undefined && body !== '', path);
+      for (const [, from] of body.matchAll(/(?:from|import) '([^']+)'/g)) assert.ok(VIEWER_SCRIPTS.includes(new URL(from as string, `http://viewer${path}`).pathname), `${path} imports ${from}`);
+    }
+    assert.ok((VIEWER_ASSETS['/']?.body ?? '').includes('<script type="module" src="/viewer/app.js">') && VIEWER_SCRIPTS.includes('/viewer/app.js'));
+    for (const path of ['/viewer/../reporter.js', '/viewer/unknown.js', '/personal-store.js', '/viewer/']) assert.equal(viewerScript(path), undefined, path);
     assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(js));
     // BUG-02: the list shows the state badge once, not the badge and the same words again.
     assert.ok(!js.includes("st.append(el('span', 'attn'"));
@@ -46,13 +52,14 @@ describe('personal history Markdown', () => {
   });
 
   it('the viewer page has every element its script looks up, and only colours its styles define (D-072)', () => {
-    const [html, css, js] = ['/', '/app.css', '/app.js'].map((path) => VIEWER_ASSETS[path]?.body ?? '') as [string, string, string];
+    const [html, css] = ['/', '/app.css'].map((path) => VIEWER_ASSETS[path]?.body ?? '') as [string, string];
+    const js = VIEWER_SCRIPTS.map((path) => viewerScript(path) ?? '').join('\n');
     for (const [, id] of js.matchAll(/\$\('([a-z-]+)'\)/g)) assert.ok(html.includes(`id="${id}"`), `missing element ${id}`);
     const defined = new Set([...css.matchAll(/(--[a-z0-9-]+):/g)].map((m) => m[1]));
     for (const [, name] of (css + js).matchAll(/var\((--[a-z0-9-]+)\)/g)) assert.ok(name === '--c' || defined.has(name), `undefined ${name}`);
     assert.ok(css.includes('url(/chevron.svg)') && VIEWER_ASSETS['/chevron.svg'] !== undefined);
     // Locked, the page has nothing to go to.
-    assert.ok(css.includes('body:has(main.locked) nav'));
+    assert.ok(css.includes('body:has(main.locked) :is(nav'));
   });
 
   it('the viewer uses its fixed port when free and another free port when it is taken', async () => {

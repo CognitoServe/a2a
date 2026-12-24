@@ -21,11 +21,16 @@ import { isProvider } from './event.js';
 import type { PersonalStore } from './personal-store.js';
 import { activityReport } from './personal-activity.js';
 import { deriveStatus, summarizeConversation, type SessionSummary } from './personal-summary.js';
-import { VIEWER_ASSETS } from './personal-viewer-assets.js';
+import { VIEWER_ASSETS, viewerScript } from './personal-viewer-assets.js';
+import { answerWorkspace, SEEN, type Answer, type WorkspaceRequest } from './workspace.js';
 
 const SESSION_REF = /^[0-9a-f]{64}$/;
 /** The viewer's preferred port (the dashboard links here); another free port is used when it is taken. */
 export const VIEWER_PORT = 8796;
+/** First path parts answered by `workspace.ts`. */
+const WORKSPACE = new Set(['today', 'recovery', 'unread', 'seen', 'everything', 'projects', 'project', 'report']);
+const BODY_BYTES = 256 * 1024;
+const IMPORT_BYTES = 32 * 1024 * 1024;
 const integer = (value: string | null, min: number, max: number): number | undefined => {
   if (value === null || !/^\d{1,9}$/.test(value)) return undefined;
   const n = Number(value);
@@ -125,6 +130,12 @@ export async function startViewer(
       response.end(asset.body);
       return;
     }
+    const script = request.method === 'GET' ? viewerScript(url.pathname) : undefined;
+    if (script !== undefined) {
+      response.writeHead(200, { ...SECURITY_HEADERS, 'Content-Type': 'text/javascript; charset=utf-8' });
+      response.end(script);
+      return;
+    }
     // Browsers ask for an icon on every load; there is none, and a 404 is a console error each time (BUG-04).
     if (request.method === 'GET' && url.pathname === '/favicon.ico') {
       response.writeHead(204, SECURITY_HEADERS);
@@ -218,7 +229,7 @@ export async function startViewer(
       return;
     }
     if (url.pathname === '/api/notifications' && notifications !== undefined) {
-      if (request.method === 'GET') return send(response, 200, { settings: notifications.read(), history: notifications.history().slice(-50) });
+      if (request.method === 'GET') return send(response, 200, { settings: notifications.read(), history: notifications.history().slice(-200), seen: history.vault.get(SEEN) ?? '' });
       if (request.method === 'PUT') {
         readJson(request, 4096, (value) => (value !== undefined && notifications.save(value) ? send(response, 200, { settings: notifications.read() }) : send(response, 400, { error: 'invalid_settings' })));
         return;
@@ -250,6 +261,19 @@ export async function startViewer(
       const key = `${history.usageStamp()}|${stats.conversations}|${Math.floor(Date.now() / 60_000)}`;
       if (usageCache?.key !== key) usageCache = { key, value: history.usageReport() };
       return send(response, 200, usageCache.value);
+    }
+    const ask: Omit<WorkspaceRequest, 'body'> = { method: request.method ?? '', path: url.pathname, params: url.searchParams };
+    if (WORKSPACE.has(resource ?? '')) {
+      const reply = async (body: unknown) => {
+        const current = store(); // The body may have arrived after history was closed.
+        if (current === undefined) return send(response, 503, { error: 'personal_history_off' });
+        const answer = await answerWorkspace({ history: current, summaryOf: (one) => summaryOf(current, one), notifications }, { ...ask, body });
+        sendAnswer(response, answer ?? { status: 404, body: { error: 'not_found' } });
+      };
+      const failed = () => send(response, 500, { error: 'internal_error' });
+      if (request.method === 'GET' || request.method === 'DELETE') void reply(undefined).catch(failed);
+      else readJson(request, url.pathname === '/api/library/import' ? IMPORT_BYTES : BODY_BYTES, (value) => (value === undefined ? send(response, 400, { error: 'invalid_body' }) : void reply(value).catch(failed)));
+      return;
     }
     if (parts.length > 4) return send(response, 404, { error: 'not_found' });
     if (request.method === 'GET' && url.pathname === '/api/search') return send(response, 200, { hits: history.search((url.searchParams.get('q') ?? '').slice(0, 500)) });
@@ -310,6 +334,12 @@ export async function startViewer(
         server.closeAllConnections();
       }),
   };
+}
+
+function sendAnswer(response: ServerResponse, { status, body, file }: Answer): void {
+  if (file === undefined) return send(response, status, body);
+  response.writeHead(status, { ...SECURITY_HEADERS, 'Content-Type': 'text/plain; charset=utf-8', 'Content-Disposition': `attachment; filename="${file}"` });
+  response.end(typeof body === 'string' ? body : JSON.stringify(body, null, 2));
 }
 
 function send(response: ServerResponse, status: number, body: unknown): void {

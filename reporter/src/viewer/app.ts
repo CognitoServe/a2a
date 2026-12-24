@@ -1,0 +1,51 @@
+/**
+ * The personal viewer's entry: takes the run's token out of the address, wires the navigation and opens the first page.
+ * Addresses: `#<token>` unlocks this origin; `#session=<ref>&turn=<n>` opens a conversation (the dashboard links so).
+ */
+
+import { $, api, fail, Missing } from './dom.js';
+import { activityView } from './activity.js';
+import { current, missing, openAt, refresh, showFiltered, status } from './conversations.js';
+import { notificationsView } from './notifications.js';
+import { openPalette, type Command } from './palette.js';
+import { setUnread, todayView } from './today.js';
+import { usageView } from './usage.js';
+
+const TOKEN = /^[0-9a-f]{64}$/;
+const SESSION = /^session=([0-9a-f]{64})(?:&turn=(\d{1,9}))?$/;
+
+/** Acts on the address and clears it, so that neither a token nor a session stays in the browser's history. */
+function fromAddress(): { ref: string; turn: number | null } | null {
+  const hash = location.hash.slice(1); if (!hash) return null;
+  history.replaceState(null, '', location.pathname);
+  if (TOKEN.test(hash)) { localStorage.setItem('a2a-token', hash); return null; }
+  const m = SESSION.exec(hash);
+  return m ? { ref: m[1], turn: m[2] ? Number(m[2]) : null } : null;
+}
+
+const openWanted = ({ ref, turn }: { ref: string; turn: number | null }) => openAt(ref, turn).catch((e) => (e instanceof Missing ? missing() : fail(e)));
+const conversationsView = () => (current ? openAt(current.ref) : showFiltered({}));
+
+const pages: Record<string, () => Promise<unknown>> = { today: todayView, convos: conversationsView, activity: () => activityView(), usage: () => usageView(), notify: notificationsView };
+for (const [id, show] of Object.entries(pages)) $(id).onclick = () => show().catch(fail);
+
+const commands: Command[] = [
+  { label: 'Today', run: todayView },
+  { label: 'Conversations', run: () => showFiltered({}) },
+  { label: 'Activity', run: () => activityView() },
+  { label: 'Usage', run: () => usageView() },
+  { label: 'Notifications and their settings', run: notificationsView },
+  { label: 'Pause or resume recording', run: () => $('toggle').click() },
+];
+const palette = () => openPalette(commands, (name) => showFiltered({ project: name }));
+$('palette').onclick = palette;
+document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'k') { e.preventDefault(); palette(); } });
+window.addEventListener('hashchange', () => { const wanted = fromAddress(); if (wanted) void openWanted(wanted); else location.reload(); });
+
+const wanted = fromAddress();
+refresh().then(() => (wanted ? openWanted(wanted) : todayView())).catch(fail);
+setInterval(() => {
+  if (document.hidden) return;
+  status().catch(() => {});
+  api('/api/unread').then((r) => setUnread(r.unread)).catch(() => {});
+}, 30_000);

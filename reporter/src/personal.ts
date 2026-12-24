@@ -36,6 +36,8 @@ export interface PersonalStatus {
 export interface ContentInput {
   readonly provider: Provider;
   readonly sessionRef: string;
+  /** The agent's own ID of the session, kept encrypted for its resume command (D-075). */
+  readonly sessionId?: string;
   readonly kind: 'prompt' | 'response';
   readonly turnKey?: string;
   readonly at: string;
@@ -50,7 +52,7 @@ export interface PersonalController {
   status(): PersonalStatus;
   content(input: ContentInput): 'stored' | 'duplicate' | 'off' | 'failed';
   /** A stored Level 1 event of a session, for its conversation's timeline (D-057); only while recording. */
-  event(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; model?: string }): void;
+  event(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; branch?: string; model?: string }): void;
   /** Deletes every conversation (store open) or the history and its key (store closed). */
   deleteAll(): boolean;
   close(): Promise<void>;
@@ -203,7 +205,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         return input.kind === 'prompt'
           ? input.text === null
             ? 'failed'
-            : store.addPrompt({ provider: input.provider, sessionRef: input.sessionRef, at: input.at, text: input.text, truncated: input.truncated, ...(input.turnKey === undefined ? {} : { turnKey: input.turnKey }) })
+            : store.addPrompt({ provider: input.provider, sessionRef: input.sessionRef, ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }), at: input.at, text: input.text, truncated: input.truncated, ...(input.turnKey === undefined ? {} : { turnKey: input.turnKey }) })
           : store.addResponse({ provider: input.provider, sessionRef: input.sessionRef, at: input.at, text: input.text, truncated: input.truncated, ...(input.turnKey === undefined ? {} : { turnKey: input.turnKey }) });
       } catch {
         return 'failed';

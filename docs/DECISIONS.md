@@ -739,6 +739,23 @@ Proposed technology choices are never recorded as Accepted.
 - **Alternatives:** Render and Fly.io need changes to how the server recognises its proxy, and cost more with a database.
 - **Status:** Configuration tested locally. Nothing ordered or deployed; the owner decides.
 
+## D-075 — The daily workspace lives in the local viewer (2026-12-24)
+- **Context:** a briefing, recovery context and one search need prompts and replies, which never leave this computer.
+- **Decision:** these pages are part of the personal viewer, not of the team dashboard. The viewer opens on *Today*.
+  Everything is computed on request from the history that already exists; no new collection, except the two below.
+- **Session ID:** the agent's own session ID is now kept, encrypted and only in UUID form, because its resume command needs
+  it. A2A shows the command (`claude --resume`, `codex resume`, `agy --conversation`) for the person to run. It starts
+  nothing and sends the agent nothing. Sessions recorded before this have no ID, and the page says so.
+- **Branch:** stored per session where the person already shares branch labels for the folder (D-040).
+- **Tray:** the reporter writes `reporter\live.json` (agent, project label, state, time; no content, no session reference)
+  when it changes, and the desktop app reads that file. Nothing is started to refresh it.
+- **Viewer scripts** are now browser modules compiled with the rest instead of one string in a source file. The server
+  serves only a fixed list of names; the content policy is unchanged.
+- **Schema 7** adds all tables this expansion needs at once, so a history is migrated once.
+- **Alternatives:** a summary written by a model (refused: no inference, no data leaving); sending the workspace to the
+  server (refused: private content).
+- **Status:** Implemented.
+
 ## D-074 — Personal history: the store keeps its own copy of the key (2026-12-24)
 - **Context:** `personal.ts` cleared the key buffer right after opening the store (good hygiene for a copy), but the store
   kept using that same buffer. Every prompt, reply and title since D-053 was therefore encrypted with 32 zero bytes. The

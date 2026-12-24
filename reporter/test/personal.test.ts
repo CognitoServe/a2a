@@ -147,7 +147,7 @@ describe('personal store', () => {
     }
     const c = db.prepare('SELECT * FROM conversations').get() as Record<string, unknown>;
     db.prepare('UPDATE conversations SET title = ?, custom_title = ?').run(reseal(c['title'], `${REF_A}|title`), reseal(c['custom_title'], `${REF_A}|custom_title`));
-    db.exec("ALTER TABLE turns DROP COLUMN model; UPDATE meta SET v = CAST('5' AS BLOB) WHERE k = 'schema';");
+    db.exec("DROP TABLE session_branches; DROP TABLE github_links; DROP TABLE github_items; DROP TABLE library; DROP TABLE vault; DROP INDEX timeline_at; ALTER TABLE conversations DROP COLUMN session_id; ALTER TABLE turns DROP COLUMN model; UPDATE meta SET v = CAST('5' AS BLOB) WHERE k = 'schema';");
     db.close();
     assert.equal(opensWith(file, zero, 'prompt'), 'question 0');
 
@@ -255,7 +255,7 @@ describe('personal store', () => {
     s.addPrompt({ provider: 'claude-code', sessionRef: REF_A, at: ago(3), text: 'kept across the upgrade', truncated: false });
     s.close();
     const db = new DatabaseSync(file);
-    db.exec("DROP TABLE timeline; ALTER TABLE turns DROP COLUMN model; ALTER TABLE conversations DROP COLUMN project; ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; DROP TABLE usage; ALTER TABLE conversations DROP COLUMN bookmarked; UPDATE meta SET v = CAST('1' AS BLOB) WHERE k = 'schema';");
+    db.exec("DROP TABLE session_branches; DROP TABLE github_links; DROP TABLE github_items; DROP TABLE library; DROP TABLE vault; DROP INDEX timeline_at; ALTER TABLE conversations DROP COLUMN session_id; DROP TABLE timeline; ALTER TABLE turns DROP COLUMN model; ALTER TABLE conversations DROP COLUMN project; ALTER TABLE conversations DROP COLUMN custom_title; ALTER TABLE conversations DROP COLUMN custom_project; DROP TABLE usage; ALTER TABLE conversations DROP COLUMN bookmarked; UPDATE meta SET v = CAST('1' AS BLOB) WHERE k = 'schema';");
     db.close();
     const reopened = await openPersonalStore(file, key, LIMITS);
     assert.ok(reopened !== undefined);
@@ -286,8 +286,10 @@ describe('personal store', () => {
     s.deleteAll();
     assert.deepEqual([s.stats().conversations, s.stats().turns, s.search('keepme').length], [0, 0, 0]);
     s.close();
-    // An empty store is about 76 KB of fixed table and index pages (schema 4); content would add far more.
-    assert.ok(statSync(file).size < 96 * 1024);
+    // As small as a store that never held anything: the freed pages went back.
+    const fresh = await store();
+    fresh.store.close();
+    assert.ok(statSync(file).size <= statSync(fresh.file).size + 8 * 1024, `${statSync(file).size} against ${statSync(fresh.file).size}`);
   });
 
   it('applies retention by last activity and the size cap, oldest first, keeping the newest', async () => {
