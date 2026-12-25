@@ -738,5 +738,5 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   0.2.5 (installed files equal the built ones, history intact, no event lost during the update).
 
 ## Next step
-The owner decides on: the TLS key's access and a new key, code signing, and pushing.
+The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing, and pushing.
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.
