@@ -223,7 +223,8 @@ export interface PersonalStore {
   /** What the GitHub connection last read (D-078). */
   github: GithubCache;
   deleteConversation(sessionRef: string): boolean;
-  deleteAll(): void;
+  /** Every conversation; with `everything` also the library, budgets, destinations, saved settings and GitHub items. */
+  deleteAll(everything?: boolean): void;
   /** Applies retention and the size cap; returns the number of conversations deleted. */
   purge(now?: Date): number;
   stats(): StoreStats;
@@ -525,13 +526,23 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       db.exec('COMMIT');
       return result;
     } catch (error) {
-      db.exec('ROLLBACK');
+      if (db.isTransaction) db.exec('ROLLBACK'); // SQLite ends it itself when the disk is full
       throw error;
     }
   };
   /** What the store's parts (library, GitHub cache) need: statements, transactions and this store's encryption. */
   const access: StoreAccess = { q, transaction, seal: (text, name) => seal(key, text, name), open: (value, name) => (value instanceof Uint8Array ? open(key, Buffer.from(value), name) : undefined) };
   let writes = 0;
+  /** Gives freed pages back, which needs some free disk itself: a full disk must not make deleting fail, so it is tried again later. */
+  let untidy = '';
+  const tidy = (sql: string) => {
+    try {
+      db.exec(sql);
+      untidy = '';
+    } catch {
+      untidy = sql;
+    }
+  };
 
   const touch = (provider: Provider, sessionRef: string, at: string) => {
     q('INSERT INTO conversations (session_ref, provider, first_at, last_at) VALUES (?, ?, ?, ?) ON CONFLICT (session_ref) DO UPDATE SET first_at = min(first_at, excluded.first_at), last_at = max(last_at, excluded.last_at)').run(sessionRef, provider, at, at);
@@ -995,23 +1006,27 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
         return Number(q('DELETE FROM conversations WHERE session_ref = ?').run(sessionRef).changes) > 0;
       });
       // Merge the index so deleted entries leave its segments, then return the freed (zeroed) pages.
-      db.exec("INSERT INTO search (search) VALUES ('optimize'); PRAGMA incremental_vacuum;");
+      tidy("INSERT INTO search (search) VALUES ('optimize'); PRAGMA incremental_vacuum;");
       return deleted;
     },
 
-    deleteAll() {
+    deleteAll(everything = false) {
       transaction(() => {
         q('DELETE FROM search').run();
         q('DELETE FROM turns').run();
         q('DELETE FROM timeline').run();
         q('DELETE FROM usage').run();
         q('DELETE FROM conversations').run();
+        q('DELETE FROM session_branches').run();
+        q('DELETE FROM github_links').run();
+        if (everything) for (const table of ['library', 'vault', 'github_items']) q(`DELETE FROM ${table}`).run();
       });
-      db.exec('VACUUM');
+      tidy('VACUUM');
     },
 
     purge(now = new Date()) {
       let deleted = 0;
+      if (untidy !== '') tidy(untidy);
       const cutoff = new Date(now.getTime() - limits.retentionDays * 86_400_000).toISOString();
       for (const row of q('SELECT session_ref FROM conversations WHERE last_at < ?').all(cutoff) as { session_ref: string }[]) {
         if (store.deleteConversation(row.session_ref)) deleted += 1;

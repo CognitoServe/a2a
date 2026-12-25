@@ -167,9 +167,14 @@ function parseReport(output: string | undefined): AclReport | undefined {
   return { user, dir, paths };
 }
 
-/** Returns stdout of a successful run, or `undefined` on any failure. Never throws. */
 /** As `runPowerShell`, without blocking the event loop. Never rejects. */
-export function runPowerShellAsync(script: string, variables: Record<string, string>): Promise<string | undefined> {
+export const runPowerShellAsync = async (script: string, variables: Record<string, string>): Promise<string | undefined> => (await runPowerShellBytes(script, variables))?.toString('utf8');
+
+/**
+ * As `runPowerShellAsync`, with bytes in and out. Secrets go through `input` and the answer only: environment variables
+ * can be read by other programs of the same user while the helper runs (PR-24). Pieces of the answer are cleared.
+ */
+export function runPowerShellBytes(script: string, variables: Record<string, string>, input?: Buffer): Promise<Buffer | undefined> {
   return new Promise((resolve) => {
     try {
       const systemRoot = process.env['SystemRoot'];
@@ -180,28 +185,32 @@ export function runPowerShellAsync(script: string, variables: Record<string, str
       const executable = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
       const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
         env: { ...process.env, ...variables },
-        stdio: ['ignore', 'pipe', 'ignore'],
+        stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
         timeout: POWERSHELL_TIMEOUT_MS,
         windowsHide: true,
       });
-      let output = '';
-      let overflow = false;
-      child.stdout.setEncoding('utf8');
-      child.stdout.on('data', (chunk: string) => {
-        output += chunk;
-        if (output.length > MAX_OUTPUT_BYTES) {
-          overflow = true;
-          child.kill();
-        }
+      const chunks: Buffer[] = [];
+      let length = 0;
+      child.stdout?.on('data', (chunk: Buffer) => {
+        chunks.push(chunk);
+        length += chunk.length;
+        if (length > MAX_OUTPUT_BYTES) child.kill();
       });
       child.on('error', () => resolve(undefined));
-      child.on('close', (code) => resolve(code === 0 && !overflow ? output : undefined));
+      child.on('close', (code) => {
+        const output = code === 0 && length <= MAX_OUTPUT_BYTES ? Buffer.concat(chunks) : undefined;
+        for (const chunk of chunks) chunk.fill(0);
+        resolve(output);
+      });
+      child.stdin?.on('error', () => undefined); // the helper ended early: its exit code tells
+      child.stdin?.end(input);
     } catch {
       resolve(undefined);
     }
   });
 }
 
+/** Returns stdout of a successful run, or `undefined` on any failure. Never throws. */
 function runPowerShell(script: string, variables: Record<string, string>): string | undefined {
   try {
     const systemRoot = process.env['SystemRoot'];

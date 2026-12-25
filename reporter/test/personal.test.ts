@@ -504,7 +504,7 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     const events = queued(root);
     assert.equal(events.length, 5);
     assertExcludes(events, [SECRET_PROMPT, 'PERSONALSECRET', ANSWER, 'codex prompt', 'p-1', 't-9']);
-    for (const name of readdirSync(join(root, 'reporter'))) {
+    for (const { name } of readdirSync(join(root, 'reporter'), { withFileTypes: true }).filter((e) => e.isFile())) {
       assertExcludes(readFileSync(join(root, 'reporter', name), 'latin1'), ['PERSONALSECRET', 'payments']);
     }
     const history = readFileSync(join(root, 'personal', 'history.db'));
@@ -608,9 +608,10 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     spawnSync(process.execPath, ['-e', `require('fs').mkdirSync(${JSON.stringify(directory)}, { recursive: true })`]);
     const write = (name: string, content: string) => writeAtomically(directory, name, content);
     const key = await loadOrCreatePersonalKey(directory, dpapiProtector, write);
-    assert.equal(key?.length, 32);
+    assert.ok(key !== undefined && key !== 'missing');
+    assert.equal(key.length, 32);
     const file = readFileSync(join(directory, 'key.dpapi'), 'utf8');
-    assert.ok(!file.includes((key as Buffer).toString('base64')));
-    assert.ok((await loadOrCreatePersonalKey(directory, dpapiProtector, write))?.equals(key as Buffer));
+    assert.ok(!file.includes(key.toString('base64')));
+    assert.deepEqual(await loadOrCreatePersonalKey(directory, dpapiProtector, write), key);
   });
 });

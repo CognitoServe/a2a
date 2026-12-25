@@ -125,7 +125,7 @@ function diagnostics(root: string): string[] {
 
 function reasons(root: string): string[] {
   return diagnostics(root).map((line) => {
-    assert.match(line, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z [a-z_]+$/, 'fixed format');
+    assert.match(line, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z [a-z_]+( kept)?$/, 'fixed format');
     return line.split(' ')[1] ?? '';
   });
 }
@@ -346,7 +346,7 @@ describe('hook entry point (real subprocesses)', { skip: !WINDOWS }, () => {
       assert.equal(existsSync(root), false, 'no directory or diagnostics created');
     });
 
-    it('records unavailable when the reporter is stopped or crashed (stale secret), and loses the event', async () => {
+    it('records unavailable when the reporter is stopped or crashed (stale secret), and keeps the event for it', async () => {
       const root = await stoppedReporterRoot();
       assertQuiet(await runHook(root, { input: payload('Stop', randomUUID()) }));
       writeFileSync(join(root, 'reporter', 'ipc-secret'), `${randomBytes(32).toString('hex')}\n`); // as after a crash
@@ -354,7 +354,8 @@ describe('hook entry point (real subprocesses)', { skip: !WINDOWS }, () => {
       assertQuiet(run);
       assert.ok(run.ms < LIFETIME_MS, `${run.ms} ms`);
       assert.deepEqual(reasons(root), ['unavailable', 'unavailable']);
-      assert.equal(storedEvents(root).length, 0, 'the events are lost');
+      assert.equal(storedEvents(root).length, 0);
+      assert.equal(readdirSync(join(root, 'reporter', 'spool')).length, 2, 'kept until the reporter runs (D-085)');
     });
   });
 

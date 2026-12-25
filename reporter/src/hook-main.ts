@@ -16,9 +16,12 @@
  * input — in `<root>\reporter\hook-failures.log`, only if that owner-only directory already exists, and only
  * while the file is below `MAX_DIAGNOSTICS_BYTES`. Rejections the reporter answers with are counted there (R8).
  * Antigravity payloads (`--provider antigravity`, D-073) use other names and carry no final message: see `deliverAntigravity`.
+ * An event the reporter could not take is kept as one small file for later (`spool.ts`, D-085); its line then ends with
+ * `kept`. After `a2a.js stop` nothing is kept or recorded: the person turned monitoring off.
  * `--root` exists for isolated tests; the default is `%USERPROFILE%\.a2a`.
  */
 
+import { randomUUID } from 'node:crypto';
 import { closeSync, fstatSync, lstatSync, openSync, writeSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
@@ -30,7 +33,8 @@ import { CLAUDE_CODE_ALLOWED_FIELDS, extractClaudeCodeMetadata } from './provide
 import { isRecording, readPersonalSettings, truncateUtf8 } from './personal-settings.js';
 import type { Provider } from './event.js';
 import { ANTIGRAVITY_ALLOWED_FIELDS, extractAntigravityMetadata, INVOCATION } from './providers/antigravity.js';
-import { isOtherProvider, sendContent, sendEvent, type ContentMetadata } from './reporter-client.js';
+import { isOtherProvider, sendContent, sendEvent, type ContentMetadata, type EventMetadata } from './reporter-client.js';
+import { isStopped, keepEvent } from './spool.js';
 import { SYNC } from './hook-sync.js';
 
 /** Internal lifetime limit (R2). Proposed value; the hook normally finishes in well under 200 ms. */
@@ -69,20 +73,46 @@ let root: string | undefined;
 let provider: Provider = 'claude-code';
 /** Set once the input names an event Claude Code runs in the background. */
 let background = false;
+/** The event being handed over, until the reporter answered. */
+let pending: EventMetadata | undefined;
+let handedOver = false;
+
+/** Failures after which the reporter may not have the event. */
+const KEEP: readonly HookDiagnostic[] = ['unavailable', 'timeout', 'server_unverified', 'protocol_error', 'lifetime_exceeded', 'internal_error'];
 
 function finish(diagnostic?: HookDiagnostic): void {
   if (finished) {
     return;
   }
   finished = true;
-  if (diagnostic !== undefined) {
-    record(diagnostic);
+  try {
+    // Once the event was handed over, only its text can be late: no event was lost.
+    if (diagnostic !== undefined && !handedOver) settle(diagnostic);
+  } catch {
+    // Never affects the agent.
   }
   process.exit(0);
 }
 
+function settle(diagnostic: HookDiagnostic): void {
+  if (root === undefined) return;
+  const directory = join(root, REPORTER_DIRECTORY_NAME);
+  if (KEEP.includes(diagnostic) && isStopped(directory)) return;
+  if (pending === undefined || !KEEP.includes(diagnostic)) return record(diagnostic);
+  const { hookEventName, sessionId, eventId = randomUUID(), ...rest } = pending;
+  record(diagnostic, keepEvent(directory, eventId, started, { hook_event_name: hookEventName, session_id: sessionId, ...rest }));
+}
+
+/** Hands the event over; until it is answered, `finish` keeps it. */
+async function handOver(metadata: EventMetadata, timeoutMs: number): ReturnType<typeof sendEvent> {
+  pending = { ...metadata, eventId: randomUUID() };
+  const result = await sendEvent(pending, { root: root as string, timeoutMs });
+  handedOver = result.ok;
+  return result;
+}
+
 /** Appends one line if the reporter directory exists and the file is below its bound. Never throws. */
-function record(diagnostic: HookDiagnostic): void {
+function record(diagnostic: HookDiagnostic, kept = false): void {
   try {
     if (root === undefined) {
       return;
@@ -95,7 +125,7 @@ function record(diagnostic: HookDiagnostic): void {
     const fd = openSync(join(directory, DIAGNOSTICS_FILE_NAME), 'a');
     try {
       if (fstatSync(fd).size < MAX_DIAGNOSTICS_BYTES) {
-        writeSync(fd, `${new Date().toISOString()} ${diagnostic}\n`);
+        writeSync(fd, `${new Date().toISOString()} ${diagnostic}${kept ? ' kept' : ''}\n`);
       }
     } finally {
       closeSync(fd);
@@ -116,7 +146,7 @@ async function deliverAntigravity(input: Buffer): Promise<void> {
   const labels = await labelsFor(root as string, { cwd: payload['cwd'] ?? (Array.isArray(folders) ? (folders[0] as unknown) : undefined) });
   const { turn, ...metadata } = found;
   const left = () => LIFETIME_MS - EXIT_RESERVE_MS - (Date.now() - started);
-  const result = await sendEvent({ ...metadata, provider: 'antigravity', ...labels }, { root: root as string, timeoutMs: Math.max(1, Math.min(1_000, left())) });
+  const result = await handOver({ ...metadata, provider: 'antigravity', ...labels }, Math.max(1, Math.min(1_000, left())));
   // A prompt is handed over only when the reporter took this model call as the start of a turn.
   const opened = result.ok && !result.duplicate && (metadata.hookEventName === 'UserPromptSubmit' || metadata.hookEventName === INVOCATION);
   if (opened && left() > 50 && isRecording(readPersonalSettings(root as string))) {
@@ -167,7 +197,7 @@ async function deliver(input: Buffer): Promise<void> {
   const labels = await labelsFor(root as string, parsed.value);
   const content = contentOf(parsed.value as Record<string, unknown>, extracted.metadata);
   const remaining = (background ? BACKGROUND_LIFETIME_MS : LIFETIME_MS) - EXIT_RESERVE_MS - (Date.now() - started);
-  const result = await sendEvent({ ...extracted.metadata, ...(provider === 'codex' ? { provider } : {}), ...labels }, { root: root as string, timeoutMs: Math.max(1, Math.min(background ? BACKGROUND_EXCHANGE_MS : 1_000, remaining)) });
+  const result = await handOver({ ...extracted.metadata, ...(provider === 'codex' ? { provider } : {}), ...labels }, Math.max(1, Math.min(background ? BACKGROUND_EXCHANGE_MS : 1_000, remaining)));
   if (content !== undefined) {
     // Personal history is best effort: its outcome is never recorded as a hook failure.
     const left = (background ? BACKGROUND_LIFETIME_MS : LIFETIME_MS) - EXIT_RESERVE_MS - (Date.now() - started);

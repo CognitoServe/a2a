@@ -75,6 +75,8 @@ function ago(iso) {
   return s < 90 ? 'just now' : s < 5400 ? Math.round(s / 60) + ' minutes ago' : s < 129600 ? Math.round(s / 3600) + ' hours ago' : Math.round(s / 86400) + ' days ago';
 }
 
+const time = (iso) => new Date(iso).toLocaleString([], { weekday: 'short', hour: 'numeric', minute: '2-digit' });
+
 /** `mode`: 'choose' (checkboxes) or 'status' (with a Connect button). */
 function renderAgents(box, mode) {
   // The person's ticks survive a refresh.
@@ -154,6 +156,10 @@ function render() {
   } else if (s.mode === 'team' && s.running && s.delivery_failures >= 3) {
     notices.push(notice('Your team’s server cannot be reached right now. ' + (s.waiting ? s.waiting + ' events wait on this computer' : 'New events wait on this computer') + ' and are sent when it answers. Personal history keeps working.'));
   }
+  // Nothing is hidden about times nobody was watching: the latest one of the last day, and events that got lost.
+  const gap = (s.gaps || []).filter((g) => g.reason === 'not_running' && Date.now() - Date.parse(g.to) < 86400000).pop();
+  if (s.running && gap) notices.push(notice('Not monitoring from ' + time(gap.from) + ' to ' + time(gap.to) + ': the computer was off, or A2A ended unexpectedly.' + (s.events_kept ? ' Agent activity that could be kept was added afterwards, without the text of prompts and replies.' : '')));
+  if (s.events_lost) notices.push(notice(s.events_lost + (s.events_lost === 1 ? ' event' : ' events') + ' of the last 7 days could not be recorded. Some sessions can show an old status. Details says why.'));
   if (!s.running) notices.push(notice('Monitoring is off, so new agent activity is not seen.'));
   $('notices').replaceChildren(...notices);
   $('team-line').replaceChildren(...(s.mode === 'team'

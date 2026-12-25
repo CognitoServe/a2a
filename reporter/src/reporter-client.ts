@@ -28,7 +28,7 @@ import { defaultKeyStoreRoot } from './key-store.js';
 import type { Counters, RejectionReason } from './ipc.js';
 import { isProvider, type Provider } from './event.js';
 import { isModelName } from './providers/antigravity.js';
-import { isActivity, isBranchName, isRepositoryLabel } from './validate.js';
+import { isActivity, isBranchName, isEventId, isRepositoryLabel } from './validate.js';
 
 /** Providers named in the frame; a frame without one is Claude Code's. */
 export type OtherProvider = Exclude<Provider, 'claude-code'>;
@@ -65,6 +65,8 @@ export interface EventMetadata {
   readonly activity?: string;
   /** The model's display name (Antigravity only, D-073): personal history on this computer, never the server. */
   readonly model?: string;
+  /** A UUID the hook made, so that a repeat of the same event is recognised (D-085). */
+  readonly eventId?: string;
 }
 
 /** Submits one event's allow-listed metadata. Never rejects: invalid arguments give `invalid_argument`. */
@@ -90,6 +92,7 @@ async function sendEventUnchecked(
     typeof metadata.sessionId !== 'string' ||
     (metadata.provider !== undefined && !isOtherProvider(metadata.provider)) ||
     (metadata.model !== undefined && !isModelName(metadata.model)) ||
+    (metadata.eventId !== undefined && !isEventId(metadata.eventId)) ||
     (metadata.repository !== undefined && !isRepositoryLabel(metadata.repository)) ||
     (metadata.branch !== undefined && (metadata.repository === undefined || !isBranchName(metadata.branch))) ||
     (metadata.activity !== undefined && !isActivity(metadata.activity))
@@ -105,6 +108,7 @@ async function sendEventUnchecked(
     ...(metadata.branch === undefined ? {} : { branch: metadata.branch }),
     ...(metadata.activity === undefined ? {} : { activity: metadata.activity }),
     ...(metadata.model === undefined ? {} : { model: metadata.model }),
+    ...(metadata.eventId === undefined ? {} : { event_id: metadata.eventId }),
   });
   if (!response.ok) {
     return response;
@@ -156,9 +160,9 @@ export async function sendContent(content: ContentMetadata, options: ClientOptio
   }
 }
 
-/** Personal history status from the running reporter; `reload` applies changed settings, `delete_all` deletes the history. */
+/** Personal history status from the running reporter; `reload` applies changed settings, `delete_all` deletes the history, `delete_everything` also the library and other saved items. */
 export async function requestPersonal(
-  action: 'status' | 'reload' | 'delete_all',
+  action: 'status' | 'reload' | 'delete_all' | 'delete_everything',
   options: ClientOptions = {},
 ): Promise<{ readonly ok: true; readonly status: Readonly<Record<string, unknown>> } | ClientFailure> {
   try {

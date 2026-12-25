@@ -66,9 +66,9 @@ export interface Note {
 // ------------------------------------------------------------------------------------------------ destinations
 
 const PRIVATE = new BlockList();
-for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]] as const) PRIVATE.addSubnet(net, bits, 'ipv4');
-// Tunnels that carry an IPv4 address inside, and documentation.
-for (const [net, bits] of [['2001::', 32], ['2001:db8::', 32], ['2002::', 16]] as const) PRIVATE.addSubnet(net, bits, 'ipv6');
+for (const [net, bits] of [['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12], ['192.0.0.0', 24], ['192.0.2.0', 24], ['192.88.99.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['198.51.100.0', 24], ['203.0.113.0', 24], ['224.0.0.0', 3]] as const) PRIVATE.addSubnet(net, bits, 'ipv4');
+// Tunnels that carry an IPv4 address inside, test networks, overlay identifiers and documentation (IANA special-purpose registry).
+for (const [net, bits] of [['2001::', 23], ['2001:db8::', 32], ['2002::', 16], ['3fff::', 20]] as const) PRIVATE.addSubnet(net, bits, 'ipv6');
 const GLOBAL6 = new BlockList();
 GLOBAL6.addSubnet('2000::', 3, 'ipv6');
 
@@ -93,7 +93,8 @@ export function checkAddress(service: Service, value: unknown): { readonly url: 
   if (service === 'discord') return (url.host === 'discord.com' || url.host === 'discordapp.com') && /^\/api\/webhooks\/\d+\/[\w-]+$/.test(url.pathname) && url.search === '' ? { url: url.href } : 'A Discord address looks like https://discord.com/api/webhooks/…';
   // Node connects to a literal address without asking the lookup below, so these are refused here.
   if (isIP(url.hostname.replace(/^\[|\]$/g, '')) !== 0) return 'Use the name of the service, not a number address.';
-  if (!url.hostname.includes('.') || /\.(local|localhost|internal|lan|home\.arpa)\.?$/i.test(url.hostname)) return 'Addresses on this computer or a private network are not possible.';
+  const host = url.hostname.replace(/\.+$/, '');
+  if (!host.includes('.') || /\.(local|localhost|internal|lan|home|corp|intranet|private|home\.arpa)$/i.test(host)) return 'Addresses on this computer or a private network are not possible.';
   return { url: url.href };
 }
 

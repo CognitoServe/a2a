@@ -12,7 +12,7 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
@@ -83,6 +83,21 @@ fn configured(rt: &Runtime) -> bool {
         let dir = root.join("reporter");
         dir.join("local-only.json").exists() || std::fs::read_dir(&dir).map(|e| e.flatten().any(|f| f.file_name().to_string_lossy().starts_with("credential"))).unwrap_or(false)
     }).unwrap_or(false)
+}
+
+/// `a2a.js stop` leaves this mark until the next start: the person turned monitoring off, so nothing starts it again.
+fn stopped_on_purpose(rt: &Runtime) -> bool {
+    data_folder(rt).is_some_and(|root| root.join("reporter").join("stopped").exists())
+}
+
+/// How long to wait before starting a reporter that ended by itself again: soon at first, then every five minutes.
+fn restart_wait(tries: u32) -> Duration {
+    Duration::from_secs(match tries {
+        0 => 0,
+        1 => 30,
+        2 => 60,
+        _ => 300,
+    })
 }
 
 /// What the reporter last wrote for the tray (`live.ts`): counts, and at most six sessions by agent and project label.
@@ -427,9 +442,25 @@ fn main() {
                 }
                 let mut shown: Option<(bool, Live)> = None;
                 let mut running = false;
+                // Starting a reporter that ended unexpectedly again (D-085); `since` is when it was last seen to start.
+                let (mut tries, mut tried, mut since) = (0u32, Instant::now(), Instant::now());
                 for round in 0u64.. {
                     if round % 3 == 0 {
-                        running = reporter_running(&rt);
+                        let runs = reporter_running(&rt);
+                        if runs && !running {
+                            since = Instant::now();
+                        }
+                        running = runs;
+                        if running && since.elapsed() > Duration::from_secs(300) {
+                            tries = 0;
+                        }
+                        if !running && configured(&rt) && !stopped_on_purpose(&rt) && tried.elapsed() >= restart_wait(tries) {
+                            tries += 1;
+                            tried = Instant::now();
+                            let _ = cli(&rt, &["start"]);
+                            running = reporter_running(&rt);
+                            since = Instant::now();
+                        }
                     }
                     let now = (running, if running { live(&rt) } else { Live::default() });
                     if shown.as_ref() != Some(&now) {
@@ -463,6 +494,12 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_reporter_that_keeps_ending_is_started_ever_more_rarely() {
+        let waits: Vec<u64> = (0..6).map(|n| restart_wait(n).as_secs()).collect();
+        assert_eq!(waits, [0, 30, 60, 300, 300, 300]);
+    }
 
     #[test]
     fn tray_texts_name_agent_project_and_state_only() {

@@ -7,7 +7,7 @@
  *   node reporter/dist/src/a2a.js start | stop | status [--project <folder>]
  *   node reporter/dist/src/a2a.js label  <folder> (--name <label> [--branch] | --remove) [--yes]
  *   node reporter/dist/src/a2a.js remove [--project <folder>] [--delete-data] [--yes]
- *   node reporter/dist/src/a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open | delete --all [--yes]
+ *   node reporter/dist/src/a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open | delete --all [--library] [--yes]
  *
  * - `setup`, `hooks`, `label` and `remove` change nothing without `--yes`: they say what they would do. The scope is always
  *   named: `--user` (every session of this user) or `--project` (sessions working in that folder).
@@ -28,7 +28,7 @@ import { claudeUsage, codexUsage } from './usage-config.js';
 import { readUsageToken, USAGE_TOKEN_FILE_NAME } from './personal-usage.js';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +48,8 @@ import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME, protectionFor } from './key-st
 import { changeLabel, LABELS_FILE_NAME, readLabels, serializeLabels } from './labels.js';
 import { loadOrCreateReporterId, openReporterDirectory, readLastEvents, REPORTER_ID_FILE_NAME, writeAtomically } from './reporter.js';
 import { requestPersonal, requestStatus, requestStop } from './reporter-client.js';
+import { readGaps, type Gap } from './health.js';
+import { STOPPED_FILE_NAME } from './spool.js';
 import {
   DEFAULT_SETTINGS,
   HISTORY_FILE_NAME,
@@ -60,7 +62,6 @@ import {
   SETTINGS_FILE_NAME,
   VIEWER_FILE_NAME,
 } from './personal-settings.js';
-import { isRepositoryLabel } from './validate.js';
 
 const HOOK = fileURLToPath(new URL('./hook.js', import.meta.url));
 const REPORTER_MAIN = fileURLToPath(new URL('./reporter-main.js', import.meta.url));
@@ -82,7 +83,7 @@ const USAGE = `usage:
   a2a.js start | stop | status [--project <folder> | --json]
   a2a.js label <folder> (--name <label> [--branch] | --remove) [--yes]
   a2a.js remove [--project <folder>] [--delete-data] [--yes]
-  a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open [--print] | delete --all [--yes]
+  a2a.js personal on [--retention-days <n>] [--max-mb <n>] [--yes] | off | status | open [--print] | delete --all [--library] [--yes]
   a2a.js local-only on | off | status   (no team server: keep nothing for delivery; personal history keeps working)`;
 
 export interface Io {
@@ -114,7 +115,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   label: ['--name', '--branch', '--remove', '--yes'],
   remove: ['--project', '--delete-data', '--yes'],
   connect: ['--yes', '--no-autostart', '--claude', '--codex', '--antigravity'],
-  personal: ['--retention-days', '--max-mb', '--all', '--yes', '--print'],
+  personal: ['--retention-days', '--max-mb', '--all', '--library', '--yes', '--print'],
   usage: ['--claude', '--codex', '--yes'],
   notify: [],
   'local-only': [],
@@ -178,6 +179,7 @@ const isRunning = async (root: string) => (await requestStatus({ root })).ok;
 
 /** Starts the reporter as a background process of this user, unless one runs already. */
 async function startReporterProcess(root: string, env: NodeJS.ProcessEnv): Promise<'started' | 'already running'> {
+  rmSync(join(root, REPORTER_DIRECTORY_NAME, STOPPED_FILE_NAME), { force: true });
   if (await isRunning(root)) return 'already running';
   // Without the development variables: this reporter delivers only to the server it was enrolled with.
   const clean = Object.fromEntries(Object.entries(env).filter(([name]) => !/^A2A_/i.test(name)));
@@ -193,7 +195,18 @@ async function startReporterProcess(root: string, env: NodeJS.ProcessEnv): Promi
   throw new Error(`the reporter did not start; run it in this window to see why: node "${REPORTER_MAIN}" --root "${root}"`);
 }
 
-async function stopReporterProcess(root: string): Promise<'stopped' | 'not running'> {
+/**
+ * `byPerson`: monitoring is turned off on purpose, so until the next start hooks keep nothing and nothing counts as lost.
+ * The installer sets `A2A_RESTARTING` while it replaces the program: events of that minute are kept for the new one.
+ */
+async function stopReporterProcess(root: string, byPerson = false): Promise<'stopped' | 'not running'> {
+  if (byPerson && existsSync(join(root, REPORTER_DIRECTORY_NAME))) {
+    try {
+      writeFileSync(join(root, REPORTER_DIRECTORY_NAME, STOPPED_FILE_NAME), '');
+    } catch {
+      // Then hooks record the events of this time as not handed over, as they are.
+    }
+  }
   const asked = await requestStop({ root, timeoutMs: 5_000 });
   if (!asked.ok) {
     if (asked.code === 'unavailable') return 'not running';
@@ -402,6 +415,7 @@ async function statusJson(io: Io, root: string): Promise<number> {
   } catch {
     // no event yet
   }
+  const lost = lostEvents(root, Date.now());
   const hooks = hookStates(root, io.env);
   const found = agentsHere(io);
   const agent = (provider: Provider, state: string) => ({
@@ -420,6 +434,10 @@ async function statusJson(io: Io, root: string): Promise<number> {
       delivery_failures: typeof stats?.['consecutive_failures'] === 'number' ? stats['consecutive_failures'] : 0,
       agents: [agent('claude-code', hooks.claude_code), agent('codex', hooks.codex), agent('antigravity', hooks.antigravity)],
       personal: readPersonalSettings(root)?.enabled === true,
+      // Whether anything was missed (D-085): the last 7 days.
+      events_lost: lost.count,
+      events_kept: lost.kept,
+      gaps: recentGaps(root, Date.now()),
     }),
   );
   return 0;
@@ -452,6 +470,7 @@ async function status(io: Io, root: string, project: string | undefined): Promis
   }
   sayCoverage(io, root);
   sayLostEvents(io, root, Date.now());
+  sayGaps(io, root, Date.now());
   const labels = readLabels(root);
   io.say(`Folder labels: ${labels === undefined ? 'the file cannot be read, so no labels are sent' : labels.length === 0 ? 'none' : ''}`.trimEnd());
   for (const l of labels ?? []) io.say(`  ${l.folder}: "${l.repository}"${l.branch ? ' and the current branch' : ''}`);
@@ -493,7 +512,7 @@ function sayCoverage(io: Io, root: string): void {
         io.say('  No Antigravity event has reached this reporter yet. Start a new conversation in Antigravity and send a message.');
       } else if (last !== undefined) io.say(`  Last ${name} event received: ${new Date(last).toISOString().replace('T', ' ').slice(0, 16)} UTC`);
     }
-    else io.say(`${name}: only sessions in folders set up with --project report; others do not appear. Check a folder with: status --project <folder>`);
+    else io.say(`${name}: not connected for every session. Only folders set up with --project report, if any; check one with: status --project <folder>`);
   }
   io.say('Sessions opened before the hooks were added may not report, or show "Start not observed".');
 }
@@ -509,10 +528,11 @@ const LOST_REASON: Readonly<Record<string, string>> = {
 };
 const LOST_WINDOW_MS = 7 * 86_400_000;
 
-/** Events lost in the last 7 days, from `hook-failures.log`: counts and causes, never more. */
-export function lostEvents(root: string, now: number): { count: number; latest: string | undefined; causes: Map<string, number> } {
+/** Events lost in the last 7 days, from `hook-failures.log`, and those kept and added later (D-085): counts and causes, never more. */
+export function lostEvents(root: string, now: number): { count: number; kept: number; latest: string | undefined; causes: Map<string, number> } {
   const causes = new Map<string, number>();
   let count = 0;
+  let kept = 0;
   let latest: string | undefined;
   let text = '';
   try {
@@ -521,19 +541,34 @@ export function lostEvents(root: string, now: number): { count: number; latest: 
     // no file: nothing recorded
   }
   for (const line of text.split('\n')) {
-    const [at, reason] = line.split(' ');
+    const [at, reason, outcome] = line.split(' ');
     const cause = reason === undefined ? undefined : LOST_REASON[reason];
     const time = Date.parse(at ?? '');
     if (cause === undefined || Number.isNaN(time) || now - time > LOST_WINDOW_MS) continue;
+    if (outcome === 'kept') {
+      kept += 1;
+      continue;
+    }
     count += 1;
     causes.set(cause, (causes.get(cause) ?? 0) + 1);
     if (latest === undefined || (at as string) > latest) latest = at;
   }
-  return { count, latest, causes };
+  return { count, kept, latest, causes };
+}
+
+const recentGaps = (root: string, now: number) => readGaps(join(root, REPORTER_DIRECTORY_NAME)).filter((gap) => now - Date.parse(gap.to) <= LOST_WINDOW_MS);
+const GAP_REASON: Readonly<Record<Gap['reason'], string>> = { stopped: 'stopped', not_running: 'computer off, or A2A ended unexpectedly', asleep: 'computer asleep' };
+
+/** When nobody was watching: the last few gaps of 7 days. */
+function sayGaps(io: Io, root: string, now: number): void {
+  const gaps = recentGaps(root, now);
+  io.say(`Times without monitoring in the last 7 days: ${gaps.length === 0 ? 'none recorded' : gaps.length}`);
+  for (const gap of gaps.slice(-5)) io.say(`  ${new Date(gap.from).toLocaleString()} to ${new Date(gap.to).toLocaleString()}: ${GAP_REASON[gap.reason]}`);
 }
 
 function sayLostEvents(io: Io, root: string, now: number): void {
   const lost = lostEvents(root, now);
+  if (lost.kept > 0) io.say(`Events kept while A2A did not answer, and added when it ran again: ${lost.kept} in the last 7 days (their time and kind; not the text of prompts and replies)`);
   if (lost.count === 0) {
     io.say('Events lost in the last 7 days: none recorded');
     return;
@@ -665,6 +700,7 @@ const DISCLOSURE = [
 const PROBLEM: Readonly<Record<string, string>> = {
   settings_invalid: 'the settings file is unreadable; turn it on again',
   folder_insecure: 'the personal folder is accessible to others; nothing was opened',
+  key_missing: 'the history is there but its key file (personal\\key.dpapi) is gone, so nothing was opened or changed. Restore the key file from a backup; or, to start again without the old history: a2a.js personal delete --all',
   key_unavailable: 'the encryption key could not be created or unlocked (Windows DPAPI)',
   store_unavailable: 'the history file could not be opened (another key, or damaged)',
   viewer_unavailable: 'the local viewer could not start',
@@ -860,12 +896,12 @@ async function personal(io: Io, root: string, words: readonly string[], flags: F
     const files = [HISTORY_FILE_NAME, `${HISTORY_FILE_NAME}-journal`, PERSONAL_KEY_FILE_NAME].map((name) => join(directory, name)).filter((path) => existsSync(path));
     if (!flags.has('--yes')) {
       io.say(`Would delete all personal history on this computer for good${files.length === 0 ? ' (there is none)' : ''}.`);
-      if (files.length > 0) io.say('Your library, budgets and GitHub connection stay if personal history is on now. If it is off, or A2A is not running, they are deleted too: export the library first.');
+      if (files.length > 0) io.say(flags.has('--library') ? 'This includes your library, budgets, notification destinations and GitHub connection: export the library first.' : 'Your library, budgets, notification destinations and GitHub connection stay if personal history is on now; add --library to delete them too. If it is off, or A2A is not running, the whole file is deleted, with them: export the library first.');
       io.say(NOTHING_CHANGED);
       return 0;
     }
-    const answer = await requestPersonal('delete_all', { root, timeoutMs: 30_000 });
-    if (answer.ok) io.say('Deleted all personal history on this computer.');
+    const answer = await requestPersonal(flags.has('--library') ? 'delete_everything' : 'delete_all', { root, timeoutMs: 30_000 });
+    if (answer.ok) io.say(`Deleted all personal history on this computer${flags.has('--library') ? ', with the library and everything saved beside it' : '. Your library, budgets, notification destinations and GitHub connection were kept if history was on'}.`);
     else if (answer.code === 'unavailable') {
       for (const path of files) rmSync(path, { force: true });
       io.say('Deleted all personal history on this computer, and its key.');
@@ -900,7 +936,7 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
     if (command === 'unlink') return await unlinkDevice(io, root, flags);
     if (command === 'status') return flags.has('--json') ? await statusJson(io, root) : await status(io, root, flags.get('--project'));
     if (command === 'remove') return await remove(io, root, flags);
-    io.say(`Reporter: ${command === 'start' ? await startReporterProcess(root, io.env) : await stopReporterProcess(root)}`);
+    io.say(`Reporter: ${command === 'start' ? await startReporterProcess(root, io.env) : await stopReporterProcess(root, io.env['A2A_RESTARTING'] !== '1')}`);
     return 0;
   } catch (error) {
     io.say(`a2a: ${error instanceof Error ? error.message : 'failed'}`);

@@ -584,7 +584,7 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
       for (const path of [secretPath(root), countersPath(root), join(reporterDir(root), 'reporter-id')]) {
         assert.equal(isOwnerOnlySddl(sddlOf(path), USER_SID, false), true);
       }
-      assert.deepEqual(readdirSync(reporterDir(root)).sort(), ['counters.json', 'ipc-secret', 'live.json', 'reporter-id']);
+      assert.deepEqual(readdirSync(reporterDir(root)).sort(), ['alive.json', 'counters.json', 'ipc-secret', 'live.json', 'reporter-id', 'spool']);
       // The installation ID is a random UUID and survives a restart (D-033).
       const id = readFileSync(join(reporterDir(root), 'reporter-id'), 'utf8');
       assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\n$/);
@@ -726,12 +726,12 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
       assert.equal(storedEvents(root).length, 200);
     });
 
-    it('drops connections beyond maxConnections and counts them', async () => {
+    it('makes room for a request when only silent connections fill it, and counts the one it drops (PR-13)', async () => {
       const root = freshRoot();
       const reporter = await start(root, { maxConnections: 4, requestTimeoutMs: 3_000 });
       const idle = Array.from({ length: 4 }, () => raw(root, { hello: null, waitMs: 1_500 }));
       await sleep(300);
-      assert.deepEqual(await sendEvent(event(), { root }), { ok: false, code: 'unavailable' });
+      assert.deepEqual(await sendEvent(event(), { root }), { ok: true, duplicate: false });
       await Promise.all(idle);
       await sleep(100);
       assert.deepEqual(rejected(reporter.counters()), { connection_limit: 1 });
@@ -907,27 +907,28 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
     it('serves no request before protection is verified and closes connections made during start-up (F2)', async () => {
       const root = freshRoot();
       // 4 s, not 1.5 s: under a loaded full-suite run the two connections below could arrive after protection completed
-      // (then they are ordinary connections, closed only by the 10 s request timeout), which failed this test once (EXP-4.46).
+      // (then they are ordinary connections, closed only by the request timeout), which failed this test once (EXP-4.46).
       const outcome = await withPipeRestrictionDelayed(4_000, async () => {
-        const starting = startReporter({ root, requestTimeoutMs: 10_000 });
+        const starting = startReporter({ root, requestTimeoutMs: 60_000 });
         let reachable = 'ENOENT';
-        for (const deadline = Date.now() + 30_000; reachable !== 'connected' && Date.now() < deadline; ) {
+        for (const deadline = Date.now() + 90_000; reachable !== 'connected' && Date.now() < deadline; ) {
           await sleep(20);
           reachable = await probe(root);
         }
         assert.equal(reachable, 'connected', 'listening, protection still pending');
         assert.equal(existsSync(secretPath(root)), false);
         const opened = Date.now();
-        const idle = raw(root, { hello: null, waitMs: 20_000 }).then((frames) => ({ frames, after: Date.now() - opened }));
+        const idle = raw(root, { hello: null, waitMs: 80_000 }).then((frames) => ({ frames, after: Date.now() - opened }));
         const refused = await raw(root);
         const started = await starting;
-        return { started, idle: await idle, refused };
+        const ready = Date.now() - opened;
+        return { started, ready, idle: await idle, refused };
       });
       assert.ok(outcome.started.ok);
       open.push(outcome.started.reporter);
       assert.deepEqual(outcome.refused.at(-1), { v: 1, type: 'result', ok: false, code: 'unavailable' }, 'a hello before ready');
-      assert.deepEqual(outcome.idle.frames, [], 'closed by the reporter at ready, not by the 10 s request timeout');
-      assert.ok(outcome.idle.after < 9_000, `closed after ${outcome.idle.after} ms`);
+      assert.deepEqual(outcome.idle.frames, [], 'closed by the reporter at ready, not by the 60 s request timeout');
+      assert.ok(outcome.idle.after < outcome.ready + 2_000, `closed after ${outcome.idle.after} ms, ready after ${outcome.ready} ms`);
       assert.deepEqual(rejected(outcome.started.reporter.counters()), {}, 'start-up connections are not counted');
       assert.deepEqual(await sendEvent(event(), { root }), { ok: true, duplicate: false });
     });

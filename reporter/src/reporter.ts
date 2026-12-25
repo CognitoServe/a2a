@@ -87,7 +87,9 @@ import { localOnlyReader } from './local-only.js';
 import { createPersonalController, type PersonalController } from './personal.js';
 import { dpapiProtector, type KeyProtector } from './personal-key.js';
 import { MAX_TEXT_BYTES, readPersonalSettings } from './personal-settings.js';
-import { isActivity, isBranchName, isRepositoryLabel, validateEvent } from './validate.js';
+import { startHealth } from './health.js';
+import { keptEvents, MAX_SPOOL_AGE_MS, remove as removeKept, SPOOL_DIRECTORY, STOPPED_FILE_NAME } from './spool.js';
+import { isActivity, isBranchName, isEventId, isRepositoryLabel, validateEvent } from './validate.js';
 
 export { REJECTION_REASONS, type Counters, type RejectionReason } from './ipc.js';
 
@@ -197,7 +199,17 @@ const STATUS_KEYS = ['v', 'type', 'proof'] as const;
 const CONTENT_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id', 'at', 'text_b64', 'truncated'] as const;
 const PERSONAL_KEYS = ['v', 'type', 'proof', 'action'] as const;
 /** An event may also name its provider (Codex, checkpoint 6) and carry labels (D-040). */
-const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch', 'activity', 'model', 'turn', 'at', 'text_b64', 'truncated', 'action'] as const;
+const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch', 'activity', 'model', 'event_id', 'turn', 'at', 'text_b64', 'truncated', 'action'] as const;
+/** An event a hook kept for later (`spool.ts`). */
+const KEPT_KEYS = ['v', 'event_id', 'at', 'hook_event_name', 'session_id', 'provider', 'repository', 'branch', 'activity', 'model'] as const;
+const DRAIN_SLICE = 20;
+const DRAIN_POLL_MS = 5_000;
+/** An event kept for longer than this is history: it raises no notification and changes nothing that shows the present. */
+const LATE_MS = 2 * 60_000;
+/** Event IDs remembered to recognise a repeat of an event whose answer the hook never got. */
+const REMEMBERED_IDS = 4_096;
+/** When all connections are taken, one this old that still has not made its request gives way (a hook needs milliseconds). */
+const IDLE_MS = 250;
 const CONTENT_EVENTS: Readonly<Record<string, 'prompt' | 'response'>> = { UserPromptSubmit: 'prompt', Stop: 'response' };
 const TURN_KEY = /^[A-Za-z0-9._:-]{1,128}$/;
 const BASE64_TEXT = /^[A-Za-z0-9+/]*={0,2}$/;
@@ -403,8 +415,33 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       return fail('storage_failed');
     }
     service.markReady(loaded);
+    try {
+      rmSync(join(directory, STOPPED_FILE_NAME), { force: true }); // however it was started, monitoring is on again (D-085)
+      mkdirSync(join(directory, SPOOL_DIRECTORY), { recursive: true }); // inherits this folder's owner-only access
+    } catch {
+      // Without it hooks record a lost event instead of keeping it.
+    }
+    const health = startHealth(directory, (name, content) => writeAtomically(directory, name, content));
+    let drainTimer: NodeJS.Timeout | undefined;
+    const ready = service;
+    let ended = false;
+    const drain = () => {
+      if (ended) return;
+      const items = keptEvents(directory, DRAIN_SLICE);
+      let retry = false;
+      for (const { path, content } of items) {
+        retry = content !== undefined && ready.recover(content) === 'later';
+        if (retry) break; // no room for it now: it stays where it is
+        removeKept(path);
+      }
+      // In small slices, so that live hooks are answered in between.
+      drainTimer = setTimeout(drain, items.length === DRAIN_SLICE && !retry ? 20 : DRAIN_POLL_MS);
+      drainTimer.unref();
+    };
+    const historyOpened = readPersonalSettings(root)?.enabled === true ? personal.reload() : Promise.resolve();
+    // The history first (Windows unlocks its key): otherwise its part of a kept event would be missing.
+    void historyOpened.then(drain, drain);
     live.tick(); // replaces what an earlier run left
-    if (readPersonalSettings(root)?.enabled === true) void personal.reload();
 
     let saveTimer: NodeJS.Timeout | undefined;
     // Agent process counts for heartbeats (D-048), only when asked for (the long-running reporter, never tests by default).
@@ -485,6 +522,9 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       closing ??= (async () => {
         clearInterval(notifyTimer);
         clearInterval(budgetTimer);
+        ended = true;
+        clearTimeout(drainTimer);
+        health.stop();
         live.stop();
         removeFile(join(directory, LIVE_FILE_NAME));
         discovery?.stop();
@@ -619,6 +659,9 @@ function createService(options: ServiceOptions) {
   let flushTimer: NodeJS.Timeout | undefined;
   let closing: Promise<void> | undefined;
   const sockets = new Set<net.Socket>();
+  /** Connections that have not made their request yet, oldest first. */
+  const open = new Map<net.Socket, { readonly since: number; spoke: boolean }>();
+  const seenIds = new Set<string>();
   const turns = createTurnTracker();
   const providerOf = (request: Readonly<Record<string, unknown>>): Provider => (isOtherProvider(request['provider']) ? request['provider'] : 'claude-code');
 
@@ -643,16 +686,88 @@ function createService(options: ServiceOptions) {
   };
 
   const server = net.createServer({ allowHalfOpen: false });
-  server.maxConnections = options.maxConnections;
-  server.on('drop', () => {
-    if (state === 'ready') {
-      increment('connection_limit');
+  server.on('connection', (socket) => {
+    // Connections that say nothing must not keep hooks out (PR-13).
+    if (open.size >= options.maxConnections) {
+      if (state === 'ready') increment('connection_limit');
+      const idle = [...open].find(([, c]) => !c.spoke) ?? [...open].find(([, c]) => Date.now() - c.since > IDLE_MS);
+      (idle?.[0] ?? socket).destroy();
+      if (idle === undefined) return;
+      open.delete(idle[0]);
     }
+    open.set(socket, { since: Date.now(), spoke: false });
+    handleConnection(socket);
   });
-  server.on('connection', (socket) => handleConnection(socket));
   server.on('error', () => {
     // Listening errors are reported by `listen`; later server errors leave existing state untouched.
   });
+
+  /**
+   * Validates one event's fields and stores it; the reason if it is refused. `after` is the work that must not delay the
+   * hook's answer (review F-2). A `late` event happened while the reporter was away (D-085): it takes its place in the
+   * history at its own time, and changes nothing that is about now.
+   */
+  function accept(request: Readonly<Record<string, unknown>>, at: Date, late: boolean): RejectionReason | { readonly duplicate: boolean; readonly after?: () => void } {
+    const { repository, branch, activity, model, event_id: eventId } = request;
+    const provider = providerOf(request);
+    const sessionId = typeof request['session_id'] === 'string' ? request['session_id'].toLowerCase() : '';
+    if (
+      (model !== undefined && (provider !== 'antigravity' || !isModelName(model))) ||
+      (repository !== undefined && !isRepositoryLabel(repository)) ||
+      (branch !== undefined && !isBranchName(branch)) ||
+      (activity !== undefined && !isActivity(activity)) ||
+      (eventId !== undefined && !isEventId(eventId))
+    ) {
+      return 'invalid_metadata';
+    }
+    if (eventId !== undefined && seenIds.has(eventId)) {
+      increment('duplicate');
+      return { duplicate: true };
+    }
+    const labels = { ...(repository === undefined ? {} : { repository }), ...(branch === undefined ? {} : { branch }) };
+    let hookEvent = request['hook_event_name'];
+    if (provider === 'antigravity' && hookEvent === INVOCATION) {
+      // A model call within a turn is not an event; one after the turn ended opens the next turn (D-073).
+      if (!turns.opensTurn(sessionId)) return { duplicate: true };
+      hookEvent = 'UserPromptSubmit';
+    }
+    const normalized = normalizeClaudeCodeHookInput(JSON.stringify({ hook_event_name: hookEvent, session_id: request['session_id'] }), options.key, at, provider, labels);
+    if (!normalized.ok) {
+      const code = normalized.error.code;
+      return code === 'unsupported_event' ? 'unsupported_event' : code === 'invalid_key' || code === 'internal_error' ? 'internal_error' : 'invalid_metadata';
+    }
+    // The category the hook derived (D-045) is kept on tool and permission events only, and validated again.
+    const event = validateEvent({ ...normalized.event, ...(eventId === undefined ? {} : { event_id: eventId }), ...(activity !== undefined && ACTIVITY_EVENT_TYPES.includes(normalized.event.event_type) ? { activity } : {}) });
+    if (!event.ok) return 'invalid_metadata';
+    // Local-only use keeps nothing for a server, so the queue never fills and stops personal history (D-066).
+    const stored = options.localOnly?.() === true ? { ok: true as const, duplicate: false } : options.queue.enqueue(event.event);
+    if (!stored.ok) {
+      const code = stored.error.code;
+      return code === 'queue_full' || code === 'write_failed' ? code : 'internal_error';
+    }
+    if (eventId !== undefined) {
+      seenIds.add(eventId);
+      if (seenIds.size > REMEMBERED_IDS) seenIds.delete(seenIds.values().next().value as string);
+    }
+    increment(stored.duplicate ? 'duplicate' : 'accepted');
+    if (provider === 'antigravity') turns.saw(sessionId, hookEvent as string);
+    const { session_ref: sessionRef, event_type: type, observed_at: observed, repository: project, branch: onBranch } = event.event;
+    if (!late) {
+      options.onProviderEvent?.(provider);
+      options.onSessionEvent?.(provider, sessionId, type);
+    }
+    return {
+      duplicate: stored.duplicate,
+      after: () => {
+        if (stored.duplicate) return;
+        options.onEnqueued();
+        if (!late) options.notifier?.event({ provider, sessionRef, type, project });
+        if (options.personal?.isOpen() === true) {
+          options.personal.event({ provider, sessionRef, at: observed, type, ...(model === undefined ? {} : { model: model as string }), ...(activity === undefined ? {} : { activity: activity as string }), ...(project === undefined ? {} : { project }), ...(onBranch === undefined ? {} : { branch: onBranch }) });
+        }
+      },
+    };
+  }
 
   function handleConnection(socket: net.Socket): void {
     sockets.add(socket);
@@ -667,6 +782,7 @@ function createService(options: ServiceOptions) {
 
     const finish = (frame: object) => {
       stage = 'done';
+      open.delete(socket);
       clearTimeout(timer);
       const bytes = encodeFrame(frame);
       if (bytes === undefined) {
@@ -692,6 +808,7 @@ function createService(options: ServiceOptions) {
     socket.on('close', () => {
       clearTimeout(timer);
       sockets.delete(socket);
+      open.delete(socket);
       // A connection that never sent a byte carried no event (the start-up DACL check's own connections are
       // delivered late, after `spawnSync` returns), so only partial requests are counted.
       if (stage !== 'done' && counted && received) {
@@ -705,6 +822,8 @@ function createService(options: ServiceOptions) {
           return;
         }
         received = true;
+        const mine = open.get(socket);
+        if (mine !== undefined) mine.spoke = true;
         const lines = reader.push(chunk);
         if (lines === 'oversized') {
           reject('oversized_request');
@@ -759,7 +878,7 @@ function createService(options: ServiceOptions) {
             ? PERSONAL_KEYS
             : request?.['type'] === 'event'
           ? (request['provider'] === undefined || isOtherProvider(request['provider'])) && (request['branch'] === undefined || request['repository'] !== undefined)
-            ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch', 'activity', 'model'] as const).filter((key) => request[key] !== undefined)]
+            ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch', 'activity', 'model', 'event_id'] as const).filter((key) => request[key] !== undefined)]
             : undefined
           : request?.['type'] === 'status' || (request?.['type'] === 'stop' && options.onStop !== undefined)
             ? STATUS_KEYS
@@ -804,64 +923,10 @@ function createService(options: ServiceOptions) {
         setImmediate(() => options.onStop?.());
         return;
       }
-      const { repository, branch, activity, model } = request;
-      const provider = providerOf(request);
-      const sessionId = typeof request['session_id'] === 'string' ? request['session_id'].toLowerCase() : '';
-      if (
-        (model !== undefined && (provider !== 'antigravity' || !isModelName(model))) ||
-        (repository !== undefined && !isRepositoryLabel(repository)) ||
-        (branch !== undefined && !isBranchName(branch)) ||
-        (activity !== undefined && !isActivity(activity))
-      ) {
-        reject('invalid_metadata');
-        return;
-      }
-      const labels = { ...(repository === undefined ? {} : { repository }), ...(branch === undefined ? {} : { branch }) };
-      // The frame's other keys are ignored by the normalizer, which reads only the two allow-listed fields.
-      let input: Buffer | string = line;
-      let hookEvent = request['hook_event_name'];
-      if (provider === 'antigravity' && hookEvent === INVOCATION) {
-        // A model call within a turn is not an event; one after the turn ended opens the next turn (D-073).
-        if (!turns.opensTurn(sessionId)) return finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: true });
-        hookEvent = 'UserPromptSubmit';
-        input = JSON.stringify({ hook_event_name: hookEvent, session_id: sessionId });
-      }
-      const normalized = normalizeClaudeCodeHookInput(input, options.key, new Date(), provider, labels);
-      if (!normalized.ok) {
-        const code = normalized.error.code;
-        reject(code === 'unsupported_event' ? 'unsupported_event' : code === 'invalid_key' || code === 'internal_error' ? 'internal_error' : 'invalid_metadata');
-        return;
-      }
-      // The category the hook derived (D-045) is kept on tool and permission events only, and validated again.
-      const event = activity !== undefined && ACTIVITY_EVENT_TYPES.includes(normalized.event.event_type) ? validateEvent({ ...normalized.event, activity }) : { ok: true as const, event: normalized.event };
-      if (!event.ok) {
-        reject('invalid_metadata');
-        return;
-      }
-      // Local-only use keeps nothing for a server, so the queue never fills and stops personal history (D-066).
-      const stored = options.localOnly?.() === true ? { ok: true as const, duplicate: false } : options.queue.enqueue(event.event);
-      if (!stored.ok) {
-        const code = stored.error.code;
-        reject(code === 'queue_full' ? 'queue_full' : code === 'write_failed' ? 'write_failed' : 'internal_error');
-        return;
-      }
-      increment(stored.duplicate ? 'duplicate' : 'accepted');
-      if (provider === 'antigravity') turns.saw(sessionId, hookEvent as string);
-      options.onProviderEvent?.(provider);
-      options.onSessionEvent?.(provider, sessionId, event.event.event_type);
-      finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: stored.duplicate });
-      if (!stored.duplicate) {
-        options.onEnqueued();
-      }
-      // After the hook has its answer (review F-2): the timeline write never delays it.
-      if (!stored.duplicate) {
-        const { session_ref: sessionRef, event_type: type, repository: project } = event.event;
-        options.notifier?.event({ provider, sessionRef, type, project });
-      }
-      if (!stored.duplicate && options.personal?.isOpen() === true) {
-        const { session_ref: sessionRef, observed_at: at, event_type: type, repository: project, branch: onBranch } = event.event;
-        options.personal.event({ provider, sessionRef, at, type, ...(model === undefined ? {} : { model: model as string }), ...(activity === undefined ? {} : { activity }), ...(project === undefined ? {} : { project }), ...(onBranch === undefined ? {} : { branch: onBranch }) });
-      }
+      const taken = accept(request, new Date(), false);
+      if (typeof taken === 'string') return reject(taken);
+      finish({ v: IPC_VERSION, type: 'result', ok: true, duplicate: taken.duplicate });
+      taken.after?.();
     }
 
     /** Personal history requests are answered without touching the Level 1 counters. */
@@ -912,9 +977,9 @@ function createService(options: ServiceOptions) {
 
     function handlePersonal(action: unknown): void {
       const personal = options.personal;
-      if (personal === undefined || (action !== 'status' && action !== 'reload' && action !== 'delete_all')) return answer({ type: 'result', ok: false, code: 'malformed_request' });
+      if (personal === undefined || (action !== 'status' && action !== 'reload' && action !== 'delete_all' && action !== 'delete_everything')) return answer({ type: 'result', ok: false, code: 'malformed_request' });
       if (action === 'reload') void personal.reload(); // can take seconds (DPAPI); the caller asks for the status
-      const deleted = action === 'delete_all' ? personal.deleteAll() : true;
+      const deleted = action === 'delete_all' || action === 'delete_everything' ? personal.deleteAll(action === 'delete_everything') : true;
       answer({ type: 'personal', ok: deleted, opening: action === 'reload', ...personal.status() });
     }
   }
@@ -950,6 +1015,22 @@ function createService(options: ServiceOptions) {
       state = 'ready';
     },
     counters: snapshot,
+    /** Takes in an event a hook kept while the reporter was away; `later` if there is no room for it now. */
+    recover(content: Buffer): 'done' | 'later' {
+      const parsed = parseHookInput(content, KEPT_KEYS);
+      const kept = parsed.ok ? (parsed.value as Record<string, unknown>) : {};
+      const now = Date.now();
+      const at = typeof kept['at'] === 'string' && ISO_TIME.test(kept['at']) ? Date.parse(kept['at']) : Number.NaN;
+      if (kept['v'] !== 1 || !isEventId(kept['event_id']) || Number.isNaN(at) || now - at > MAX_SPOOL_AGE_MS || !Object.keys(kept).every((key) => (KEPT_KEYS as readonly string[]).includes(key))) {
+        increment('invalid_metadata');
+        return 'done';
+      }
+      const result = accept(kept, new Date(Math.min(at, now)), now - at > LATE_MS);
+      if (result === 'queue_full' || result === 'write_failed') return 'later';
+      if (typeof result === 'string') increment(result);
+      else result.after?.();
+      return 'done';
+    },
     close(): Promise<void> {
       closing ??= (async () => {
         // Counters are saved only by a reporter that loaded them; a failed start never overwrites them.

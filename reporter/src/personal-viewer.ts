@@ -4,7 +4,9 @@
  *
  * - A random 256-bit token per run is required on every API request (`Authorization: Bearer`). The link that
  *   `a2a.js personal open` prints carries it in the URL fragment, which browsers never send to a server; the page moves it to
- *   this origin's localStorage (see below) and removes it from the address bar.
+ *   this origin's localStorage (see below) and removes it from the address bar. The token ends after `IDLE_MS` without a
+ *   request, after `MAX_AGE_MS` in any case, and when the person locks the viewer; then a new one is made, the old one opens
+ *   nothing in any browser, and `personal open` (or the desktop app) gives the new link (PR-19).
  * - `Host` must be this loopback address (no DNS rebinding); requests that change something must also come from this
  *   origin. No CORS headers, so other web pages cannot read responses.
  * - It listens on `VIEWER_PORT` when that is free, so the dashboard can link to a conversation (D-057); the page keeps
@@ -14,7 +16,7 @@
  *   is shown with `textContent` only.
  */
 
-import { timingSafeEqual } from 'node:crypto';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 
 import { isProvider } from './event.js';
@@ -24,6 +26,8 @@ import { deriveStatus, summarizeConversation, type SessionSummary } from './pers
 import { VIEWER_ASSETS, viewerScript } from './personal-viewer-assets.js';
 import { answerWorkspace, SEEN, type Answer, type ViewerAccess, type WorkspaceRequest } from './workspace.js';
 
+const IDLE_MS = 12 * 60 * 60_000;
+const MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 const SESSION_REF = /^[0-9a-f]{64}$/;
 /** The viewer's preferred port (the dashboard links here); another free port is used when it is taken. */
 export const VIEWER_PORT = 8796;
@@ -46,9 +50,15 @@ const SECURITY_HEADERS = {
 } as const;
 
 export interface Viewer {
-  /** `http://127.0.0.1:<port>/#<token>` */
+  /** `http://127.0.0.1:<port>/#<token>`, with the token valid now. */
   readonly link: string;
   close(): Promise<void>;
+}
+
+/** `onRenew` stores the link when the token changes; `now` is for tests. */
+export interface ViewerSession {
+  readonly onRenew?: (link: string) => void;
+  readonly now?: () => number;
 }
 
 /** Desktop notification settings and history (D-062): no conversation content. */
@@ -85,15 +95,31 @@ function readJson(request: IncomingMessage, max: number, done: (value: unknown) 
 
 export async function startViewer(
   store: () => PersonalStore | undefined,
-  token: string,
+  firstToken: string,
   status: () => object,
   setPaused: (paused: boolean) => boolean,
   port = VIEWER_PORT,
   notifications?: NotificationAccess,
   access: ViewerAccess = {},
+  session: ViewerSession = {},
 ): Promise<Viewer | undefined> {
-  const expected = Buffer.from(`Bearer ${token}`);
+  const now = session.now ?? Date.now;
   let origin = '';
+  let token = firstToken;
+  let madeAt = now();
+  let usedAt = madeAt;
+  /** Ends every open viewer page: the token they hold opens nothing any more. */
+  const renew = () => {
+    token = randomBytes(32).toString('hex');
+    madeAt = now();
+    usedAt = madeAt;
+    session.onRenew?.(`${origin}/#${token}`);
+  };
+  const expire = () => {
+    if (now() - usedAt > IDLE_MS || now() - madeAt > MAX_AGE_MS) renew();
+  };
+  const expiry = setInterval(expire, 60_000);
+  expiry.unref();
   // Summaries (D-059) are derived from content, so they live only here, in memory: recomputed when the conversation
   // changes (or each minute, for time-based states), dropped on any deletion, never written or sent.
   let usageCache: { readonly key: string; readonly value: unknown } | undefined;
@@ -144,9 +170,16 @@ export async function startViewer(
       return;
     }
     if (!url.pathname.startsWith('/api/')) return send(response, 404, { error: 'not_found' });
+    expire();
+    const expected = Buffer.from(`Bearer ${token}`);
     const presented = Buffer.from(request.headers.authorization ?? '');
     if (presented.length !== expected.length || !timingSafeEqual(presented, expected)) return send(response, 401, { error: 'unauthorized' });
     if (request.method !== 'GET' && request.headers.origin !== origin) return send(response, 403, { error: 'wrong_origin' });
+    usedAt = now();
+    if (request.method === 'POST' && url.pathname === '/api/lock') {
+      renew();
+      return send(response, 200, {});
+    }
     const history = store();
     if (history === undefined) return send(response, 503, { error: 'personal_history_off' });
 
@@ -289,24 +322,21 @@ export async function startViewer(
         return send(response, history.deleteConversation(ref) ? 200 : 404, {});
       }
     }
-    if (request.method === 'DELETE' && url.pathname === '/api/conversations' && request.headers['x-confirm'] === 'delete-all') {
-      history.deleteAll();
+    if (request.method === 'DELETE' && url.pathname === '/api/conversations' && (request.headers['x-confirm'] === 'delete-all' || request.headers['x-confirm'] === 'delete-everything')) {
+      history.deleteAll(request.headers['x-confirm'] === 'delete-everything');
       summaries.clear();
       return send(response, 200, {});
     }
     if (request.method === 'GET' && url.pathname === '/api/export') {
       const only = url.searchParams.get('session');
-      const refs = only !== null && SESSION_REF.test(only) ? [only] : history.conversations(1000).map((c) => c.session_ref);
-      const conversations = refs.flatMap((r) => {
-        const found = history.conversation(r);
-        return found === undefined ? [] : [{ ...found.conversation, turns: found.turns, timeline: found.timeline }];
-      });
+      if (only !== null && !SESSION_REF.test(only)) return send(response, 400, { error: 'invalid_value' });
+      const refs = only === null ? allRefs(history) : [only];
       response.writeHead(200, {
         ...SECURITY_HEADERS,
         'Content-Type': 'application/json; charset=utf-8',
         'Content-Disposition': `attachment; filename="a2a-personal-history${only === null ? '' : `-${only.slice(0, 8)}`}.json"`,
       });
-      response.end(JSON.stringify({ export_version: 1, exported_at: new Date().toISOString(), conversations }, null, 2));
+      void writeExport(response, refs, store);
       return;
     }
     send(response, 404, { error: 'not_found' });
@@ -328,13 +358,47 @@ export async function startViewer(
   server.headersTimeout = 5_000;
   server.maxHeadersCount = 50;
   return {
-    link: `${origin}/#${token}`,
+    get link() {
+      return `${origin}/#${token}`;
+    },
     close: () =>
       new Promise((resolve) => {
+        clearInterval(expiry);
         server.close(() => resolve());
         server.closeAllConnections();
       }),
   };
+}
+
+/** Every conversation there is, newest first; a list of references is small whatever the size of the history. */
+function allRefs(history: PersonalStore): string[] {
+  const refs: string[] = [];
+  for (let page = history.conversations(1000); page.length > 0; page = history.conversations(1000, refs.length)) refs.push(...page.map((c) => c.session_ref));
+  return [...new Set(refs)];
+}
+
+/**
+ * The whole export, one conversation at a time, so that its size does not matter (PR-18). `count` at the end says how many
+ * there are: a file without it was cut off. `usage` is what the agents reported; `*_capped` marks what the store itself limits.
+ */
+async function writeExport(response: ServerResponse, refs: readonly string[], store: () => PersonalStore | undefined): Promise<void> {
+  try {
+    response.write(`{\n"export_version": 2,\n"exported_at": ${JSON.stringify(new Date().toISOString())},\n"conversations": [`);
+    let count = 0;
+    for (const ref of refs) {
+      const found = store()?.conversation(ref); // deleted meanwhile: left out
+      if (found === undefined) continue;
+      const { conversation, turns, timeline, usage, timeline_capped } = found;
+      const room = response.write(`${count === 0 ? '' : ','}\n${JSON.stringify({ ...conversation, turns, timeline, usage, timeline_capped, usage_capped: usage.length >= 20_000 })}`);
+      count += 1;
+      // Waits for the browser, and lets the hooks' requests through in between.
+      await new Promise<void>((resolve) => (room || response.destroyed ? setImmediate(resolve) : response.once('drain', resolve).once('close', resolve)));
+      if (response.destroyed) return;
+    }
+    response.end(`\n],\n"count": ${count},\n"not_included": ["library (has its own export)", "budgets, notification destinations and GitHub connection (settings)"]\n}\n`);
+  } catch {
+    response.destroy(); // an incomplete file, never one that looks complete
+  }
 }
 
 function sendAnswer(response: ServerResponse, { status, body, file }: Answer): void {

@@ -26,7 +26,11 @@ Var A2AStoppedForUpgrade
   StrCpy $A2AStoppedForUpgrade 0
   ${If} ${FileExists} "$INSTDIR\runtime\node\node.exe"
     !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+    ; The stop is for a moment only: hooks keep the events of this time for the new version (D-085). An environment
+    ; variable, because the version being replaced may not know it: an unknown option would stop nothing.
+    System::Call 'Kernel32::SetEnvironmentVariable(t "A2A_RESTARTING", t "1")i'
     !insertmacro A2A_CLI "stop"
+    System::Call 'Kernel32::SetEnvironmentVariable(t "A2A_RESTARTING", p 0)i'
     StrCpy $A2AStoppedForUpgrade 1
   ${EndIf}
 !macroend

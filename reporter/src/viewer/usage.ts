@@ -1,6 +1,6 @@
 /** Usage: the token counts the agents export (D-061). */
 
-import { $, api, bars, button, el, fail, fmt, NAME, split, SUM_HEAD, sumCells, table, usd, view } from './dom.js';
+import { $, api, bars, el, fail, fmt, NAME, split, SUM_HEAD, sumCells, table, usd, view } from './dom.js';
 import { mark, openAt } from './conversations.js';
 import { tabs } from './insights.js';
 

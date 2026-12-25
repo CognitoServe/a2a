@@ -54,6 +54,8 @@ const BRANCH = /^[A-Za-z0-9._/-]{1,80}$/;
 export const isRepositoryLabel = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() === value && [...value].length >= 1 && [...value].length <= 40 && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}/\\]/u.test(value);
 
+export const isEventId = (value: unknown): value is string => matches(value, UUID_V4);
+
 export const isBranchName = (value: unknown): value is string => matches(value, BRANCH);
 
 /** Validates untrusted input against the normalized event schema. Never throws. */

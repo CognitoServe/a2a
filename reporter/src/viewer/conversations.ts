@@ -1,6 +1,6 @@
 /** Conversations: the list with search and filters (D-063), and one conversation with its turns (D-057, D-059). */
 
-import { $, ago, api, brief, button, clock, copyButton, dialog, download, el, fail, fmt, json, markdown, Missing, NAME, span, STATE, tokText, usd, view, when } from './dom.js';
+import { $, ago, api, brief, button, checkbox, clock, copyButton, dialog, download, el, fail, fmt, markdown, NAME, span, STATE, tokText, usd, view, when } from './dom.js';
 
 import { githubItems } from './github.js';
 import { saveButton } from './library.js';
@@ -217,8 +217,20 @@ export async function fillProjects() {
   sel.value = keep;
 }
 $('delete-all').onclick = async () => {
-  if (confirm('Delete all personal history on this computer? This cannot be undone.')) { await api('/api/conversations', { method: 'DELETE', headers: { 'X-Confirm': 'delete-all' } }).catch(fail); selected = null; $('detail').replaceChildren(el('p', 'muted', 'All history deleted.')); await refresh(); }
+  const also = checkbox('Also delete my library, budgets, notification destinations and GitHub connection');
+  const go = button('Delete all history', async () => {
+    await api('/api/conversations', { method: 'DELETE', headers: { 'X-Confirm': also.box.checked ? 'delete-everything' : 'delete-all' } });
+    box.close(); selected = null;
+    $('detail').replaceChildren(el('p', 'muted', also.box.checked ? 'All history, the library and everything saved beside it were deleted.' : 'All history was deleted. Your library, budgets, notification destinations and GitHub connection are still here.')); await refresh();
+  });
+  go.classList.add('danger');
+  const box = dialog('Delete all history',
+    el('p', null, 'This deletes every conversation on this computer: prompts, replies, timelines and token usage. It cannot be undone.'),
+    el('p', 'muted small', 'Unless you tick the box, your library, budgets, notification destinations and GitHub connection stay. Backups you made, exported files, the agents’ own transcripts and what your team’s server received are not touched.'),
+    also.row, go);
 };
+
+$('lock').onclick = async () => { await api('/api/lock', { method: 'POST' }).catch(() => {}); await api('/api/status').catch(fail); };
 
 export const missing = () => $('detail').replaceChildren(el('p', 'muted', 'This session has no personal history on this computer: it ran on another computer, before recording was on, or it was deleted.'));
 

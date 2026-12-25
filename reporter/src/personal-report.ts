@@ -9,7 +9,7 @@
 import { PROVIDER_NAME, type Provider } from './event.js';
 import { activityReport, localDay, type ActivityInput, type SessionActivity } from './personal-activity.js';
 import type { Conversation, PersonalStore, UsageSums } from './personal-store.js';
-import { deriveStatus, summarizeConversation, type SessionState, type SessionSummary, type StatusView } from './personal-summary.js';
+import { deriveStatus, type SessionState, type SessionSummary, type StatusView } from './personal-summary.js';
 
 const DAY = 86_400_000;
 const IDLE = { idleMinutes: 5, quietMinutes: 15 };

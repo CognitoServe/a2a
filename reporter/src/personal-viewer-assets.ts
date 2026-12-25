@@ -41,6 +41,8 @@ const INDEX = `<!doctype html>
       <details><summary>Older conversations, and deleting</summary>
         <p>Conversations from before recording was turned on were not recorded. A2A does not read the agents' own transcript files, so it cannot recover them.</p>
         <button id="delete-all" class="danger" type="button">Delete all history</button>
+        <p>Anyone using this browser can open this page until you lock it. It locks by itself after 12 hours without use.</p>
+        <button id="lock" type="button">Lock now</button>
       </details>
     </footer>
   </aside>

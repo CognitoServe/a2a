@@ -32,7 +32,7 @@ export interface PersonalStatus {
   /** The port the token-usage receiver listens on (D-061); null when it could not start. */
   readonly usage_port?: number | null;
   /** Why it is on but not open; a fixed code. */
-  readonly problem?: 'settings_invalid' | 'folder_insecure' | 'key_unavailable' | 'store_unavailable' | 'viewer_unavailable';
+  readonly problem?: 'settings_invalid' | 'folder_insecure' | 'key_missing' | 'key_unavailable' | 'store_unavailable' | 'viewer_unavailable';
 }
 
 export interface ContentInput {
@@ -60,8 +60,8 @@ export interface PersonalController {
   budgetAlerts(): readonly { readonly id: string; readonly title: string; readonly body: string }[];
   /** A notification that was shown, for the person's own destinations (D-081). Only while the history is open. */
   notify(note: Note): void;
-  /** Deletes every conversation (store open) or the history and its key (store closed). */
-  deleteAll(): boolean;
+  /** Deletes every conversation, with `everything` also the library and other saved items; with the store closed always the whole history and its key. */
+  deleteAll(everything?: boolean): boolean;
   close(): Promise<void>;
 }
 
@@ -143,8 +143,8 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       return status();
     }
     const key = await loadOrCreatePersonalKey(directory, options.protector, (name, content) => options.write(directory, name, content));
-    if (key === undefined) {
-      problem = 'key_unavailable';
+    if (key === undefined || key === 'missing') {
+      problem = key === 'missing' ? 'key_missing' : 'key_unavailable';
       return status();
     }
     const { openPersonalStore } = await import('./personal-store.js');
@@ -161,6 +161,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       const iso = (at: number | undefined) => (at === undefined ? null : new Date(at).toISOString());
       return { ...status(), last_event_at: Object.fromEntries(PROVIDERS.map((provider) => [provider, iso(last[provider])])), dashboard_url: options.dashboardUrl?.() ?? null };
     };
+    const saveLink = (link: string) => options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link })}\n`);
     viewer = await startViewer(
       () => store,
       randomBytes(32).toString('hex'),
@@ -172,8 +173,9 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       options.viewerPort,
       options.notifications,
       { ...options.access, webhooks },
+      { onRenew: saveLink },
     );
-    if (viewer === undefined || !options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link: viewer.link })}\n`)) {
+    if (viewer === undefined || !saveLink(viewer.link)) {
       await shut();
       problem = 'viewer_unavailable';
       return status();
@@ -243,10 +245,10 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         return [];
       }
     },
-    deleteAll() {
+    deleteAll(everything = false) {
       try {
         if (store !== undefined) {
-          store.deleteAll();
+          store.deleteAll(everything);
           return true;
         }
         rmSync(join(directory, HISTORY_FILE_NAME), { force: true });
