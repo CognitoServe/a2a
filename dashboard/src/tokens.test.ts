@@ -6,6 +6,7 @@ import { describe, expect, it } from 'vitest';
 
 const css = readFileSync('src/index.css', 'utf8');
 const viewer = readFileSync('../reporter/src/personal-viewer-assets.ts', 'utf8');
+const app = readFileSync('../desktop/ui/style.css', 'utf8');
 const token = (name: string) => new RegExp(`--color-${name}: ([^;]+);`).exec(css)?.[1] ?? '';
 
 const luminance = (hex: string) => {
@@ -37,7 +38,7 @@ describe('design tokens', () => {
     }
   });
 
-  it('gives the personal history viewer the same colours', () => {
-    for (const name of [...SURFACES, ...TEXT, ...STATES]) expect(viewer, name).toContain(`--${name}:${token(name)}`);
+  it('gives the personal history viewer and the desktop app the same colours', () => {
+    for (const name of [...SURFACES, ...TEXT, ...STATES]) for (const other of [viewer, app]) expect(other, name).toContain(`--${name}:${token(name)}`);
   });
 });

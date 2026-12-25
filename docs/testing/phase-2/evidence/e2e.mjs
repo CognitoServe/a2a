@@ -10,11 +10,11 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
-const [exe, base] = process.argv.slice(2);
+const [exe, base, pictures] = process.argv.slice(2);
 if (!exe || !base || existsSync(base) || !exe.endsWith('A2ATest.exe')) throw new Error('usage: node e2e.mjs <A2ATest.exe> <new folder>');
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../../..');
-const shots = join(here, '..', 'screenshots');
+const shots = pictures ?? join(here, '..', 'screenshots'); // a third argument keeps the committed ones
 const from = (path) => import(pathToFileURL(join(repo, 'server/dist/server', path)).href);
 const [{ buildApp }, { createPool }, { migrate }, { createCluster }, { createAppDatabase }, { makeCertificate }, { startFakeProvider }] = await Promise.all(
   ['src/app.js', 'src/db.js', 'src/migrate.js', 'test/support/pg-cluster.js', 'test/support/app-role.js', 'test/support/tls.js', 'test/support/fake-provider.js'].map(from),
@@ -86,7 +86,7 @@ async function person(width = 1280, height = 860) {
 // ---- the desktop app
 const root = join(base, 'root');
 for (const d of ['claude', 'codex']) mkdirSync(join(base, d));
-const env = { ...process.env, A2A_DESKTOP_ROOT: root, A2A_DESKTOP_NO_BROWSER: '1', CLAUDE_CONFIG_DIR: join(base, 'claude'), CODEX_HOME: join(base, 'codex'), NODE_EXTRA_CA_CERTS: tls.certPath, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9333', WEBVIEW2_USER_DATA_FOLDER: join(base, 'webview'), PATH: `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}` };
+const env = { ...process.env, A2A_DESKTOP_ROOT: root, A2A_DESKTOP_NO_BROWSER: '1', CLAUDE_CONFIG_DIR: join(base, 'claude'), CODEX_HOME: join(base, 'codex'), A2A_ANTIGRAVITY_DIR: join(base, 'antigravity'), NODE_EXTRA_CA_CERTS: tls.certPath, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9333', WEBVIEW2_USER_DATA_FOLDER: join(base, 'webview'), PATH: `${process.env.SystemRoot}\\System32;${process.env.SystemRoot}` };
 const runtime = join(dirname(exe), 'runtime');
 const cli = (...args) => spawnSync(join(runtime, 'node/node.exe'), [join(runtime, 'reporter/dist/src/a2a.js'), ...args, '--root', root], { env, encoding: 'utf8', windowsHide: true }).stdout ?? '';
 const status = () => JSON.parse(cli('status', '--json').trim().split('\n').at(-1));

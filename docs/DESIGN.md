@@ -1,8 +1,8 @@
 # Design system
 
-The dashboard and the personal history viewer share one dark design (D-072). The source is
-`dashboard/src/index.css`; `reporter/src/personal-viewer-assets.ts` repeats the same values in plain CSS, and
-`dashboard/src/tokens.test.ts` fails if the two differ.
+The dashboard, the personal history viewer and the desktop app share one dark design (D-072). The source is
+`dashboard/src/index.css`; `reporter/src/personal-viewer-assets.ts` and the desktop app's `desktop/ui/style.css` repeat the
+same values in plain CSS, and `dashboard/src/tokens.test.ts` fails if they differ.
 
 ## Three rules
 1. **Colour means state.** Navigation, buttons, selection and focus are neutral. If something is coloured, an agent

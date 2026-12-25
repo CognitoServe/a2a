@@ -1,0 +1,9 @@
+pass  0.2.1 wrote two conversations (6 queue files)
+pass  The current version shows both
+pass  With their prompts and answers
+pass  Undelivered events are kept (6 queue files)
+pass  Search finds the old conversation
+pass  New sessions are added
+pass  No text is readable in the files
+pass  Server database of 0.2.1 is brought up to date (migrations 13 and 14)
+pass  Teams, people and memberships are unchanged ({"teams":"2","users":"1","members":"1"})

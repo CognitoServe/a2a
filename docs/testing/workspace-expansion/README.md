@@ -14,7 +14,7 @@ owner's server, app, data or agent settings. States: **done**, **in progress**, 
 | 7 Team collaboration | done |
 | 8 External integrations | done; not tested with real Slack or Discord accounts (needs the owner's) |
 | 9 Design consistency | done |
-| 10 Integrated validation | not started |
+| 10 Integrated validation | done; what could not be tested is listed below |
 
 ## Bugs found
 
@@ -25,6 +25,8 @@ owner's server, app, data or agent settings. States: **done**, **in progress**, 
 | WE-03 | Medium (wording) | The viewer's banner said that the observed activity is encrypted too. Conversation texts are; times, tool categories, model, project and branch names are not. They are in a folder only the person's Windows account may open. | Fixed: the banner and the guide say what is encrypted and what is not. |
 | WE-04 | Low (accessibility) | Table rows that open a conversation could be used with the mouse only. | Fixed: the first cell is a button. |
 | WE-05 | Low | Below 900 px the open page could be scrolled out of the navigation, and the search button read only "Ctrl K". | Fixed. |
+| WE-06 | Low | The desktop app's own window still had the look from before the redesign. | Fixed: same tokens, checked by a test. |
+| WE-07 | Test only | Workspace tests failed before noon (they used times in the future, which the store refuses) and then hung; about 1 server run in 200 failed because a random hexadecimal password contained the login "ada". | Fixed. |
 
 ## Block 1: Antigravity
 
@@ -159,7 +161,7 @@ Automated: server 434/434 (two tests first still expected 13 migrations), dashbo
 | **Real Slack and Discord channels** | **not tested**: needs the owner's accounts |
 
 Whole reporter suite: 740 passed, 1 failed: the new retry test waited a fixed 80 ms and the computer was busy. It now waits for the
-result; it passed three times at once, and in the final run below.
+result; it passed three times at once, and in the final run (Block 10).
 
 ## Block 9: design
 
@@ -174,3 +176,44 @@ for periods, no Markdown signs in library previews, a report says before sending
 | Every new page and dialog looked at | pass |
 
 Screenshots, all with invented people, projects and conversations: `screenshots/viewer-*.png`, `screenshots/team-*.png`.
+
+## Block 10: everything together (2026-12-25)
+
+| Suite | Result |
+|---|---|
+| Reporter | 741/741 |
+| Server | 434/434 (nine were cancelled in the first run by WE-07; that part was run again after the fix) |
+| Dashboard, type checks | 108/108, clean |
+| Desktop shell | 1/1 |
+| Known vulnerabilities in dependencies (`npm audit`, three packages) | 0; no dependency was added |
+
+| Area | What was done | Result |
+|---|---|---|
+| Three agents, alone and at once | `integrated-live.ts`: real hook processes, reporter, server and database; documented payloads | 17/17, `evidence/integrated-results.txt` |
+| Real agents | Claude Code 2.1.168 and Codex 0.179.0 at the same time, one short turn each (`evidence/real-agents.mjs`) | 8/8, `evidence/real-agents-results.txt`: prompts and answers recorded, agents unaffected, their settings unchanged |
+| Projects, search, comparison, report | in the same integrated run | pass |
+| Offline | server gone, reporter restarted, server back: 60 of 60 events, none twice | pass |
+| Upgrade of data | the reporter of 0.2.1 writes, the current one opens; server database from migration 12 to 14 | 9/9, `evidence/upgrade-results.txt` |
+| Upgrade of the app | real installer 0.2.0 to a test build (called 0.2.2) of the current code, uninstall, reinstall, deletion of data; own test identity. Run before the new look of the app window (WE-06), which changes only its style sheet and page | 20/20, `evidence/installer-upgrade-results.txt` |
+| Accounts, workspaces, isolation, revocation | the real app and two people in separate browsers, TLS server; run again with the new look, before one label's layout was corrected (that was looked at in a browser) | 51/51, `evidence/desktop-e2e-results.txt` |
+| Privacy | server database, files and logs searched for prompts, answers, paths, tool data, session IDs, secrets | none found; what the history file keeps readable is WE-03 |
+| Speed | 200 conversations, 2,000 turns, 12,000 events, measured three times. Twice: pages up to 122 ms, search up to 500 ms, saving a prompt 4.4 ms (median), no slower as the history grows. Once, about four times slower throughout: pages up to 517 ms, search 1.3 s, saving a prompt 4.9 ms and 7.1 ms at the end; cause not found. A hook process (up to six at once): median 158, 279 and 311 ms in three runs, longest 484 ms | usable; `evidence/performance-results.txt` |
+
+**Security review of all changes since 0.2.1** (by the author, not an independent audit): outgoing requests exist in three places
+only (server, GitHub, destinations), all with certificate checks; no HTML is built from text; SQL is assembled from fixed names
+only; every changing route needs token and origin or session; new tables have row-level security. Found and fixed: WE-01, WE-02, WE-03.
+Open: none known. A report sent to a destination names its projects; the page says so before sending.
+
+### Not tested
+
+| What | Why |
+|---|---|
+| A live Antigravity conversation | needs hooks in the owner's Antigravity settings and the owner's quota: consent |
+| A private GitHub repository | needs a token of the owner |
+| Real Slack and Discord channels | need the owner's accounts |
+| The tray menu by eye | its texts and data are tested; the menu needs mouse control of the desktop |
+| Codex using a tool in the real run | `codex exec` refuses tools that need an approval; not bypassed |
+| A second, clean computer; Linux; macOS | not available |
+
+**Public launch: not ready.** The software passes its tests, but hosting, domain, mail, sign-in clients, code signing, publisher name, privacy
+notice and an independent security review are still open, and the owner's own installation needs the update that repairs WE-01.

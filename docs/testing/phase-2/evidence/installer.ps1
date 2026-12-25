@@ -1,12 +1,13 @@
 # Install, upgrade, repair, reinstall and uninstall of the desktop app under its TEST identity ("A2A Test"), in an isolated
 # data folder with isolated agent settings. An installed A2A is a different program to Windows and is left alone. No mouse,
 # keyboard or shortcuts. PATH holds only Windows folders. Usage: installer.ps1 -Old <0.1.9> -New <0.2.0> -Base <new folder>
-param([string]$Old, [string]$New, [string]$Base)
+# With other versions: -OldVersion and -NewVersion.
+param([string]$Old, [string]$New, [string]$Base, [string]$OldVersion = '0.1.9', [string]$NewVersion = '0.2.0')
 $app = "$Base\app"; $root = "$Base\root"; $ev = $PSScriptRoot; $settings = "$Base\claude\settings.json"
 $node = (Get-Command node).Source
 if ((Test-Path $Base) -or (Get-Process A2ATest -ErrorAction SilentlyContinue)) { throw 'use a new folder, with no test app running' }
-New-Item -ItemType Directory -Force "$Base\claude", "$Base\codex" | Out-Null
-$env:A2A_DESKTOP_ROOT = $root; $env:A2A_DESKTOP_NO_BROWSER = '1'; $env:CLAUDE_CONFIG_DIR = "$Base\claude"; $env:CODEX_HOME = "$Base\codex"
+New-Item -ItemType Directory -Force "$Base\claude", "$Base\codex", "$Base\antigravity" | Out-Null
+$env:A2A_DESKTOP_ROOT = $root; $env:A2A_DESKTOP_NO_BROWSER = '1'; $env:CLAUDE_CONFIG_DIR = "$Base\claude"; $env:CODEX_HOME = "$Base\codex"; $env:A2A_ANTIGRAVITY_DIR = "$Base\antigravity"
 $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = '--remote-debugging-port=9333'; $env:WEBVIEW2_USER_DATA_FOLDER = "$Base\webview"
 $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0"
 $mine = @(Get-Process A2A -ErrorAction SilentlyContinue | ForEach-Object Id)
@@ -25,7 +26,7 @@ function Kept { ((Invoke-A2ACli personal status) -join ' ') -match '1 conversati
 function Gone { Until 60 { -not (Test-Path "$app\A2ATest.exe") -and -not (Test-Path "$app\runtime\node\node.exe") } }
 
 Check 'no Node.js, npm, Git or Docker on PATH' (-not (Get-Command node, npm, git, docker -ErrorAction SilentlyContinue))
-Check 'installs silently' (((Setup $Old) -eq 0) -and ((Ver) -eq '0.1.9'))
+Check 'installs silently' (((Setup $Old) -eq 0) -and ((Ver) -eq $OldVersion))
 Start-Process "$app\A2ATest.exe"
 Check 'first run opens at the welcome page' (Sees 60 'It only watches.')
 Click 'welcome-next'; Click 'local'
@@ -38,9 +39,11 @@ Check 'agents and private history after consent' ((Sees 120 'Check that it works
 Check 'a conversation is recorded and the agent shown as reporting' ((Sees 30 'Reporting') -and (Kept))
 Click 'check-done'; Check 'setup ends at the home page' (Sees 20 'On this computer only')
 
-Check 'upgrade over the running app' (((Setup $New) -eq 0) -and ((Ver) -eq '0.2.0'))
+Check 'upgrade over the running app' (((Setup $New) -eq 0) -and ((Ver) -eq $NewVersion))
 Check 'monitoring resumes by itself' (Until 40 { @(Rep).Count -eq 1 })
 Check 'history, hooks and choice survive' ((Until 60 { Kept }) -and (Hooks) -and (Test-Path "$root\reporter\local-only.json"))
+$read = "const v=JSON.parse(require('fs').readFileSync(process.argv[1],'utf8')).link,o=new URL(v).origin,h={Authorization:'Bearer '+/[0-9a-f]{64}/.exec(v)[0]};const g=(p)=>fetch(o+p,{headers:h}).then(r=>r.json());g('/api/conversations').then(l=>g('/api/conversations/'+l.conversations[0].session_ref)).then(c=>console.log(c.turns[0].prompt+' '+c.turns[0].response))"
+Check 'the conversation written by the old version is readable' (((& $node -e $read "$root\personal\viewer.json") -join ' ') -match 'invoice endpoint.*Added validation')
 Start-Process "$app\A2ATest.exe"
 Check 'setup is not repeated' ((Sees 60 'On this computer only') -and (Sees 5 'Reporting'))
 

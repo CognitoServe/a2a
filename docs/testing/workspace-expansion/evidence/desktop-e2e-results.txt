@@ -1,0 +1,52 @@
+PASS  the sign-in page offers Google, GitHub and an account
+PASS  registration answers with "check your email"
+PASS  the mailed link creates the account and signs in
+PASS  the token is gone from the address
+PASS  the first workspace opens the dashboard
+PASS  the sign-in survives a reload
+PASS  signing out returns to sign-in
+PASS  and stays signed out
+PASS  a wrong password is refused in words
+PASS  the right one signs in
+PASS  first run starts at the welcome page
+PASS  an unreachable server is explained
+PASS  the app shows a code to compare
+PASS  the approval address is on the server that was entered
+PASS  the browser shows the same code and computer
+PASS  approval sends the person back to the app
+PASS  the app continues by itself
+PASS  no hook exists before consent
+PASS  private history is not ticked by default
+PASS  after a restart setup resumes at the agents, not at the beginning
+PASS  nothing was turned on meanwhile
+PASS  agents are connected after consent
+PASS  configured is not shown as working
+PASS  a real event turns Claude Code to Reporting; Codex still waits for its approval
+PASS  the home page shows the team
+PASS  someone set up by an earlier version goes straight to the home page
+PASS  an invitation is sent by email
+PASS  someone else with the link sees where it leads
+PASS  but cannot use an invitation for another address
+PASS  an invited person is told why to sign in
+PASS  after Google the invitation goes on
+PASS  Bob is in the workspace
+PASS  Bob sees that Ada is connected and working
+PASS  a new agent of Ada appears without a reload
+PASS  a member gets no management controls
+PASS  the database holds the activity but nothing of the prompt, file or folder
+PASS  nor any raw secret or password
+PASS  and Bob's pages do not show it
+PASS  when Ada shares nothing, Bob sees only her name
+PASS  another workspace cannot read any of it
+PASS  while the server is away personal history goes on
+PASS  and the app says that events wait
+PASS  they arrive when it is back, without help
+PASS  nothing was lost and the browser session survived the restart
+PASS  a revoked computer is told in the app, with a way back
+PASS  refusing in the browser connects nothing
+PASS  approving again reconnects without repeating setup
+PASS  disconnecting goes back to this computer only
+PASS  and keeps the personal history
+PASS  no secret in the database log
+PASS  no sign-in entry was left behind
+51 of 51 pass

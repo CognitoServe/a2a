@@ -8,7 +8,7 @@
 <script src="app.js" defer></script>
 </head>
 <body>
-<header><span class="dot"></span><b>A2A</b><span class="muted">Agent monitor</span><span id="version" class="muted small"></span></header>
+<header><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6.5" cy="12" r="3.75"/><circle cx="17.5" cy="12" r="3.75" fill="currentColor"/><path d="M10.25 12h3.5"/></svg><b>A2A</b><span class="muted">Agent monitor</span><span id="version" class="muted small"></span></header>
 <main>
   <ol id="steps" class="steps" aria-label="Setup steps" hidden><li>Welcome</li><li>Where</li><li>Agents</li><li>Check</li></ol>
 
@@ -65,7 +65,7 @@
         <li id="sent-local" hidden>Nothing is sent anywhere.</li>
       </ul>
     </div>
-    <label class="check"><input type="checkbox" id="personal"> Also keep a private history of my prompts and the agents' answers <b>on this computer</b> (encrypted, 30 days; you can change this any time)</label>
+    <label class="check"><input type="checkbox" id="personal"><span>Also keep a private history of my prompts and the agents' answers <b>on this computer</b> (encrypted, 30 days; you can change this any time)</span></label>
     <label class="check"><input type="checkbox" id="autostart-first" checked> Start A2A when I sign in to Windows</label>
     <div class="row"><button id="agents-next" class="primary">Agree and connect</button><button id="agents-skip">Not now</button></div>
   </section>

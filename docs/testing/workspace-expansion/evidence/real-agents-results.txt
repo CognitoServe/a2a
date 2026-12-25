@@ -1,0 +1,11 @@
+pass  Claude Code answered as usual (exit 0)
+pass  Codex answered as usual (exit 0)
+pass  claude-code: one conversation with its prompt and answer (1 conversations)
+      session_start prompt_submit tool_use_start:read tool_use_end:read agent_stop session_end
+pass  codex: one conversation with its prompt and answer (1 conversations)
+      session_start prompt_submit agent_stop session_end
+pass  antigravity: one conversation with its prompt, and the answer marked as unavailable (1 conversations)
+      session_start prompt_submit agent_stop
+pass  Nothing refused by the reporter
+pass  The file content the agents read, the prompt and the answer are not readable in A2A's files (20 files)
+pass  The agents' own settings are unchanged

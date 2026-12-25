@@ -1,0 +1,17 @@
+pass  A folder gets a project name after agreement
+pass  claude-code alone: every event reaches the server (5 events)
+pass  codex alone: every event reaches the server (5 events)
+pass  antigravity alone: every event reaches the server (5 events)
+pass  Six sessions of three agents at once: every event once (45 of 45)
+pass  Server gone: hooks and personal history go on (12 sessions today)
+pass  Reporter restarted, server back: waiting events arrive, none twice (60 of 60)
+pass  Server: four sessions per agent, with the name and branch the person chose
+pass  One project across three agents
+pass  Sessions editing at the same time are a potential overlap (50 found)
+pass  Search finds the prompts (8 of at most 8)
+pass  Comparison names every agent, and no tokens nobody reported
+pass  Daily report counts them and holds no conversation text
+pass  Server database: no prompt, reply, path, tool data, model or agent session ID (22 tables)
+pass  Files of A2A: no prompt, reply, tool data or agent session ID readable; the model only in the history file (9 files)
+pass  No hook wrote anything or failed (60 hook processes)
+pass  Hook process time, ms (up to six at once) (median 279, 95% 375, longest 394)

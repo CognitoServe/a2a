@@ -12,10 +12,10 @@ export async function createTeam(pool: pg.Pool, name: string): Promise<string> {
   return teamId;
 }
 
-/** A new account in `teamId` with `role`; returns its user ID, login and a login-session cookie value. */
+/** A new account in `teamId` with `role` (its password has digits only: hexadecimal can contain a login such as "ada", which is refused); returns its user ID, login and a login-session cookie value. */
 export async function createUser(pool: pg.Pool, teamId: string, login: string, role: Role = 'member'): Promise<{ userId: string; login: string; cookie: string }> {
   const { token } = await createInvitation(pool, teamId, role, undefined);
-  const result = await acceptInvitation(pool, token, { login, displayName: `${login} name`, password: `pw-${randomBytes(12).toString('hex')}` });
+  const result = await acceptInvitation(pool, token, { login, displayName: `${login} name`, password: `pw-${BigInt(`0x${randomBytes(12).toString('hex')}`)}` });
   if (!result.ok) throw new Error(result.code);
   return { userId: result.userId, login, cookie: await startSession(pool, result.userId) };
 }

@@ -710,7 +710,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Blocks 3 to 6 (D-076 to D-079, EXP-4.55): projects and reports, read-only GitHub, private library, comparisons, budgets and replay.
 - Block 7, team space (D-080, migration 0014): feed, shared projects, handoffs, standup, opt-in usage, history, notices.
 - Block 8, Slack, Discord and webhooks from the reporter (D-081): real accounts not tested.
-- Block 9, design pass over the new pages (`docs/DESIGN.md`, *Workspace pages*).
+- Block 9, design pass over the new pages (`docs/DESIGN.md`, *Workspace pages*); the desktop app too.
+- Block 10, integrated validation (EXP-4.56): all suites, real Claude Code and Codex, upgrade from 0.2.0 and 0.2.1. Not tested and open:
+  `docs/testing/workspace-expansion/README.md`. Nothing pushed; the owner's server and app are still 0.2.1.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

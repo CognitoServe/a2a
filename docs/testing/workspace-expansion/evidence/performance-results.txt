@@ -1,0 +1,25 @@
+# Run 1 (kept: the slowest of three; every number was about four times higher than in the other two, cause not found)
+one prompt, mean: first quarter 4.8 ms, last quarter 7.1 ms
+written in 79 s; one prompt: median 4.9 ms, 99% 13.4 ms; file 7 MB
+200 /api/today                                       first 382 ms, then 235 ms at most
+200 /api/conversations                               first 51 ms, then 54 ms at most
+200 /api/projects?days=30                            first 185 ms, then 286 ms at most
+200 /api/project?name=Shop&days=30                   first 209 ms, then 183 ms at most
+200 /api/activity?days=30                            first 322 ms, then 19 ms at most
+200 /api/compare?days=30                             first 517 ms, then 459 ms at most
+200 /api/patterns?days=30                            first 108 ms, then 107 ms at most
+200 /api/everything?q=basket                         first 1317 ms, then 1328 ms at most
+200 /api/report?period=week&date=2026-12-25          first 70 ms, then 81 ms at most
+
+# Run 2 (minutes later, same code)
+one prompt, mean: first quarter 4.7 ms, last quarter 4.9 ms
+written in 67 s; one prompt: median 4.3 ms, 99% 8.5 ms; file 7 MB
+200 /api/today                                       first 96 ms, then 48 ms at most
+200 /api/conversations                               first 13 ms, then 13 ms at most
+200 /api/projects?days=30                            first 46 ms, then 45 ms at most
+200 /api/project?name=Shop&days=30                   first 35 ms, then 36 ms at most
+200 /api/activity?days=30                            first 57 ms, then 3 ms at most
+200 /api/compare?days=30                             first 108 ms, then 104 ms at most
+200 /api/patterns?days=30                            first 36 ms, then 45 ms at most
+200 /api/everything?q=basket                         first 470 ms, then 500 ms at most
+200 /api/report?period=week&date=2026-12-25          first 28 ms, then 28 ms at most

@@ -2053,3 +2053,13 @@ Full record: `docs/testing/individual-v1/` (report, matrix, bugs, readiness, san
 - **Result:** 27 issues, 50 pull requests, 7 CI runs and 3 commits read; the missing repository was reported as not found
   and the token as refused. Pull requests that GitHub also lists as issues were left out of the issues. No e-mail address was kept.
 - **Not verified:** a real fine-grained token and a private repository; GitHub Enterprise.
+
+## EXP-4.56 — Everything together, with real agents and a real upgrade (2026-12-25)
+Scripts and results: `docs/testing/workspace-expansion/evidence/`.
+- **Real agents [Verified]:** Claude Code 2.1.168 and Codex 0.179.0 at once, hooks from a throwaway project: prompt and answer of each in one
+  conversation; order start, prompt, (tool), stop, end. Settings of all three agents unchanged (hashes).
+- **Codex trust for one run [Verified]:** `-c projects={'<folder>'={trust_level="trusted"}}` works; the dotted form `projects.'<folder>'.trust_level`
+  was accepted but the project's hooks did not run, and is refused if the folder name has a dot.
+- **Upgrade [Verified]:** a history written by 0.2.0 (installer) and 0.2.1 (source) is readable afterwards; queued events are kept.
+- **At rest [Verified]:** the history file holds the model name in readable form, like times, tool categories and project names (WE-03).
+- **Limits:** Antigravity with documented payloads only. The person's own Codex hooks may also have reported the invented test turns to their own A2A.
