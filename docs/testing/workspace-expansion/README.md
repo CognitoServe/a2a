@@ -216,4 +216,5 @@ Open: none known. A report sent to a destination names its projects; the page sa
 | A second, clean computer; Linux; macOS | not available |
 
 **Public launch: not ready.** The software passes its tests, but hosting, domain, mail, sign-in clients, code signing, publisher name, privacy
-notice and an independent security review are still open, and the owner's own installation needs the update that repairs WE-01.
+notice and an independent security review are still open. The owner's own installation was updated to 0.2.2 on 2026-12-25; WE-01 is repaired
+there, but history copies in earlier backups still open with the zero key.

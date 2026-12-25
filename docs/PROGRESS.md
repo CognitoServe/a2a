@@ -712,7 +712,12 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - Block 8, Slack, Discord and webhooks from the reporter (D-081): real accounts not tested.
 - Block 9, design pass over the new pages (`docs/DESIGN.md`, *Workspace pages*); the desktop app too.
 - Block 10, integrated validation (EXP-4.56): all suites, real Claude Code and Codex, upgrade from 0.2.0 and 0.2.1. Not tested and open:
-  `docs/testing/workspace-expansion/README.md`. Nothing pushed; the owner's server and app are still 0.2.1.
+  `docs/testing/workspace-expansion/README.md`. Nothing pushed.
+- **Applied to the owner's server and installed app (0.2.2) on 2026-12-25 (10:00), at the owner's request**, after a backup of the
+  database (restored once as a test), personal history and agent settings. Database 12 → 14, history 5 → 7; data, hooks and enrolment kept,
+  waiting events delivered. WE-01 on this computer: all 280 stored texts opened with the zero key before and none after; all
+  readable in the app. The history copies in the backups are still in the old form. Previous image: `a2a-server:before-workspace`.
+  Antigravity is not connected: the owner decides that in the app.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.
