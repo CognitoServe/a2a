@@ -1,7 +1,8 @@
 # Multi-provider developer workspace: progress and evidence
 
-Started 2026-12-24. Everything here is built and tested locally only: nothing is pushed, published, or applied to the
-owner's server, app, data or agent settings. States: **done**, **in progress**, **not started**, **blocked** (with reason).
+Started 2026-12-24. Built and tested locally; applied to the owner's server and app as 0.2.2 on 2026-12-25, with their
+approval. Nothing is pushed or published, and no agent settings were changed. The illustrated report, item by item:
+`A2A_0.2.2_Development_Report.pdf` (made by `evidence/build-report.py`). States: **done**, **in progress**, **not started**, **blocked** (with reason).
 
 | Block | State |
 |---|---|
@@ -20,7 +21,7 @@ owner's server, app, data or agent settings. States: **done**, **in progress**, 
 
 | ID | Severity | Bug | State |
 |---|---|---|---|
-| WE-01 | **Critical** | Personal history was encrypted with 32 zero bytes instead of the person's key, in every version up to 0.2.1: the reporter cleared the key buffer that the store was still using. Anyone who could copy `history.db` could read it. | Fixed (D-074). Existing histories are encrypted again when the new version first opens them. **The owner's installed app still has it until it is updated, and copies made before then (backups) stay readable.** |
+| WE-01 | **Critical** | Personal history was encrypted with 32 zero bytes instead of the person's key, in every version up to 0.2.1: the reporter cleared the key buffer that the store was still using. Anyone who could copy `history.db` could read it. | Fixed (D-074). Existing histories are encrypted again when the new version first opens them. The owner's app was updated and repaired on 2026-12-25. Seven older history copies were deleted at their request; the backup made just before the update can still be read with the zero key. |
 | WE-02 | High (test isolation) | On 2026-12-24 the server test `device-command` connected Antigravity in the owner's real `~/.gemini/config/hooks.json`: its environment redirected Claude Code's and Codex's folders, not the new one. For about an hour the file held two A2A groups that pointed to deleted test folders; such a hook prints nothing, records nothing and exits 0. | Fixed: the file held only those groups and was moved away (whether an empty one existed before is not known), the folder is redirected, and the test fails if any of the person's own agent settings ever name a test folder. |
 | WE-03 | Medium (wording) | The viewer's banner said that the observed activity is encrypted too. Conversation texts are; times, tool categories, model, project and branch names are not. They are in a folder only the person's Windows account may open. | Fixed: the banner and the guide say what is encrypted and what is not. |
 | WE-04 | Low (accessibility) | Table rows that open a conversation could be used with the mouse only. | Fixed: the first cell is a button. |
@@ -202,7 +203,8 @@ Screenshots, all with invented people, projects and conversations: `screenshots/
 **Security review of all changes since 0.2.1** (by the author, not an independent audit): outgoing requests exist in three places
 only (server, GitHub, destinations), all with certificate checks; no HTML is built from text; SQL is assembled from fixed names
 only; every changing route needs token and origin or session; new tables have row-level security. Found and fixed: WE-01, WE-02, WE-03.
-Open: none known. A report sent to a destination names its projects; the page says so before sending.
+Open: none known in security. One wrong text, found for the report: `a2a status` says that an agent without hooks reports "only in
+folders set up with --project", also when it is not connected at all. A report sent to a destination names its projects; the page says so before sending.
 
 ### Not tested
 
@@ -217,4 +219,4 @@ Open: none known. A report sent to a destination names its projects; the page sa
 
 **Public launch: not ready.** The software passes its tests, but hosting, domain, mail, sign-in clients, code signing, publisher name, privacy
 notice and an independent security review are still open. The owner's own installation was updated to 0.2.2 on 2026-12-25; WE-01 is repaired
-there, but history copies in earlier backups still open with the zero key.
+there; the one backup made just before the update still opens with the zero key.
