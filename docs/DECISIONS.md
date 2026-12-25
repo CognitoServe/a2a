@@ -848,6 +848,58 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-085 — Events are kept while the reporter is away, and gaps are shown (2026-12-25)
+- **Context:** status counted 134 lost events: 122 because no reporter ran, 10 without an answer in time, 2 at the hook's own time
+  limit. 107 of the 122 fall into ten minutes of 2026-12-24 (00:30 local), while a new build was put in and the reporter
+  was down as an agent kept working. The rest are single events around restarts and busy moments. Nothing started a reporter
+  again that had ended, and nothing said when nobody was watching.
+- **Decision:**
+  1. A hook that cannot hand over its event writes it to `reporter\spool\`: event name, session, tool-free metadata, at most
+     2 KB, **never a prompt, reply, command or path**. The reporter takes the files in when it runs, at the time the event happened.
+     A random ID per event makes a repeat count once. At most 5,000 files, 7 days.
+  2. `stop` by a person writes a mark, and then nothing is kept or counted: off means off. Any start removes it. An
+     installer's stop leaves no mark.
+  3. The desktop app starts a reporter that ended by itself: at once, then after 30, 60 and 300 seconds.
+  4. The reporter notes once a minute that it lives. `status` and the app show the times without monitoring of the last
+     days with the reason: stopped, not running, computer asleep. **Nothing is made up for them.**
+  5. When all 64 connections are taken, the oldest silent one gives way to a new one (PR-13).
+- **Not chosen:** hooks that start the reporter (an agent's hook must do as little as possible, and must not start programs), a
+  Windows service (needs an administrator), keeping prompts in the folder (plain text on disk).
+- **Limits:** the files hold the provider's session ID until taken in (owner-only folder, normally seconds). The text of
+  prompts and replies of that time is missing from personal history. Without the desktop app, a reporter that crashed starts again
+  at the next sign-in or `a2a.js start`. A crash in the instant between storing and answering can show an entry twice in a
+  personal timeline.
+- **Status:** Implemented (EXP-4.61). Not yet installed on the owner's computer.
+
+## D-084 — Remediation of the pre-release audit (2026-12-25)
+- **Context:** the audit of 2026-12-25 left 24 findings, PR-01 to PR-24, one of them critical and two high.
+- **Decisions that change behaviour:**
+  1. **Nobody connects a device for someone else.** An enrollment code is always for the person who asks. Before, a workspace
+     administrator could get one for a member and send activity in that member's name.
+  2. **Signing in:** wrong passwords count per account and address. A browser that signed in before (a random cookie, stored as
+     a hash) has its own count, so strangers cannot lock a person out. Guessing stays as slow as before.
+  3. **Mail** has a limit per address, per sender and in all, so one person cannot use up everybody's.
+  4. **The server listens on this computer only** unless `A2A_BIND` says otherwise.
+  5. **Times ahead of the clock** by more than five minutes become the time of arrival. Old times stay: they are what offline
+     delivery looks like.
+  6. **A private handoff belongs to one membership.** Someone who left and was invited again does not see the earlier ones.
+  7. **Deleting** asks: conversations only, or the library, budgets, destinations and GitHub connection too.
+  8. **A viewer link ends** after 12 hours without use, after 7 days, and with *Lock now*. The export holds everything and
+     ends with a count.
+  9. **A history without its key is never given a new key.** A2A says so and waits for the key file.
+  10. **Server backups are encrypted to a certificate** whose key is not on the server. Without it no backup is made.
+  11. **Images are pinned by digest**, containers have limits.
+  12. **Releases carry no name of the computer they were built on.** Rust wrote 63 library paths with the builder's Windows
+      user name into `A2A.exe`; found during this work.
+- **Dependency:** `oxlint` 1.99.0 (MIT, development only, no dependencies of its own but its platform program), because the owner asked for linting.
+  Rules that would mean rewriting working React code are off.
+- **Accepted:** row-level security now covers the audit log too, so every table that holds activity, projects or shared content.
+  Twelve tables stay without it: accounts, identities, sign-in sessions, known browsers, mail and sign-in tokens, teams, memberships,
+  invitations, device requests, enrollment codes and device credentials. The server reads them to find out who someone is and
+  which workspace they belong to, before there is a workspace to limit the query to. They depend on the server's own checks;
+  a mistake there would not be caught by the database. They hold hashes, never passwords or secrets.
+- **Status:** Implemented (EXP-4.60 to 4.64). The live server, its key and the installed app are unchanged until approved.
+
 ## D-083 — The usage receiver needs a secret, and usage never costs a conversation (2026-12-25)
 - **Context:** the receiver on 127.0.0.1:8797 took records from any local program that knew a session ID. That was accepted
   before (S-3) as "can only add token counts". The pre-release audit showed more: false budget alerts, old conversations pushed

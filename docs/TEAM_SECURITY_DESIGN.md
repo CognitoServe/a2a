@@ -56,7 +56,8 @@ Non-goals for V1:
   address and no machine or host name. Repository, branch and task are never shown, because they are not collected.
 
 ## 5. Reporter enrollment and credentials
-1. A member, or an admin acting for a member, creates an **enrollment code** in the dashboard. The code is
+1. A member creates an **enrollment code** in the dashboard, for themselves only: nobody, whatever their role, can connect a
+   device that reports as someone else (D-084; before 0.2.5 an admin could). The code is
    128-bit random, single use, valid for 15 minutes, and bound to that user and team. It is shown once; the
    server stores only its SHA-256.
 2. On the device: `a2a enroll <https server URL> <code> [--label "laptop"] [--ca <file>]`. The reporter sends the

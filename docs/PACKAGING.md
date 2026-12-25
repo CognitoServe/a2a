@@ -57,6 +57,7 @@ Needs Windows x64, Node.js 24, Rust (MSVC) and the Visual Studio C++ build tools
 cd reporter; npm ci; npm run build
 cd ..\desktop; npm ci; npm run build; npm run checksums
 ```
+Two builds of one commit give the same bundled files; the program and the installer differ in time stamps.
 
 Output: `desktop\src-tauri\target\release\bundle\nsis\A2A_<version>_x64-setup.exe` and `SHA256SUMS.txt`. Set the version in
 `tauri.conf.json`, `Cargo.toml` and `package.json`. The bundled Node.js is pinned in `desktop/node-runtime.json`: the build
@@ -74,10 +75,24 @@ the bundled files changed, `npm run stage` and `npx tauri bundle` repackage with
    - An OV or EV certificate from a certificate authority: yearly fee, key on hardware or in a cloud HSM.
    - Microsoft Store distribution: Microsoft signs; needs an account and review.
 
-   Signing shows the publisher's name; SmartScreen reputation still builds over time. Set the command in
-   `bundle.windows.signCommand`, and keep keys out of the repository.
+   Signing shows the publisher's name; SmartScreen reputation still builds over time. Everything but the certificate is
+   prepared: `desktop/scripts/sign.ps1` signs the program, the uninstaller and the installer once `A2A_SIGN_THUMBPRINT`
+   (certificate in your store, key on a token) or `A2A_SIGN_TOOL` (a script for a cloud service) is set. Keys and accounts
+   never go into the repository. `npm run verify -- --require-signed` refuses a release with an unsigned program.
 3. **Publisher identity.** "A2A" and `app.a2a.desktop` are placeholders. Changing the identifier later breaks upgrades.
 4. **Licence and privacy notice.** The installer shows neither yet.
+
+## Releasing
+Who can publish decides who can run programs on everyone's computer, so (proposal, nothing of it is set up; PR-07):
+1. All checks green on one commit (`.github/workflows/ci.yml`), then a tag on that commit.
+2. Build that tag on one trusted computer, signed. `npm run build` ends with `npm run verify`: only expected files, nothing
+   private, no folder name of the build computer. Then `npm run verify -- --require-signed` and `npm run checksums`.
+3. Publish installer and checksums from an account with two-factor sign-in, on one address that the documentation names.
+   Checksums on the same page find damage, not an attacker who can change the page: only the signature does.
+4. People check *Properties, Digital Signatures* or `Get-AuthenticodeSignature <file>`: *Valid* and the publisher's name.
+5. If the signing key is lost or misused: ask the issuer to revoke it from that date, withdraw the files, say so.
+
+**Until there is a certificate, builds are for your own computers.** Do not call an unsigned installer trusted.
 
 ## Updates (not implemented; needs a hosting decision)
 Today an upgrade means running a newer installer. Automatic updates should use Tauri's updater, which verifies a signature

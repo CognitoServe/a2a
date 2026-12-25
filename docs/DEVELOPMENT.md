@@ -48,6 +48,22 @@ and the database password are random per run and never printed.
 With the stack running, `cd dashboard; npm run dev` serves the dashboard with hot reload at
 http://127.0.0.1:5173; its API calls go to the proxy on 8788, which holds the token.
 
+## Checks
+| Check | Command |
+|---|---|
+| Tests | `npm test` in `reporter`, `server` and `dashboard`; `cargo test` in `desktop/src-tauri` |
+| Lint | `npm run lint` in `reporter` (covers all TypeScript and JavaScript); `cargo clippy` |
+| Private files, secrets, pins | `node scripts/check-repo.mjs` |
+| Containers, backup, key rotation | `bash deploy/check-deployment.sh` (own project, own volumes) |
+| What an installer holds | `npm run verify` in `desktop` |
+
+`.github/workflows/ci.yml` runs all of them on GitHub. This repository is public, and a push cannot be taken back, so let Git
+check each commit before it exists: `git config core.hooksPath .githooks`.
+
+**Your address in commits:** every commit shows its author's e-mail address to everyone. GitHub offers one that hides it
+(*Settings, Emails, Keep my email addresses private*); use it in this repository only with
+`git config user.email <number>+<name>@users.noreply.github.com`. Commits made before keep the old one.
+
 ## Automated live check
 ```powershell
 cd D:\A2A

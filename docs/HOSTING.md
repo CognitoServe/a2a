@@ -89,19 +89,37 @@ Each of these needs the owner: they cost money, create accounts or make somethin
 
    Leave out what you do not use. Put the secrets in files of the same names in `deploy/secrets/`, for example `smtp-url`
    with `smtps://user:password@smtp.example.com`. Git ignores that folder.
-6. Start it:
+6. Make the key pair for backups **on your own computer, not on the server**. It asks for a passphrase; keep both safe, because
+   without them no backup can be opened:
+
+   ```powershell
+   docker run --rm -it -v ${PWD}:/out postgres:18-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0 openssl req -x509 -newkey rsa:3072 -days 3650 -subj "/CN=A2A backups" -keyout /out/backup.key -out /out/backup-recipient.crt
+   ```
+
+   Copy only `backup-recipient.crt` to the server, into `deploy/secrets/`. Without it no backup is made and step 7 fails.
+7. Start it:
 
    ```bash
    docker compose -f compose.yaml -f compose.hosted.yaml up -d --build --wait
    ```
-7. Open the address, create your account and workspace, and connect a computer.
-8. Set up the uptime check and the backup copy, and **restore a backup once** before inviting anyone (`docs/DEPLOYMENT.md`).
+   Before that, renew the pinned images (`docs/DEPLOYMENT.md`, "Images"): on 2026-12-25 the newest `caddy:2-alpine` still had
+   known problems with a fix available (OpenSSL, BusyBox, Go), and Caddy is what strangers reach first.
+8. Open the address, create your account and workspace, and connect a computer.
+9. Set up the uptime check and the backup copy, and **restore a backup once** before inviting anyone (below).
 
 `A2A_SIGNUP=invite` keeps the server closed: only invited people can create accounts, and only owners can add workspaces.
 
 ## Operating it
-- **Backups** are in the `backups` volume. Copy them off the machine daily and encrypt the copy: a backup holds names,
-  addresses and password hashes. Deleted accounts stay in old backups until those expire (14 days by default); say so in the
+- **Backups** are in the `backups` volume as `a2a-<time>.dump.cms`, encrypted (AES-256-GCM) to the certificate of step 6. The server
+  cannot open them, and neither can whoever steals it. Copy them off the machine daily. To open one, on your own computer:
+
+  ```powershell
+  docker run --rm -it -v ${PWD}:/w -w /w postgres:18-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0 openssl cms -decrypt -binary -inform DER -in a2a-<time>.dump.cms -inkey backup.key -out a2a.dump
+  ```
+
+  It must end without an error: a changed or cut file is refused, and what it wrote then must not be used. Restore `a2a.dump` as
+  in `docs/DEPLOYMENT.md`, then delete it. Files ending in plain `.dump` come from versions before 0.2.5 and are readable by
+  anyone who has them: delete them once an encrypted backup was restored in a test. Deleted accounts stay in old backups until those expire (14 days by default); say so in the
   privacy notice.
 - **Update** as in `docs/DEPLOYMENT.md`, with both `-f` options. Update the server before the apps.
 - **Logs** hold fixed messages only. Caddy keeps no access log. `mail not sent` means the SMTP settings or provider failed.

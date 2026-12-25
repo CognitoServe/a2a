@@ -470,7 +470,7 @@ Recorded from the Stage 1.2 security audit; each needs its own approved step.
   `no-referrer`, `DENY` framing and `no-store` on every response. The dashboard asks `/api/v1/auth/me`: 404 (the
   development proxy) means development mode without sign-in.
 - **Reporter enrollment (D-037 step 7d, migration 0006, `server/src/reporter-credentials.ts`,
-  `reporter/src/credential.ts`, `reporter/src/enroll-main.ts`):** a member (or a team admin for a member) gets a
+  `reporter/src/credential.ts`, `reporter/src/enroll-main.ts`):** a member gets, only for themselves (D-084), a
   128-bit enrollment code (single use, 15 minutes; SHA-256 stored) from `POST /v1/enrollment-codes`. On the
   device, `enroll-main.js <https://server> <code> [--label] [--ca <PEM>]` generates a 256-bit secret, writes it to
   `<root>\reporter\credential.next` (owner-only), sends code, reporter ID and secret to `POST /v1/reporter/enroll`
