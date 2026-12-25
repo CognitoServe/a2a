@@ -724,7 +724,12 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   0.2.2 installer. All 173 stored turns are the same as in the backup, hook files and enrolment are unchanged, events arrive.
 
 - **Usage receiver protected on 2026-12-25 (D-083, EXP-4.59):** secret address, limits, storage in small steps; usage no longer
-  removes conversations or delays hooks. Reporter 746 of 746. Committed locally; not installed.
+  removes conversations or delays hooks. Reporter 746 of 746.
+- **Installed app updated to 0.2.4 on 2026-12-25 (12:54), at the owner's request**, for the usage receiver; the server is unchanged.
+  Upgrade tested first with a test build (20 of 20). Backup of the database (restored once as a test), history, agent settings and the
+  0.2.3 installer. The stored turns and enrolment are unchanged, and events arrive. Usage entries that a test had written into the
+  owner's agent settings by mistake were removed (EXP-4.59). Usage is off for both agents, so
+  A2A no longer listens on 8797.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

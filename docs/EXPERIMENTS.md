@@ -2124,4 +2124,9 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Row size:** about 320 bytes with short fields, 856 with the longest; 1,000 is used.
 - **Discarded:** a first run whose sessions did not exist yet, because the history was still opening.
 - **Not verified:** a real Claude Code or Codex session sending to an address with the secret.
+- **Incident:** the old tests were run once against the new code although it did not compile. A shifted argument made one test
+  write the usage entries, with a useless address, into the owner's real Claude Code and Codex settings (12:41). Found after the
+  0.2.4 update and removed the same day: Claude Code's file is identical to the morning's backup, Codex's lost only A2A's block.
+  No usage was stored; the address was on this computer. A build with type errors now produces nothing, and this test file
+  can no longer reach the real settings.
 - **Tests:** reporter 746 of 746 (2 new, others extended).

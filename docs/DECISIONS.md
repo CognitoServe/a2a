@@ -864,7 +864,7 @@ Proposed technology choices are never recorded as Accepted.
   about 85 MB at most beyond its size limit.
 - **Consequences:** settings written by an older A2A are shown as such and replaced by `usage enable --yes`. Enabling or
   disabling reopens the history, so an open viewer page needs its new link.
-- **Status:** Implemented; not in the installed 0.2.3.
+- **Status:** Implemented. Installed with 0.2.4.
 
 ## D-082 — An Antigravity turn's prompt is confirmed by the turn's end (2026-12-25)
 - **Decision:** the hook hands over `lastUserInput` again at `Stop`, and the history sets it as the prompt of the turn that

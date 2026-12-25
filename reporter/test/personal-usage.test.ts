@@ -14,6 +14,9 @@ import { parseOtlpLogs, startUsageReceiver, type UsageRecord } from '../src/pers
 import { claudeEnv, claudeUsage, codexBlock, codexUsage } from '../src/usage-config.js';
 
 const BASE = mkdtempSync(join(tmpdir(), 'a2a-usage-test-'));
+// A call without `env` must never reach the person's own agent settings (EXP-4.59).
+process.env['CLAUDE_CONFIG_DIR'] = join(BASE, 'claude');
+process.env['CODEX_HOME'] = join(BASE, 'codex');
 const opened: PersonalStore[] = [];
 after(() => {
   for (const s of opened) {
