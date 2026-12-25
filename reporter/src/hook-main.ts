@@ -129,6 +129,17 @@ async function deliverAntigravity(input: Buffer): Promise<void> {
       );
     }
   }
+  // A message that waited while the agent worked reaches this turn's first hook as the previous message; the turn's last hook has it right (EXP-4.58).
+  if (result.ok && metadata.hookEventName.startsWith('Stop') && left() > 50 && isRecording(readPersonalSettings(root as string))) {
+    const text = payload['lastUserInput'];
+    if (typeof text === 'string' && text.trim() !== '') {
+      const cut = truncateUtf8(text);
+      await sendContent(
+        { hookEventName: 'Stop', sessionId: metadata.sessionId, provider: 'antigravity', at: new Date(started).toISOString(), text: cut.text, truncated: cut.truncated },
+        { root: root as string, timeoutMs: Math.min(1_000, left()) },
+      );
+    }
+  }
   finishWith(result);
 }
 

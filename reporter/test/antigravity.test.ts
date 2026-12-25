@@ -250,6 +250,79 @@ describe('Antigravity hook process', () => {
   });
 });
 
+describe('Antigravity messages that waited (EXP-4.58)', () => {
+  const read = async (root: string) => {
+    const directory = join(root, PERSONAL_DIRECTORY_NAME);
+    const key = await protector.unprotect(readFileSync(join(directory, PERSONAL_KEY_FILE_NAME), 'utf8').split('\n')[1] ?? '');
+    assert.ok(key !== undefined);
+    const store = await openPersonalStore(join(directory, HISTORY_FILE_NAME), key, { retentionDays: 30, maxBytes: 50 * 1024 * 1024 });
+    assert.ok(store !== undefined);
+    return store;
+  };
+  const stop = (id: string, message: string, idle = true) => payload('Stop', id, { executionNum: 0, terminationReason: 'NO_TOOL_CALL', error: '', fullyIdle: idle, lastUserInput: message });
+  const begin = (id: string, message: string, steps: number) => payload('PreInvocation', id, { invocationNum: 0, initialNumSteps: steps, lastUserInput: message });
+
+  it('keeps the message that belongs to each turn, in the order and with the values of a real conversation', async () => {
+    const { root, reporter } = await start('waiting', true);
+    const id = randomUUID();
+    await hook(root, payload('SessionStart', id));
+    await hook(root, begin(id, 'Write about blue', 10));
+    await hook(root, stop(id, 'Write about blue', false));
+    await hook(root, begin(id, 'Write about blue', 11)); // the waiting message, not yet named
+    await hook(root, stop(id, 'What should I bring'));
+    await hook(root, begin(id, 'continue', 13));
+    await hook(root, stop(id, 'continue'));
+    await hook(root, begin(id, 'continue', 15)); // really the same message twice
+    await hook(root, stop(id, 'continue'));
+    await hook(root, begin(id, 'continue', 17)); // no end seen: unknown, so not claimed
+    await reporter.close();
+    running.splice(running.indexOf(reporter), 1);
+    const store = await read(root);
+    try {
+      const ref = store.conversations()[0]!.session_ref;
+      assert.deepEqual(store.conversation(ref)!.turns.map((t) => t.prompt), ['Write about blue', 'What should I bring', 'continue', 'continue', null]);
+      assert.deepEqual(store.search('bring').map((h) => h.seq), [2]);
+      assert.deepEqual(store.search('blue').map((h) => h.seq), [1]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('keeps both messages when Antigravity takes a waiting one into the running turn', async () => {
+    const { root, reporter } = await start('merged', true);
+    const id = randomUUID();
+    await hook(root, begin(id, 'Write about herons', 1));
+    await hook(root, stop(id, 'Say lantern', false));
+    await hook(root, begin(id, 'Say lantern', 6)); // another waiting message, not yet named
+    await hook(root, stop(id, 'Thank you'));
+    await reporter.close();
+    running.splice(running.indexOf(reporter), 1);
+    const store = await read(root);
+    try {
+      assert.deepEqual(store.conversation(store.conversations()[0]!.session_ref)!.turns.map((t) => t.prompt), ['Write about herons\n\nSay lantern', 'Thank you']);
+      assert.deepEqual([store.search('herons').length, store.search('lantern').length], [1, 1]);
+    } finally {
+      store.close();
+    }
+  });
+
+  it('never gives a message to an earlier turn when the start of its own turn was missed', async () => {
+    const { root, reporter } = await start('missed', true);
+    const id = randomUUID();
+    await hook(root, begin(id, 'First message', 1));
+    await hook(root, stop(id, 'First message'));
+    await hook(root, stop(id, 'Second message')); // its PreInvocation never arrived
+    await reporter.close();
+    running.splice(running.indexOf(reporter), 1);
+    const store = await read(root);
+    try {
+      assert.deepEqual(store.conversation(store.conversations()[0]!.session_ref)!.turns.map((t) => t.prompt), ['First message']);
+    } finally {
+      store.close();
+    }
+  });
+});
+
 describe('Antigravity hooks file', () => {
   const other = { mine: { enabled: false, PreToolUse: [{ matcher: 'run_command', hooks: [{ type: 'command', command: 'check.cmd' }] }], Stop: [{ type: 'command', command: 'beep' }] } };
 

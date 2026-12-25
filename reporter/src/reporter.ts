@@ -891,15 +891,16 @@ function createService(options: ServiceOptions) {
       }
       // The session reference comes from the same normalizer as events', given only the two fields it reads.
       const provider = providerOf(request);
-      // Antigravity's hooks carry no final message (D-073), so a response can only be a mistake.
-      if (provider === 'antigravity' && kind !== 'prompt') return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
+      // Antigravity's hooks carry no final message (D-073): what its turn end hands over is the turn's own prompt (EXP-4.58).
+      const closing = provider === 'antigravity' && kind === 'response';
+      if (closing && text === null) return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
       const normalized = normalizeClaudeCodeHookInput(JSON.stringify({ hook_event_name: hookEventName, session_id: sessionId }), options.key, now, provider);
       if (!normalized.ok) return answer({ type: 'result', ok: false, code: 'invalid_metadata' });
       const result = personal.content({
         provider,
         sessionRef: normalized.event.session_ref,
         sessionId: String(sessionId).toLowerCase(),
-        kind,
+        kind: closing ? 'closing_prompt' : kind,
         at: Number.isFinite(observed) && Math.abs(observed - now.getTime()) <= MAX_CONTENT_SKEW_MS ? new Date(observed).toISOString() : now.toISOString(),
         text,
         truncated,

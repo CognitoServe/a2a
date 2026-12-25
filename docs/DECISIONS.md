@@ -848,6 +848,17 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-082 — An Antigravity turn's prompt is confirmed by the turn's end (2026-12-25)
+- **Decision:** the hook hands over `lastUserInput` again at `Stop`, and the history sets it as the prompt of the turn that
+  this very `Stop` closed. When a turn starts with the same text as the turn before, no prompt is stored until then: it is
+  either the same message again or a waiting one that Antigravity does not name yet (EXP-4.58). When the end names another
+  message than the start did, Antigravity took a waiting one into the running turn: the turn keeps both.
+- **Consequences:** for a few seconds, or for good if the end is lost, such a turn says that no prompt was recorded instead
+  of showing a wrong one. A `Stop` whose turn start was missed changes nothing, unless the end of
+  the turn before was lost too: its message is then added to that turn. No new field is read; nothing more goes to the server.
+- **Alternative:** using `fullyIdle` to recognise waiting messages (it also covers background commands).
+- **Status:** Implemented; checked live. Not yet in the installed app.
+
 ## D-073 — Google Antigravity through four hooks (2026-12-24)
 - **Decision:** register `SessionStart`, `PreInvocation`, `PostToolUse` and `Stop` in Antigravity's shared
   `~/.gemini/config/hooks.json`, as one group named `a2a`. The hook prints nothing and exits 0, so it is never a decision.
@@ -862,8 +873,8 @@ Proposed technology choices are never recorded as Accepted.
 - **Compatibility:** app 2.33.0, CLI 1.5.22 (release notes: quoted Windows commands, current prompt, root conversation).
   Servers must be updated before reporters send the third agent's events; heartbeats fall back to the older form.
 - **Alternatives:** the Agent Plugins format (needs a plugin install and has fewer fields); reading transcripts (refused).
-- **Status:** Implemented; first live conversations 2026-12-25 (EXP-4.57): events arrive as documented, but a second turn
-  repeats the first prompt (WE-08, open).
+- **Status:** Implemented; first live conversations 2026-12-25 (EXP-4.57): events arrive as documented; waiting messages
+  needed D-082.
 
 ## D-072 — One design system for the dashboard and the viewer (2026-12-24)
 - **Decision:** a small set of tokens and shared components; colour is reserved for agent states and everything else is

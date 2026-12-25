@@ -173,6 +173,8 @@ export interface StoreStats {
 
 export interface PersonalStore {
   addPrompt(input: { provider: Provider; sessionRef: string; sessionId?: string; turnKey?: string; at: string; text: string; truncated: boolean }): 'stored' | 'duplicate';
+  /** Sets, or adds to, the prompt of the turn that this turn end closed (`at`: when its hook started). Changes no other turn. */
+  confirmPrompt(input: { sessionRef: string; at: string; text: string; truncated: boolean }): 'stored' | 'duplicate';
   addResponse(input: { provider: Provider; sessionRef: string; turnKey?: string; at: string; text: string | null; truncated: boolean }): 'stored' | 'duplicate';
   /** A Level 1 event of a session (D-057): kept in the conversation's timeline; a failure marks its turn. */
   addEvent(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; branch?: string; model?: string }): void;
@@ -622,6 +624,12 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     model: (turn['model'] as string | null) ?? null,
   });
 
+  /** Whether `text` is known to differ from the last message of the turn before; false when that is not known. */
+  const isNewMessage = (before: Row | undefined, text: string): boolean => {
+    const known = before === undefined ? null : decrypt(before, 'prompt');
+    return known !== null && known !== text && !known.endsWith(`\n\n${text}`);
+  };
+
   const store: PersonalStore = {
     addPrompt({ provider, sessionRef, sessionId, turnKey, at, text, truncated }) {
       const result = transaction(() => {
@@ -629,7 +637,12 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
         if (sessionId !== undefined && SESSION_ID.test(sessionId)) q('UPDATE conversations SET session_id = ? WHERE session_ref = ? AND session_id IS NULL').run(seal(key, sessionId, `${sessionRef}|session_id`), sessionRef);
         if (turnKey !== undefined) {
           const existing = byKey(sessionRef, turnKey);
-          if (existing !== undefined && existing['prompt'] !== null) return 'duplicate' as const;
+          if (existing !== undefined && (existing['prompt'] !== null || existing['prompt_at'] !== null)) return 'duplicate' as const;
+          if (provider === 'antigravity' && existing === undefined && turnKey !== 'step-1' && !isNewMessage(latest(sessionRef), text)) {
+            // The same message again, or a waiting one that Antigravity does not name yet: the turn's end says which (`confirmPrompt`).
+            q('UPDATE turns SET prompt_at = ? WHERE id = ?').run(at, insertTurn(sessionRef, turnKey));
+            return 'stored' as const;
+          }
           setPrompt(sessionRef, existing === undefined ? insertTurn(sessionRef, turnKey) : (existing['id'] as number), at, text, truncated);
           return 'stored' as const;
         }
@@ -644,6 +657,20 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       });
       afterWrite();
       return result;
+    },
+
+    confirmPrompt({ sessionRef, at, text, truncated }) {
+      return transaction(() => {
+        const last = latest(sessionRef);
+        // Closed by this very turn end, not by an earlier one: otherwise this turn's start was never recorded.
+        if (last === undefined || typeof last['prompt_at'] !== 'string' || typeof last['response_at'] !== 'string' || last['response_at'] < at) return 'duplicate' as const;
+        const first = decrypt(last, 'prompt');
+        if (first === text) return 'duplicate' as const;
+        // Antigravity can take a waiting message into the running turn: that turn then has both.
+        q('DELETE FROM search WHERE rowid = ?').run((last['id'] as number) * 2);
+        setPrompt(sessionRef, last['id'] as number, last['prompt_at'], first === null ? text : `${first}\n\n${text}`, truncated || last['prompt_truncated'] === 1);
+        return 'stored' as const;
+      });
     },
 
     addResponse({ provider, sessionRef, turnKey, at, text, truncated }) {

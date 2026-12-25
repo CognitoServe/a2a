@@ -39,7 +39,8 @@ export interface ContentInput {
   readonly sessionRef: string;
   /** The agent's own ID of the session, kept encrypted for its resume command (D-075). */
   readonly sessionId?: string;
-  readonly kind: 'prompt' | 'response';
+  /** `closing_prompt`: the prompt of a turn that just ended, as its last hook gave it (Antigravity, EXP-4.58). */
+  readonly kind: 'prompt' | 'response' | 'closing_prompt';
   readonly turnKey?: string;
   readonly at: string;
   readonly text: string | null;
@@ -216,6 +217,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     content(input) {
       if (store === undefined || !isRecording(readPersonalSettings(options.root))) return 'off';
       try {
+        if (input.kind === 'closing_prompt') return input.text === null ? 'failed' : store.confirmPrompt({ sessionRef: input.sessionRef, at: input.at, text: input.text, truncated: input.truncated });
         return input.kind === 'prompt'
           ? input.text === null
             ? 'failed'

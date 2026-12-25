@@ -2072,7 +2072,7 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Verified:** two conversations, 16 events. Each has a start, a prompt with its exact text, a failed read, two commands,
   turn ends and a model name; the reply is marked unavailable. The server has the same 16 events and no prompt text,
   file name or model name (dump of 14,517 lines searched).
-- **Problem (WE-08, open):** each conversation has a second turn, 0.5 s after the first one ended, with the *first*
+- **Problem (WE-08; explained by EXP-4.58):** each conversation has a second turn, 0.5 s after the first one ended, with the *first*
   prompt's text again. The owner's second message ("Which day is the meeting?") is in neither. Two explanations fit:
   (a) Antigravity starts its loop again after `Stop`, for example when a background command ends (`fullyIdle: false` is
   documented), so the turn is not the person's; (b) the second message was waiting and `lastUserInput` still held the
@@ -2081,3 +2081,30 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   Antigravity gives hooks no sign of a failed command, or that command was not run, is not known. `summary.txt` was
   not in the test folder, and nothing recorded says why.
 - **Not verified:** which Antigravity program was used (app or IDE); hook time in Antigravity.
+
+## EXP-4.58 — What Antigravity says about a message that waited (2026-12-25)
+- **Question:** why did EXP-4.57 record the first prompt twice and lose the second?
+- **Method:** a temporary second hook group (removed afterwards; `hooks.json` identical to before) that wrote only event
+  names, counters, flags and a salted tag of the message, no text. One conversation in Antigravity 2.42.0 with invented
+  messages, driven on screen with the owner's permission. Raw result: `docs/testing/workspace-expansion/evidence/antigravity-hook-fields.jsonl`.
+- **Cause (verified):** a message sent while the agent works waits in a queue. When its turn starts, `PreInvocation` still
+  gives the *previous* message in `lastUserInput`; the `Stop` of that turn gives the right one. Messages sent after the
+  agent finished were always right. The second turn in EXP-4.57 was real: Antigravity's window shows the question and its answer.
+- **Also verified:** `invocationNum` starts again at 0 with each prompt. `Stop` had `fullyIdle: false` when a message was
+  waiting. A command that ended with code 1 arrives with an empty `error`: Antigravity does not tell this hook that a
+  command failed, so A2A counts it as a finished tool. A read that needed approval showed nothing until it was allowed.
+- **Second case, found while checking the fix:** a message sent very early is taken into the running turn. There is then one
+  turn, whose start gives the first message and whose `Stop` gives the last. The first version of the fix replaced the first
+  message; the final one keeps both.
+- **Fix checked live (D-082):** the fixed build ran beside the installed 0.2.2 on separate test data, through a second temporary
+  hook group (removed; `hooks.json` identical to before). Four messages, the same for both:
+
+  | Sent | Installed 0.2.2 | Fixed build |
+  |---|---|---|
+  | "…about otters", then early "Which of those is the shortest?" | one turn, second message missing | one turn with both |
+  | "…about rivers", then late "Name one river." | two turns, both "…about rivers" | two turns, each with its own message |
+
+- **Not verified:** the IDE; the CLI. **Limit:** when three or more messages end up in one turn, those in the middle are not
+  given to any hook at a turn's start or end, so A2A does not have them.
+- **Tests:** reporter 744 of 744 (3 new), three agents together 17 of 17. In the full run (four parts at once) the start-up test F2
+  missed its 9 s limit by 0.4 s; its whole file (38) then passed alone.
