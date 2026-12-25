@@ -20,7 +20,10 @@ import { localDay } from '../src/personal-activity.js';
 
 const BASE = mkdtempSync(join(tmpdir(), 'a2a-workspace-test-'));
 const opened: PersonalStore[] = [];
-after(() => {
+/** Closed at the end even if a test fails; an open one would keep the process running. */
+const viewers: { close(): unknown }[] = [];
+after(async () => {
+  for (const v of viewers) await v.close();
   for (const s of opened) try { s.close(); } catch { /* closed by the test */ }
   rmSync(BASE, { recursive: true, force: true, maxRetries: 5 });
 });
@@ -37,8 +40,8 @@ const summaryOf = (s: PersonalStore) => (r: string) => {
   const found = s.conversation(r);
   return found === undefined ? undefined : summarizeConversation(found);
 };
-/** Noon today, so that minutes around it stay in one local day whenever the tests run. */
-const NOON = dayStart(Date.now()).getTime() + 12 * 3_600_000;
+/** Yesterday's noon: minutes around it stay in one local day, and are never in the future, which the store refuses. */
+const NOON = dayStart(dayStart(Date.now()).getTime() - 12 * 3_600_000).getTime() + 12 * 3_600_000;
 const at = (minutes: number) => new Date(NOON + minutes * 60_000).toISOString();
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 
@@ -232,6 +235,7 @@ describe('workspace routes', () => {
     const history = [{ at: at(-5), kind: 'finished', title: 'x' }];
     const viewer = await startViewer(() => s, token, () => ({}), () => false, 0, { read: () => ({}), save: () => true, history: () => history });
     assert.ok(viewer !== undefined);
+    viewers.push(viewer);
     const origin = new URL(viewer.link).origin;
     const call = (path: string, init: RequestInit = {}, auth = true) => fetch(origin + path, { ...init, headers: { ...(auth ? { Authorization: `Bearer ${token}` } : {}), ...(init.headers ?? {}) } });
     for (const path of ['/api/today', '/api/projects', '/api/everything?q=x', `/api/recovery/${ref('a')}`, '/api/report?period=day&date=2026-01-01']) assert.equal((await call(path, {}, false)).status, 401, path);
@@ -250,7 +254,6 @@ describe('workspace routes', () => {
     const module = await fetch(`${origin}/viewer/app.js`);
     assert.deepEqual([module.status, module.headers.get('content-type')], [200, 'text/javascript; charset=utf-8']);
     assert.equal((await fetch(`${origin}/viewer/%2e%2e/reporter.js`)).status, 404);
-    await viewer.close();
   });
 });
 
@@ -326,6 +329,7 @@ describe('library routes', () => {
     const token = 'c'.repeat(64);
     const viewer = await startViewer(() => s, token, () => ({}), () => false, 0);
     assert.ok(viewer !== undefined);
+    viewers.push(viewer);
     const origin = new URL(viewer.link).origin;
     const call = async (method: string, path: string, body?: unknown, from = origin) => {
       const r = await fetch(origin + path, { method, headers: { Authorization: `Bearer ${token}`, Origin: from }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
@@ -345,7 +349,6 @@ describe('library routes', () => {
     assert.equal((await call('GET', `/api/library/${made.body.id}`)).status, 404);
     assert.equal((await call('POST', '/api/library/import', file)).body.added, 1);
     assert.equal((await call('POST', '/api/library/import', { hello: 1 })).status, 400);
-    await viewer.close();
   });
 });
 
@@ -359,6 +362,7 @@ describe('folder names', () => {
     const token = 'c'.repeat(64);
     const viewer = await startViewer(() => s, token, () => ({}), () => false, 0, undefined, access);
     assert.ok(viewer !== undefined);
+    viewers.push(viewer);
     const origin = new URL(viewer.link).origin;
     const put = async (body: object) => {
       const r = await fetch(`${origin}/api/folders`, { method: 'PUT', headers: { Authorization: `Bearer ${token}`, Origin: origin }, body: JSON.stringify(body) });
@@ -373,6 +377,5 @@ describe('folder names', () => {
     assert.deepEqual([(await put({ folder: dir, project: 'Shop', branch: true, agreed: true })).shared, saved()], [true, [['Shop', true]]]);
     assert.equal((await put({ folder: dir, project: null })).status, 200, 'taking a name away needs no agreement');
     assert.deepEqual(saved(), []);
-    await viewer.close();
   });
 });

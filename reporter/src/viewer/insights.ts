@@ -3,7 +3,7 @@
  * Every number says how sure it is. A number an agent does not give is "not reported", never zero.
  */
 
-import { AGENT_COLOR, api, axis, button, chartWidth, dur, el, field, fmt, json, NAME, page, plural, select, svgEl, table, usd, view, when } from './dom.js';
+import { AGENT_COLOR, ago, api, axis, button, chartWidth, dur, el, field, fmt, json, NAME, page, plural, select, svgEl, table, usd, view, when } from './dom.js';
 import { mark, openAt } from './conversations.js';
 
 const MEANING: Record<string, string> = {
@@ -130,7 +130,7 @@ export async function budgetsView() {
     bar.setAttribute('role', 'meter'); bar.setAttribute('aria-label', name); bar.setAttribute('aria-valuemin', '0'); bar.setAttribute('aria-valuemax', String(b.limit)); bar.setAttribute('aria-valuenow', String(b.used ?? 0));
     const state = b.state === 'over' ? 'Reached' : b.state === 'near' ? 'Near the budget' : b.state === 'unknown' ? 'Unknown: nothing was reported' : '';
     const text = el('div', 'budgettext'); text.append(el('strong', null, name), el('span', null, b.used === null ? 'not reported' : amount(b, b.used) + ' of ' + amount(b, b.limit) + ' (' + Math.round((b.used / b.limit) * 100) + '%)'));
-    const foot = el('div', 'muted small', [state, 'since ' + when(b.since), b.not_counted.length ? b.not_counted.map((p) => NAME[p]).join(' and ') + ' reported no ' + b.measure + ', so not counted' : ''].filter(Boolean).join(' · '));
+    const foot = el('div', 'muted small', [state, 'since ' + new Date(b.since).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' }), b.not_counted.length ? b.not_counted.map((p) => NAME[p]).join(' and ') + ' reported no ' + b.measure + ', so not counted' : ''].filter(Boolean).join(' · '));
     const main = el('div'); main.append(text, bar, foot); row.append(main, button('Remove', () => save(budgets.filter((x) => x.id !== b.id).map(plain)))); list.append(row);
   }
   const measure = select(Object.entries(MEASURE), 'tokens'); const span = select(Object.entries(EACH), 'day');
@@ -156,7 +156,7 @@ export async function patternsView() {
       const item = el('div', 'pattern'); const names = el('div', 'assoc');
       for (const s of p.sessions) names.append(button((s.title || 'Untitled') + ' (' + s.failures + ')', () => openAt(s.session_ref), 'link'));
       item.append(el('strong', null, (p.activity === null ? 'Turns that failed' : 'Failed: ' + p.activity) + ' · ' + NAME[p.provider] + (p.project ? ' · ' + p.project : '')),
-        el('div', 'small', plural(p.failures, 'failure') + ' in ' + plural(p.session_count, 'session') + (p.rate === null ? '' : ', ' + rate(p.rate) + ' of ' + p.runs + (p.activity === null ? ' prompts' : ' runs')) + ', last ' + when(p.last_at)), names);
+        el('div', 'small', plural(p.failures, 'failure') + ' in ' + plural(p.session_count, 'session') + (p.rate === null ? '' : ', ' + rate(p.rate) + ' of ' + p.runs + (p.activity === null ? ' prompts' : ' runs')) + ', last ' + ago(p.last_at)), names);
       list.append(item);
     }
     panel(plural(r.patterns.length, 'recurring kind') + ' of failure', list);

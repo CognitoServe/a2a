@@ -46,11 +46,26 @@ Each state has a colour, a glyph with its own shape, and its name in words; none
 - **Charts** use four colours of their own (`--c1` to `--c4`), checked for colour-blind separation. State colours are
   never used for series.
 
+## Workspace pages (D-075 to D-081)
+- **Pages answer one question each.** *Today*: what needs me? *Projects*: what happened here? *Usage*: what did it take?
+  Related views are tabs of one page, not new entries in the navigation.
+- **Tabs** are text with a line under the open one. A filled background means a button or a selected row, never a tab.
+- **How sure a number is** stands beside it as an outlined label (reported, observed, calculated, estimated). *Not reported*
+  is written out; a missing number is never 0.
+- **Inferred links** say *Possibly* or *Potential* with a dashed underline, and can be confirmed or refused.
+- **Bars of a budget** are neutral; amber near the budget and red above it, always with the words.
+- **Bookmarks** are a filled or an empty star in the text colour, because a bookmark is not a state of an agent.
+- **Sending something out** takes two steps, and the second names the place and what it contains.
+- **Times:** relative in lists, date and time where the exact moment matters, the day alone for periods.
+
 ## Checking a change
 `npm run dev` in `dashboard/`, then open `http://127.0.0.1:5173/dev/preview.html?view=overview`. It shows the real
 components with synthetic data and is not part of the build. Options: `view` (overview, live, team, history, personal,
 devices, settings), `scenario` (fixtures, calm, loading, empty, disconnected, error), `mode` (team, signed_out,
 development).
+
+The viewer: `node reporter/dist/test/live/viewer-preview.js <empty folder>`; the Team page: `server/test/live/team-preview.ts`. Both use
+invented data only.
 
 ## What was wrong before (audit, 2026-12-24)
 - One cyan accent served navigation, buttons, links and "working", so colour carried no information.

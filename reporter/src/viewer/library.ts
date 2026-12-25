@@ -83,7 +83,7 @@ export async function libraryView() {
   const list = el('ul', 'rows lib');
   for (const item of r.items.slice(0, 200)) {
     const li = el('li'); const b = button('', () => openItem(item.id), 'row'); const text = el('span', 'rowtext');
-    text.append(el('span', 't', item.title), el('span', 'muted small', [kindName(item.kind), item.project, ...item.tags.map((t) => '#' + t), ago(item.updated_at)].filter(Boolean).join(' · ')), el('span', 'peek', item.body.replace(/\s+/g, ' ').slice(0, 180)));
+    text.append(el('span', 't', item.title), el('span', 'muted small', [kindName(item.kind), item.project, ...item.tags.map((t) => '#' + t), ago(item.updated_at)].filter(Boolean).join(' · ')), el('span', 'peek', item.body.replace(/\*\*|`+|^\s*(#+|[-*]) /gm, '').replace(/\s+/g, ' ').slice(0, 180)));
     b.append(text); li.append(b, copyButtonFor(item.id), star(item, libraryView)); list.append(li);
   }
   const filtered = Object.values(filter).some(Boolean);

@@ -12,8 +12,8 @@ owner's server, app, data or agent settings. States: **done**, **in progress**, 
 | 5 Personal knowledge library | done |
 | 6 Resource and performance intelligence | done |
 | 7 Team collaboration | done |
-| 8 External integrations | not started |
-| 9 Design consistency | not started |
+| 8 External integrations | done; not tested with real Slack or Discord accounts (needs the owner's) |
+| 9 Design consistency | done |
 | 10 Integrated validation | not started |
 
 ## Bugs found
@@ -21,7 +21,10 @@ owner's server, app, data or agent settings. States: **done**, **in progress**, 
 | ID | Severity | Bug | State |
 |---|---|---|---|
 | WE-01 | **Critical** | Personal history was encrypted with 32 zero bytes instead of the person's key, in every version up to 0.2.1: the reporter cleared the key buffer that the store was still using. Anyone who could copy `history.db` could read it. | Fixed (D-074). Existing histories are encrypted again when the new version first opens them. **The owner's installed app still has it until it is updated, and copies made before then (backups) stay readable.** |
-| WE-02 | High (test isolation) | On 2026-12-24 the server test `device-command` connected Antigravity in the owner's real `~/.gemini/config/hooks.json`: its environment redirected Claude Code's and Codex's folders, not the new one. For about an hour the file held two A2A groups that pointed to deleted test folders; such a hook prints nothing, records nothing and exits 0. | Fixed: the groups were removed (nothing else was in the file, which did not exist or was empty before), the folder is redirected, and the test fails if any of the person's own agent settings ever name a test folder. |
+| WE-02 | High (test isolation) | On 2026-12-24 the server test `device-command` connected Antigravity in the owner's real `~/.gemini/config/hooks.json`: its environment redirected Claude Code's and Codex's folders, not the new one. For about an hour the file held two A2A groups that pointed to deleted test folders; such a hook prints nothing, records nothing and exits 0. | Fixed: the file held only those groups and was moved away (whether an empty one existed before is not known), the folder is redirected, and the test fails if any of the person's own agent settings ever name a test folder. |
+| WE-03 | Medium (wording) | The viewer's banner said that the observed activity is encrypted too. Conversation texts are; times, tool categories, model, project and branch names are not. They are in a folder only the person's Windows account may open. | Fixed: the banner and the guide say what is encrypted and what is not. |
+| WE-04 | Low (accessibility) | Table rows that open a conversation could be used with the mouse only. | Fixed: the first cell is a button. |
+| WE-05 | Low | Below 900 px the open page could be scrolled out of the navigation, and the search button read only "Ctrl K". | Fixed. |
 
 ## Block 1: Antigravity
 
@@ -140,3 +143,34 @@ builds ran beside it; alone it passed twice. It has failed under load before (EX
 Automated: server 434/434 (two tests first still expected 13 migrations), dashboard 108/108.
 
 `server/test/live/team-preview.ts` serves the dashboard with an invented workspace for this kind of check.
+
+## Block 8: Slack, Discord, webhooks
+
+| Check | Result |
+|---|---|
+| Look-alike hosts, HTTP, other ports, user names, number addresses in four spellings, local names refused; the refusal does not repeat the address | pass |
+| Private, link-local, metadata, mapped and tunnel addresses recognized; a name that leads to this computer is refused when connecting | pass |
+| Real HTTPS connection: unknown certificate refused, redirect not followed, long answer not read | pass |
+| Address unreadable in the database file and absent from every answer | pass |
+| No project name unless allowed; Slack and Discord mentions made harmless; report never with session names | pass |
+| Four tries at most, in order; 400 not repeated; 404 pauses; long waits dropped; stops when removed or closed | pass |
+| Off, quiet hours and agent choices respected | pass |
+| Pages at 1360 and 420 px | pass |
+| **Real Slack and Discord channels** | **not tested**: needs the owner's accounts |
+
+Whole reporter suite: 740 passed, 1 failed: the new retry test waited a fixed 80 ms and the computer was busy. It now waits for the
+result; it passed three times at once, and in the final run below.
+
+## Block 9: design
+
+Changed: open tabs are marked by a line only, bookmarks and budget bars no longer use state colours, days instead of midnight times
+for periods, no Markdown signs in library previews, a report says before sending that it names projects, WE-03 to WE-05.
+
+| Check | Result |
+|---|---|
+| 12 viewer pages at 1360 px and at 420 px, and 11 without history: no control without a name, nothing wider than the page, no console error | pass |
+| Text on every surface it is used on: lowest contrast 4.7:1 (WCAG AA asks for 4.5:1) | pass |
+| Viewer and dashboard use the same values (`tokens.test.ts`) | pass |
+| Every new page and dialog looked at | pass |
+
+Screenshots, all with invented people, projects and conversations: `screenshots/viewer-*.png`, `screenshots/team-*.png`.
