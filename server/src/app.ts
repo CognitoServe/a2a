@@ -165,6 +165,9 @@ export function buildApp(options: AppOptions): FastifyInstance {
     });
   }
 
+  // No address of this server contains a control character; the database refuses some of them (PR-10).
+  app.addHook('onRequest', async (request, reply) => (/%(?:[01][0-9a-f]|7f)/i.test(request.url) ? fail(reply, 400, 'malformed_request') : undefined));
+
   app.addHook('onSend', async (_request, reply) => {
     reply.header('cache-control', 'no-store');
     if (transport.kind !== 'plain') {

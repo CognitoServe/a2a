@@ -1,5 +1,5 @@
 # The A2A server in team mode with the built dashboard (D-038). Used by compose.yaml; see docs/DEPLOYMENT.md.
-FROM node:24-bookworm-slim AS build
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202 AS build
 WORKDIR /app
 COPY server/package.json server/package-lock.json server/
 RUN npm --prefix server ci --no-audit --no-fund
@@ -9,7 +9,7 @@ COPY . .
 RUN cd server && npx tsc -p tsconfig.production.json && npm prune --omit=dev --no-audit --no-fund
 RUN npm --prefix dashboard run build
 
-FROM node:24-bookworm-slim
+FROM node:24-bookworm-slim@sha256:57701ab7c5e907b8a28c043c4ae5dad66156fc2016bc05602f07d688cf2c0202
 ENV NODE_ENV=production
 # npm, npx, corepack and yarn are not used at run time; removing them drops their bundled packages' known CVEs (D-044).
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack /opt/yarn-* \

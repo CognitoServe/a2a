@@ -30,7 +30,7 @@ export function registerTeamRoutes(kit: WebKit, now: () => number): void {
     });
 
   get('feed', [], (view) => teamFeed(pool, view));
-  get('shared-project', ['name'], (view, q) => teamProject(pool, view, q['name'] as string));
+  get('shared-project', ['name'], async (view, q) => (isText(q['name'], 40, false) ? teamProject(pool, view, q['name'] as string) : 'malformed'));
   get('posts', [], (view) => teamPosts(pool, view));
   get('usage', [], (view) => teamUsage(pool, view));
   get('notices', [], (view) => teamNotices(pool, view));

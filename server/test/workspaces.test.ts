@@ -84,9 +84,9 @@ describe('roles', () => {
     assert.equal((await post(`/v1/teams/${team}/members/remove`, { login: 'owner1' }, boss)).statusCode, 409);
     for (const role of ['owner', 'admin']) assert.equal((await post('/v1/invitations', { team_id: team, role }, boss)).statusCode, 403, `an admin cannot invite an ${role}`);
     assert.equal((await post('/v1/invitations', { team_id: team, role: 'member' }, bea)).statusCode, 404);
-    // Enrolling a device "for" the owner would let an admin report in the owner's name.
-    assert.equal((await post('/v1/enrollment-codes', { team_id: team, login: 'owner1' }, boss)).statusCode, 404);
-    assert.equal((await post('/v1/enrollment-codes', { team_id: team, login: 'bea' }, boss)).statusCode, 200);
+    // Enrolling a device "for" someone would let an admin report in their name.
+    assert.equal((await post('/v1/enrollment-codes', { team_id: team, login: 'owner1' }, boss)).statusCode, 403);
+    assert.equal((await post('/v1/enrollment-codes', { team_id: team, login: 'bea' }, boss)).statusCode, 403, 'nor in a member’s (PR-04)');
   });
 
   it('are given by owners; demoting someone cancels what they could still hand out; one owner always stays', async () => {

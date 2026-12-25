@@ -62,8 +62,8 @@ const cookieOf = (response: { headers: Record<string, unknown> }) => {
   const header = String(response.headers['set-cookie'] ?? '');
   return /^__Host-a2a=([A-Za-z0-9_-]{43});/.exec(header)?.[1];
 };
-const post = (path: string, body: unknown, extra: Record<string, string> = {}) =>
-  app.inject({ method: 'POST', url: path, headers: { ...SAME, 'content-type': 'application/json', ...extra }, payload: JSON.stringify(body) });
+const post = (path: string, body: unknown, extra: Record<string, string> = {}, remoteAddress = '127.0.0.1') =>
+  app.inject({ method: 'POST', url: path, remoteAddress, headers: { ...SAME, 'content-type': 'application/json', ...extra }, payload: JSON.stringify(body) });
 const get = (path: string, cookie?: string) => app.inject({ method: 'GET', url: path, headers: { host: HOST, ...(cookie === undefined ? {} : { cookie: `${COOKIE}=${cookie}` }) } });
 const tokenOf = (link: string) => /#invite=([A-Za-z0-9_-]{43})\n$/.exec(link)?.[1] ?? '';
 const env = () => ({ A2A_DATABASE_URL: url });
@@ -95,7 +95,7 @@ describe('accounts and sign-in', () => {
     assert.equal((await post('/v1/auth/accept', { ...account, display_name: 'x\u202e' })).json().error, 'invalid_display_name');
     const accepted = await post('/v1/auth/accept', account);
     assert.equal(accepted.statusCode, 200, accepted.body);
-    assert.match(String(accepted.headers['set-cookie']), /^__Host-a2a=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800$/);
+    assert.match([accepted.headers['set-cookie']].flat().map(String)[0] ?? '', /^__Host-a2a=[A-Za-z0-9_-]{43}; Path=\/; Secure; HttpOnly; SameSite=Strict; Max-Age=604800$/);
     const body = accepted.json();
     assert.deepEqual([body.user, body.teams.map((t: { name: string; role: string }) => [t.name, t.role])], [{ login: 'ada', display_name: 'Ada L.', email: null, has_password: true }, [['Team A', 'owner']]]);
     teamA = body.teams[0].team_id;
@@ -119,9 +119,11 @@ describe('accounts and sign-in', () => {
     for (let i = 0; i < 10; i++) await post('/v1/auth/login', { login: 'ada', password: `wrong-${i}-password` });
     assert.deepEqual(delays.slice(2, 6), [failureDelayMs(1), failureDelayMs(2), failureDelayMs(3), failureDelayMs(4)]);
     assert.ok(delays.at(-1)! >= 4_000, 'the delay grows per source address');
-    assert.equal((await post('/v1/auth/login', { login: 'ada', password: PASSWORD })).statusCode, 401, 'locked even with the right password');
+    // One address can use up only half the account's limit (PR-06); a second one reaches it.
+    for (let i = 0; i < 5; i++) await post('/v1/auth/login', { login: 'ada', password: `wrong-${i}-password` }, {}, '10.0.0.2');
+    assert.equal((await post('/v1/auth/login', { login: 'ada', password: PASSWORD }, {}, '10.0.0.3')).statusCode, 401, 'locked even with the right password');
     await admin.query("UPDATE users SET locked_until = now() - interval '1 second'");
-    assert.equal((await post('/v1/auth/login', { login: 'ada', password: PASSWORD })).statusCode, 200, 'unlocked after the lock period');
+    assert.equal((await post('/v1/auth/login', { login: 'ada', password: PASSWORD }, {}, '10.0.0.3')).statusCode, 200, 'unlocked after the lock period');
   });
 
   it('refuses state changes that do not come from this origin', async () => {

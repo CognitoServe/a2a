@@ -60,7 +60,7 @@ before(async () => {
   assert.ok((await migrate(pool)).ok);
   const team = await createTeam(pool, 'Team A');
   const user = await createUser(pool, team, 'ada');
-  code = async () => (await createEnrollmentCode(pool, team, user.userId, user.userId)).code;
+  code = async () => (await createEnrollmentCode(pool, team, user.userId)).code;
   decide = (userCode, approve) => decideDeviceRequest(pool, userCode, user.userId, approve ? team : undefined);
   app = buildApp({ devToken: undefined, pool, transport: { kind: 'tls', cert: tls.cert, key: tls.key }, web: {} });
   await app.listen({ host: '127.0.0.1', port: 0 });
@@ -145,14 +145,16 @@ describe('device command', { skip: !WINDOWS }, () => {
     assert.match((await a2a('stop')).text, /stopped/);
     assert.equal((await requestStatus({ root })).ok, false);
     assert.match((await a2a('stop')).text, /not running/);
-    // An event while the reporter is stopped is lost, and status says so (D-042).
+    // The person turned monitoring off: what happens now is neither kept nor called lost (D-085).
     const lost = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], { input, encoding: 'utf8', windowsHide: true });
     assert.deepEqual([lost.status, lost.stdout], [0, '']);
-    assert.match((await a2a('status')).text, /Events lost in the last 7 days: 1 \(1 because the reporter was not running\)/);
+    assert.match((await a2a('status')).text, /Reporter: not running[\s\S]*Events lost in the last 7 days: none recorded/);
+    assert.equal(existsSync(join(root, 'reporter', 'spool')) ? readdirSync(join(root, 'reporter', 'spool')).length : 0, 0);
     // The start-up script, run as Windows runs it.
     const script = autostartFile(env) ?? '';
     assert.equal(spawnSync('cmd.exe', ['/d', '/s', '/c', `""${script}""`], { windowsHide: true, windowsVerbatimArguments: true, stdio: 'ignore' }).status, 0);
     assert.match((await a2a('start')).text, /already running/);
+    assert.equal(existsSync(join(root, 'reporter', 'stopped')), false, 'starting at sign-in turns monitoring on again');
 
     assert.match((await a2a('remove')).text, /Would stop the reporter[\s\S]*Nothing was changed/);
     assert.equal((await requestStatus({ root })).ok, true);

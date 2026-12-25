@@ -63,7 +63,7 @@ const flushes: (() => Promise<void>)[] = [];
 const refOf: Record<string, string> = {};
 async function device(userId: string, label: string) {
   const [reporterId, secret] = [randomUUID(), randomBytes(32).toString('base64url')];
-  const { code } = await createEnrollmentCode(pool, team, userId, userId);
+  const { code } = await createEnrollmentCode(pool, team, userId);
   await enrollReporter(pool, { code, reporterId, secret, label });
   const send = async (events: unknown[]) => {
     const r = await app.inject({ method: 'POST', url: '/v1/events', headers: { authorization: `Bearer ${reporterId}.${secret}`, 'content-type': 'application/json' }, payload: JSON.stringify({ events }) });

@@ -25,7 +25,7 @@ import {
   userByEmail,
 } from './signup.js';
 import { withTeams } from './scope.js';
-import { fields, type WebKit } from './web.js';
+import { fields, type MailPurpose, type WebKit } from './web.js';
 import { deleteAccount } from './workspaces.js';
 
 /** Bound to the callback only. `Lax`, because the provider's redirect back is a navigation from another site. */
@@ -44,10 +44,11 @@ export function registerAccountRoutes(kit: WebKit): void {
    * Prepares and sends mail after the answer, so neither the answer nor its timing depends on the address. A failure is
    * reported on stderr without the address.
    */
-  function mailLater(email: string, prepare: () => Promise<Mail | undefined>): void {
-    if (sendMail === undefined || !kit.mayMail(email)) return;
+  function mailLater(email: string, purpose: MailPurpose, prepare: () => Promise<Mail | undefined>): void {
+    if (sendMail === undefined || !kit.mayMailTo(email)) return;
     setImmediate(() => {
-      prepare().then(async (mail) => (mail === undefined ? undefined : sendMail(mail))).catch(() => process.stderr.write('a2a-server: mail not sent\n'));
+      // The server's own limit counts mails that are really sent, so addresses without an account cannot use it up (PR-09).
+      prepare().then(async (mail) => (mail === undefined || !kit.maySend(purpose) ? undefined : sendMail(mail))).catch(() => process.stderr.write('a2a-server: mail not sent\n'));
     });
   }
 
@@ -60,7 +61,7 @@ export function registerAccountRoutes(kit: WebKit): void {
     const email = parseEmail(body['email']);
     if (email === undefined) return fail(reply, 400, 'invalid_email');
     if (!mailsPerSource.take(sourceKey(request.ip))) throw new RateLimitedError();
-    mailLater(email, async () =>
+    mailLater(email, 'other', async () =>
       (await userByEmail(pool, email)) === undefined ? mails.register(email, `${publicUrl}/#register=${await createEmailToken(pool, 'register', email, null)}`) : mails.alreadyRegistered(email, publicUrl ?? ''),
     );
     return { sent: true };
@@ -81,7 +82,7 @@ export function registerAccountRoutes(kit: WebKit): void {
     if (email === undefined) return fail(reply, 400, 'invalid_email');
     if (sendMail === undefined) return fail(reply, 409, 'email_unavailable');
     if (!mailsPerSource.take(sourceKey(request.ip))) throw new RateLimitedError();
-    mailLater(email, async () => {
+    mailLater(email, 'reset', async () => {
       const userId = await userByEmail(pool, email);
       return userId === undefined ? undefined : mails.reset(email, `${publicUrl}/#reset=${await createEmailToken(pool, 'reset', email, userId)}`);
     });
@@ -104,7 +105,7 @@ export function registerAccountRoutes(kit: WebKit): void {
     const password = fields(request.body, ['password'])?.['password'];
     if (password === undefined) return fail(reply, 400, 'malformed_request');
     if (!user.hasPassword) return fail(reply, 403, 'recent_sign_in_required');
-    if ((await checkPassword(pool, user.login, password)) !== user.userId) return fail(reply, 401, 'invalid_credentials');
+    if ((await checkPassword(pool, user.login, password, { signedInUser: user.userId })) !== user.userId) return fail(reply, 401, 'invalid_credentials');
     await markRecent(pool, user.sessionId);
     return { confirmed: true };
   }));
@@ -114,7 +115,7 @@ export function registerAccountRoutes(kit: WebKit): void {
     if (email === undefined) return fail(reply, 400, 'invalid_email');
     if (sendMail === undefined) return fail(reply, 409, 'email_unavailable');
     if (!mailsPerSource.take(sourceKey(request.ip))) throw new RateLimitedError();
-    mailLater(email, async () => ((await userByEmail(pool, email)) === undefined ? mails.confirm(email, `${publicUrl}/#email=${await createEmailToken(pool, 'email', email, user.userId)}`) : undefined));
+    mailLater(email, 'other', async () => ((await userByEmail(pool, email)) === undefined ? mails.confirm(email, `${publicUrl}/#email=${await createEmailToken(pool, 'email', email, user.userId)}`) : undefined));
     return { sent: true };
   }, { recent: true });
 
@@ -123,7 +124,7 @@ export function registerAccountRoutes(kit: WebKit): void {
     const changed = isSecret(token) ? await confirmEmail(pool, token, user.userId) : undefined;
     if (changed === undefined) return fail(reply, 400, 'invalid_link');
     const { previous } = changed;
-    if (previous !== null) mailLater(previous, async () => mails.changed(previous, 'The email address of your A2A account was changed to another one.'));
+    if (previous !== null) mailLater(previous, 'reset', async () => mails.changed(previous, 'The email address of your A2A account was changed to another one.'));
     return { email: changed.email };
   });
 

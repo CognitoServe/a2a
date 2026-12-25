@@ -9,6 +9,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import type pg from 'pg';
 
 import { audit } from './audit.js';
+import { createRateLimiter } from './rate-limit.js';
 import { dummyHash, hashPassword, inHashingSlot, passwordProblem, verifyPassword, type PasswordProblem } from './passwords.js';
 import { setTeams, withTeams } from './scope.js';
 import type { Queryable } from './state.js';
@@ -186,17 +187,54 @@ export async function acceptInvitation(
   }
 }
 
+/** Who is trying a password (D-084): decides which limit counts the attempt, never whether the password is needed. */
+export interface PasswordAttempt {
+  /** The network address (`sourceKey`); kept in memory only. */
+  readonly source?: string;
+  /** The secret of a browser that signed in before (`rememberBrowser`). */
+  readonly browser?: string | undefined;
+  /** Confirming the password within a login session of this user. */
+  readonly signedInUser?: string;
+  readonly onUnknown?: () => Promise<void>;
+}
+
+/** One address may try one account this often: half the account's own limit, so one address alone cannot lock it. */
+export const SOURCE_ATTEMPTS = 5;
+const perWindow = (attempts: number) => createRateLimiter((attempts * 60_000) / LOCKOUT_WINDOW_MS, Date.now, attempts);
+const sourceAttempts = perWindow(SOURCE_ATTEMPTS);
+const sessionAttempts = perWindow(LOCKOUT_FAILURES);
+
 /**
  * Checks a login name (or address) and password. An account without a password never matches. Unknown accounts, wrong passwords and locked accounts all return undefined and
- * take about as long (one scrypt). Every attempt is counted, in one statement, *before* its password is checked, so
- * simultaneous attempts cannot get past the limit: LOCKOUT_FAILURES attempts without a success within
- * LOCKOUT_WINDOW_MS lock the account for LOCKOUT_WINDOW_MS, even for the right password. Failures of a known account
- * are audited until it is locked, which bounds them; `onUnknown` is called for a login that has no account.
+ * take about as long (one scrypt). Every attempt is counted *before* its password is checked, so simultaneous attempts
+ * cannot get past a limit. Within LOCKOUT_WINDOW_MS an account admits:
+ * - LOCKOUT_FAILURES attempts without a success from browsers it does not know, all addresses together, and
+ *   SOURCE_ATTEMPTS of them from one address; then it is locked for them, even for the right password;
+ * - LOCKOUT_FAILURES from each browser that signed in before, and from each signed-in user confirming their password.
+ *   Strangers cannot use these up, so they cannot lock the owner out (PR-06).
+ * Failures of a known account are audited, which these limits bound; `onUnknown` is called for a login that has no account.
  * Throws `RateLimitedError`, counting nothing, when too many passwords are being checked.
  */
-export async function checkPassword(db: Queryable, login: string, password: string, onUnknown?: () => Promise<void>): Promise<string | undefined> {
+export async function checkPassword(db: Queryable, login: string, password: string, by: PasswordAttempt = {}): Promise<string | undefined> {
   const dummy = await dummyHash();
   return inHashingSlot(async () => {
+    const known = await knownAttempt(db, login, by);
+    if (known !== undefined) {
+      const matches = await verifyPassword(password, known.admitted ? (known.hash ?? dummy) : dummy);
+      if (matches && known.admitted && known.hash !== null) {
+        await known.succeeded();
+        return known.userId;
+      }
+      if (known.admitted) await audit(db, null, 'login_failed', known.userId);
+      return undefined;
+    }
+    // By account, not by what was typed: a login name and an address must not count separately.
+    const account = (await db.query<{ user_id: string }>('SELECT user_id::text AS user_id FROM users WHERE login = $1 OR email = $1', [login])).rows[0]?.user_id;
+    const pair = `${account ?? login}|${by.source ?? ''}`;
+    if (by.source !== undefined && !sourceAttempts.take(pair)) {
+      await verifyPassword(password, dummy);
+      return undefined;
+    }
     const attempt = (
       await db.query<{ user_id: string; password_hash: string | null; attempts: number }>(
         `UPDATE users SET
@@ -210,10 +248,11 @@ export async function checkPassword(db: Queryable, login: string, password: stri
     ).rows[0];
     const matches = await verifyPassword(password, attempt?.password_hash ?? dummy);
     if (attempt === undefined) {
-      if (onUnknown !== undefined && (await db.query('SELECT 1 FROM users WHERE login = $1 OR email = $1', [login])).rowCount === 0) await onUnknown();
+      if (account === undefined) await by.onUnknown?.();
       return undefined;
     }
     if (matches) {
+      if (by.source !== undefined) sourceAttempts.charge(pair, -SOURCE_ATTEMPTS);
       await db.query('UPDATE users SET failed_logins = 0, failures_since = NULL, locked_until = NULL WHERE user_id = $1', [attempt.user_id]);
       return attempt.user_id;
     }
@@ -221,6 +260,64 @@ export async function checkPassword(db: Queryable, login: string, password: stri
     if (attempt.attempts >= LOCKOUT_FAILURES) await audit(db, null, 'account_locked', attempt.user_id);
     return undefined;
   });
+}
+
+interface KnownAttempt {
+  readonly userId: string;
+  readonly hash: string | null;
+  readonly admitted: boolean;
+  readonly succeeded: () => Promise<void>;
+}
+
+/** The attempt when it comes from the account's own session or a browser it knows; undefined for everyone else. */
+async function knownAttempt(db: Queryable, login: string, by: PasswordAttempt): Promise<KnownAttempt | undefined> {
+  if (by.signedInUser !== undefined) {
+    const userId = by.signedInUser;
+    const admitted = sessionAttempts.take(userId);
+    const hash = (await db.query<{ password_hash: string | null }>('SELECT password_hash FROM users WHERE user_id = $1', [userId])).rows[0]?.password_hash ?? null;
+    return { userId, hash, admitted, succeeded: async () => sessionAttempts.charge(userId, -LOCKOUT_FAILURES) };
+  }
+  if (by.browser === undefined) return undefined;
+  const hash = sha256(by.browser);
+  // One statement, so attempts at the same time are all counted.
+  const row = (
+    await db.query<{ user_id: string; password_hash: string | null; attempts: number }>(
+      `UPDATE known_browsers b SET
+         failed_logins = CASE WHEN b.failures_since >= now() - make_interval(secs => $3) THEN b.failed_logins + 1 ELSE 1 END,
+         failures_since = CASE WHEN b.failures_since >= now() - make_interval(secs => $3) THEN b.failures_since ELSE now() END
+       FROM users u WHERE u.user_id = b.user_id AND b.browser_hash = $1 AND (u.login = $2 OR u.email = $2) AND b.last_used_at > now() - make_interval(secs => $4)
+       RETURNING u.user_id::text AS user_id, u.password_hash, b.failed_logins AS attempts`,
+      [hash, login, LOCKOUT_WINDOW_MS / 1000, BROWSER_KNOWN_MS / 1000],
+    )
+  ).rows[0];
+  if (row === undefined) return undefined;
+  return {
+    userId: row.user_id,
+    hash: row.password_hash,
+    admitted: row.attempts <= LOCKOUT_FAILURES,
+    succeeded: async () => void (await db.query('UPDATE known_browsers SET failed_logins = 0, failures_since = NULL, last_used_at = now() WHERE browser_hash = $1', [hash])),
+  };
+}
+
+export const BROWSER_KNOWN_MS = 180 * 24 * 60 * 60 * 1000;
+const MAX_KNOWN_BROWSERS = 20;
+
+/**
+ * Remembers the browser that just signed in as `userId`; returns the secret for its cookie, or undefined when `current`
+ * already is one. The newest MAX_KNOWN_BROWSERS are kept.
+ */
+export async function rememberBrowser(db: Queryable, userId: string, current: string | undefined): Promise<string | undefined> {
+  if (current !== undefined) {
+    const seen = await db.query('UPDATE known_browsers SET last_used_at = now() WHERE browser_hash = $1 AND user_id = $2 AND last_used_at > now() - make_interval(secs => $3)', [sha256(current), userId, BROWSER_KNOWN_MS / 1000]);
+    if ((seen.rowCount ?? 0) > 0) return undefined;
+  }
+  const secret = newSecret();
+  await db.query('INSERT INTO known_browsers (browser_hash, user_id) VALUES ($1, $2)', [sha256(secret), userId]);
+  await db.query(
+    'DELETE FROM known_browsers WHERE user_id = $1 AND browser_hash NOT IN (SELECT browser_hash FROM known_browsers WHERE user_id = $1 ORDER BY last_used_at DESC, created_at DESC LIMIT $2)',
+    [userId, MAX_KNOWN_BROWSERS],
+  );
+  return secret;
 }
 
 export interface SessionOptions {
@@ -287,7 +384,7 @@ export async function changePassword(
 ): Promise<{ ok: true } | { ok: false; code: 'invalid_credentials' | 'recent_sign_in_required' | PasswordProblem }> {
   if (!user.hasPassword) {
     if (!user.recent) return { ok: false, code: 'recent_sign_in_required' };
-  } else if ((await checkPassword(pool, user.login, current)) !== user.userId) return { ok: false, code: 'invalid_credentials' };
+  } else if ((await checkPassword(pool, user.login, current, { signedInUser: user.userId })) !== user.userId) return { ok: false, code: 'invalid_credentials' };
   const problem = passwordProblem(next, user.login, user.displayName);
   if (problem !== undefined) return { ok: false, code: problem };
   const passwordHash = await hashPassword(next);
@@ -299,6 +396,7 @@ export async function changePassword(
 export async function replacePassword(client: Queryable, userId: string, passwordHash: string): Promise<void> {
   await client.query('UPDATE users SET password_hash = $2, failed_logins = 0, failures_since = NULL, locked_until = NULL WHERE user_id = $1', [userId, passwordHash]);
   await client.query('UPDATE login_sessions SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL', [userId]);
+  await client.query('DELETE FROM known_browsers WHERE user_id = $1', [userId]);
   await client.query("UPDATE email_tokens SET used_at = now() WHERE user_id = $1 AND purpose = 'reset' AND used_at IS NULL", [userId]);
   await audit(client, userId, 'password_changed', userId);
 }
@@ -319,4 +417,5 @@ export async function purgeEndedAccess(db: Queryable): Promise<void> {
   await db.query('DELETE FROM email_tokens WHERE expires_at < now() OR used_at IS NOT NULL');
   await db.query('DELETE FROM oauth_states WHERE expires_at < now()');
   await db.query('DELETE FROM device_requests WHERE expires_at < now()');
+  await db.query('DELETE FROM known_browsers WHERE last_used_at < now() - make_interval(secs => $1)', [BROWSER_KNOWN_MS / 1000]);
 }

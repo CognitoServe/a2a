@@ -91,12 +91,18 @@ export interface Post {
   readonly created_at: string;
 }
 
+/**
+ * SQL: a handoff sent to `user` (a parameter) since they joined. Someone who left, or was removed, and is invited back
+ * starts anew: what was sent to them in the earlier membership stays hidden (PR-17).
+ */
+const SENT_TO = (user: string) => `(recipient_id = ${user} AND team_posts.created_at >= (SELECT m.created_at FROM memberships m WHERE m.team_id = team_posts.team_id AND m.user_id = ${user}))`;
+
 /** The posts `viewer` may read: those for everyone, and handoffs they wrote or were sent. */
 async function loadPosts(db: Queryable, v: View, where = '', values: readonly unknown[] = []): Promise<Post[]> {
   const rows = (
     await db.query<{ post_id: string; kind: PostKind; title: string; body: string; author_id: string; recipient_id: string | null; repository: string | null; session_ref: string | null; state: string; state_by: string | null; created_at: string }>(
       `SELECT post_id::text AS post_id, kind, title, body, author_id::text AS author_id, recipient_id::text AS recipient_id, repository, session_ref, state, state_by::text AS state_by, ${ISO('created_at')} AS created_at
-       FROM team_posts WHERE team_id = $1 AND (recipient_id IS NULL OR recipient_id = $2 OR author_id = $2) ${where} ORDER BY created_at DESC, post_id LIMIT 200`,
+       FROM team_posts WHERE team_id = $1 AND (recipient_id IS NULL OR ${SENT_TO('$2')} OR author_id = $2) ${where} ORDER BY created_at DESC, post_id LIMIT 200`,
       [v.teamId, v.viewer, ...values],
     )
   ).rows;
@@ -154,8 +160,8 @@ export async function deletePost(pool: pg.Pool, teamId: string, actor: string, r
  */
 export async function answerHandoff(pool: pg.Pool, teamId: string, actor: string, postId: string, answer: 'accepted' | 'declined' | 'done'): Promise<boolean> {
   const rule = {
-    accepted: "state = 'open' AND author_id <> $3 AND (recipient_id = $3 OR recipient_id IS NULL)",
-    declined: "state = 'open' AND recipient_id = $3",
+    accepted: `state = 'open' AND author_id <> $3 AND (${SENT_TO('$3')} OR recipient_id IS NULL)`,
+    declined: `state = 'open' AND ${SENT_TO('$3')}`,
     done: "state = 'accepted' AND (state_by = $3 OR author_id = $3)",
   }[answer];
   return withTeams(pool, [teamId], async (client) => {
@@ -335,7 +341,7 @@ export async function teamNotices(pool: pg.Pool, v: View) {
     const wants = (n: Notice) => own.notify.includes(n);
     const counts = (
       await client.query<{ handoffs: number; posts: number }>(
-        `SELECT count(*) FILTER (WHERE recipient_id = $2 AND state = 'open')::int AS handoffs,
+        `SELECT count(*) FILTER (WHERE ${SENT_TO('$2')} AND state = 'open')::int AS handoffs,
            count(*) FILTER (WHERE recipient_id IS NULL AND author_id <> $2 AND created_at > $3::timestamptz)::int AS posts FROM team_posts WHERE team_id = $1`,
         [v.teamId, v.viewer, own.seen],
       )

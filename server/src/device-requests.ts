@@ -84,7 +84,7 @@ export async function claimDeviceRequest(pool: pg.Pool, secret: string): Promise
     if (row.state === 'pending') return { state: 'pending' };
     await client.query('DELETE FROM device_requests WHERE secret_hash = $1', [sha256(secret)]);
     if (row.state === 'denied' || !row.member) return { state: 'denied' };
-    const { code } = await createEnrollmentCode(client, row.team_id, row.user_id, row.user_id);
+    const { code } = await createEnrollmentCode(client, row.team_id, row.user_id);
     return { state: 'approved', code, label: row.label, teamName: row.team_name ?? '' };
   });
 }

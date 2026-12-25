@@ -351,13 +351,15 @@ describe('input validation', () => {
   });
 
   it('rejects invalid session references and unknown parameters', async () => {
-    for (const bad of [ref.toUpperCase(), ref.slice(1), randomUUID(), `${ref}0`, marker, '%00']) {
+    for (const bad of [ref.toUpperCase(), ref.slice(1), randomUUID(), `${ref}0`, marker]) {
       for (const suffix of ['', '/events']) {
         const response = await get(`/v1/sessions/${bad}${suffix}`);
         assertFixedError(response, 400, 'invalid_session_ref');
         assert.ok(!response.body.includes(marker));
       }
     }
+    // A control character is refused before any route sees it (PR-10).
+    assertFixedError(await get('/v1/sessions/%00'), 400, 'malformed_request');
     assertFixedError(await get(`/v1/sessions/${ref}?limit=1`), 400, 'invalid_query');
     assertFixedError(await get(`/v1/sessions/${ref}/events?status=working`), 400, 'invalid_query');
   });

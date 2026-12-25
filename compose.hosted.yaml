@@ -3,6 +3,7 @@
 #   docker compose -f compose.yaml -f compose.hosted.yaml up -d --build --wait
 #
 # Needs in .env:  A2A_DOMAIN=a2a.example.com   (its DNS record must already point here; ports 80 and 443 open)
+# and deploy/secrets/backup-recipient.crt, the certificate that backups are encrypted to (docs/HOSTING.md).
 # The server itself is reachable only from Caddy: no published port, and it refuses every other address.
 services:
   prepare:
@@ -22,7 +23,10 @@ services:
       public: { ipv4_address: 172.30.80.3 }
 
   caddy:
-    image: caddy:2-alpine
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    mem_limit: 256m
+    cpus: 1
+    pids_limit: 100
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
     cap_drop: [ALL]
@@ -43,10 +47,13 @@ services:
       options: { max-size: 10m, max-file: "3" }
 
   backup:
-    image: postgres:18-bookworm
+    image: postgres:18-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+    mem_limit: 512m
+    cpus: 1
+    pids_limit: 64
     restart: unless-stopped
     security_opt: ["no-new-privileges:true"]
-    entrypoint: ["sh", "/backup.sh"]
+    entrypoint: ["bash", "/backup.sh"]
     cap_drop: [ALL]
     cap_add: [DAC_OVERRIDE]
     # After the server has created its tables: a backup of an empty database would look like a good one.
@@ -57,7 +64,15 @@ services:
     volumes:
       - ./deploy/backup.sh:/backup.sh:ro
       - db-secrets:/run/a2a:ro
+      - ./deploy/secrets:/provided:ro
       - backups:/backups
+    # Healthy once a backup of the last two days exists, so `up --wait` fails when backups cannot be made.
+    healthcheck:
+      test: ["CMD-SHELL", "find /backups -name 'a2a-*.dump.cms' -mtime -2 | grep -q ."]
+      interval: 30s
+      timeout: 5s
+      retries: 6
+      start_period: 60s
     tmpfs: [/tmp, /var/lib/postgresql]
     networks: [database]
     logging:

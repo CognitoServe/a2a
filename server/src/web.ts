@@ -20,7 +20,9 @@ import type pg from 'pg';
 import {
   acceptInvitation,
   changePassword,
+  BROWSER_KNOWN_MS,
   checkPassword,
+  rememberBrowser,
   createInvitation,
   endSession,
   isDisplayName,
@@ -57,7 +59,7 @@ import {
 import { audit } from './audit.js';
 import { mails, type SendMail } from './mail.js';
 import { ENDPOINTS, type OAuthClient, type OAuthEndpoints, type OAuthProvider } from './oauth.js';
-import { createRateLimiter, RateLimitedError, REQUESTS_PER_MINUTE, ROTATIONS_PER_MINUTE, sourceKey } from './rate-limit.js';
+import { createRateLimiter, type RateLimiter, RateLimitedError, REQUESTS_PER_MINUTE, ROTATIONS_PER_MINUTE, sourceKey } from './rate-limit.js';
 import { describeClient } from './signup.js';
 import { registerAccountRoutes } from './web-accounts.js';
 import { registerTeamRoutes } from './web-team.js';
@@ -65,6 +67,8 @@ import { registerWorkspaceRoutes } from './web-workspaces.js';
 import { withTeams, type Scope } from './scope.js';
 
 export const COOKIE = '__Host-a2a';
+/** Marks a browser that signed in before (`rememberBrowser`): not a sign-in, and never readable by the page. */
+export const BROWSER_COOKIE = '__Host-a2a-browser';
 export const CSP = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; object-src 'none'";
 
 const CONTENT_TYPES: Readonly<Record<string, string>> = {
@@ -125,9 +129,14 @@ export interface WebKit {
   /** Starts a login session in this reply's cookie and answers with the account. */
   readonly signIn: (request: FastifyRequest, reply: FastifyReply, userId: string, remember: boolean) => Promise<ReturnType<typeof accountView> | undefined>;
   readonly clearCookie: (reply: FastifyReply) => void;
-  /** Counts one mail to `email`; false when that address or the server sent enough. Whoever asks, and for whatever. */
-  readonly mayMail: (email: string) => boolean;
+  /** Counts one mail to `email`; false when that address got enough. Whoever asks, and for whatever. */
+  readonly mayMailTo: (email: string) => boolean;
+  /** Counts one mail of the whole server; false when it sent enough. Password resets have a limit of their own (PR-09). */
+  readonly maySend: (purpose: MailPurpose) => boolean;
 }
+
+/** `reset`: mails that give someone their account back or warn them about it. */
+export type MailPurpose = 'reset' | 'other';
 
 export const accountView = (user: SignedIn) => ({
   user: { login: user.login, display_name: user.displayName, email: user.email, has_password: user.hasPassword },
@@ -177,15 +186,16 @@ export function fields(body: unknown, required: readonly string[], optional: rea
   if (!isObject(body)) return undefined;
   const keys = Object.keys(body);
   if (!required.every((key) => keys.includes(key)) || keys.some((key) => !required.includes(key) && !optional.includes(key))) return undefined;
-  if (!keys.every((key) => typeof body[key] === 'string' && (body[key] as string).length <= 1024)) return undefined;
+  // No text the server takes contains a zero character, and the database refuses it (PR-10).
+  if (!keys.every((key) => typeof body[key] === 'string' && (body[key] as string).length <= 1024 && !(body[key] as string).includes('\0'))) return undefined;
   return body as Record<string, string>;
 }
 
-export function cookieValue(header: string | undefined): string | undefined {
+export function cookieValue(header: string | undefined, name: string = COOKIE): string | undefined {
   if (header === undefined) return undefined;
   for (const part of header.split(';')) {
     const at = part.indexOf('=');
-    if (at > 0 && part.slice(0, at).trim() === COOKIE) {
+    if (at > 0 && part.slice(0, at).trim() === name) {
       const value = part.slice(at + 1).trim();
       return isSecret(value) ? value : undefined;
     }
@@ -201,6 +211,11 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
   const { pool } = options;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const fail = (reply: FastifyReply, status: number, error: WebError) => reply.code(status).send({ error });
+  /** After a sign-in: gives this browser its own limit for wrong passwords (`checkPassword`). */
+  async function knowBrowser(request: FastifyRequest, reply: FastifyReply, userId: string): Promise<void> {
+    const secret = await rememberBrowser(pool, userId, cookieValue(request.headers.cookie, BROWSER_COOKIE));
+    if (secret !== undefined) reply.header('set-cookie', `${BROWSER_COOKIE}=${secret}; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=${BROWSER_KNOWN_MS / 1000}`);
+  }
   const sources = new Map<string, { failures: number; since: number }>();
   const inProgress = new Map<string, number>();
   /** Runs a request that checks or hashes a password, unless its address already has several in progress. */
@@ -265,7 +280,8 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
   const maintenance = options.maintenance ?? pool;
   const mayInvite = createRateLimiter(1, Date.now, 30);
   const mailsPerAddress = createRateLimiter(3 / 60, Date.now, 3);
-  const mailsInAll = createRateLimiter(10, Date.now, 100);
+  const mailsInAll: Readonly<Record<MailPurpose, RateLimiter>> = { reset: createRateLimiter(10, Date.now, 100), other: createRateLimiter(10, Date.now, 100) };
+  const mailWarnings = createRateLimiter(1 / 60, Date.now, 1);
 
   const kit: WebKit = {
     app,
@@ -300,11 +316,17 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
         return startSession(client, userId, { remember, client: describeClient(request.headers['user-agent']) });
       });
       setCookie(reply, secret, remember);
+      await knowBrowser(request, reply, userId);
       const user = await resolveSession(pool, secret);
       return user === undefined ? undefined : me(user);
     },
     clearCookie,
-    mayMail: (email) => mailsPerAddress.take(email) && mailsInAll.take(''),
+    mayMailTo: (email) => mailsPerAddress.take(email),
+    maySend(purpose) {
+      if (mailsInAll[purpose].take('')) return true;
+      if (mailWarnings.take(purpose)) process.stderr.write(`a2a-server: mail limit reached (${purpose}); mails are being dropped\n`);
+      return false;
+    },
   };
 
   app.get('/v1/auth/me', async (request, reply) =>
@@ -321,8 +343,12 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
     const source = sourceKey(request.ip);
     const login = body['login']?.trim().toLowerCase() ?? '';
     const password = body['password'] ?? '';
-    const userId = (isLogin(login) || parseEmail(login) !== undefined) && password.length <= MAX_PASSWORD_LENGTH * 4 ? await checkPassword(pool, login, password, async () => {
-      if (unknownLogins.take('')) await audit(pool, null, 'login_failed', null);
+    const userId = (isLogin(login) || parseEmail(login) !== undefined) && password.length <= MAX_PASSWORD_LENGTH * 4 ? await checkPassword(pool, login, password, {
+      source,
+      browser: cookieValue(request.headers.cookie, BROWSER_COOKIE),
+      onUnknown: async () => {
+        if (unknownLogins.take('')) await audit(pool, null, 'login_failed', null);
+      },
     }) : undefined;
     if (userId === undefined) {
       const now = Date.now();
@@ -361,8 +387,13 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
       result = await acceptInvitation(pool, token, { login, displayName, password: body['password'] ?? '' });
     }
     if (!result.ok) return fail(reply, result.code === 'invalid_invitation' ? 400 : result.code === 'login_taken' || result.code === 'already_member' ? 409 : result.code === 'invitation_for_other_address' ? 403 : 400, result.code);
-    if (session === undefined) setCookie(reply, await startSession(pool, result.userId, { client: describeClient(request.headers['user-agent']) }));
-    const user = await resolveSession(pool, session?.secret ?? cookieFromReply(reply));
+    let secret = session?.secret;
+    if (secret === undefined) {
+      secret = await startSession(pool, result.userId, { client: describeClient(request.headers['user-agent']) });
+      setCookie(reply, secret);
+      await knowBrowser(request, reply, result.userId);
+    }
+    const user = await resolveSession(pool, secret);
     return user === undefined ? fail(reply, 500, 'internal_error') : me(user);
   }));
 
@@ -375,6 +406,7 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
     if (!result.ok) return fail(reply, result.code === 'invalid_credentials' ? 401 : result.code === 'recent_sign_in_required' ? 403 : 400, result.code);
     // Every session was revoked, this one included; continue in a new one.
     setCookie(reply, await startSession(pool, session.user.userId, { client: describeClient(request.headers['user-agent']) }));
+    await knowBrowser(request, reply, session.user.userId);
     return { changed: true };
   });
 
@@ -402,7 +434,7 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
     const email = parseEmail(body['email']);
     if (email === undefined || uses !== '1') return fail(reply, 400, 'invalid_email');
     if (kit.sendMail === undefined) return fail(reply, 409, 'email_unavailable');
-    if (!kit.mayMail(email)) throw new RateLimitedError();
+    if (!kit.mayMailTo(email) || !kit.maySend('other')) throw new RateLimitedError();
     const created = await withTeams(pool, [], (client) => createInvitation(client, teamId, role, session.user.userId, { email, ttlMs }));
     const team = session.user.memberships.find((m) => m.team_id === teamId)?.team_name ?? '';
     try {
@@ -429,28 +461,17 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
     return { sharing: body['sharing'] };
   });
 
-  // Enrollment codes (D-037 §5, step 7d): a member for themself, or a team admin for a member of that team.
+  // Enrollment codes (D-037 §5, step 7d): for the signed-in person only. A device reports in its owner's name, so nobody
+  // else, an admin or owner included, can make one for them (PR-04, D-084).
   post('/v1/enrollment-codes', async (request, reply) => {
     const session = await signedIn(request);
     if (session === undefined) return fail(reply, 401, 'unauthorized');
     const body = fields(request.body, ['team_id'], ['login']);
     if (body === undefined) return fail(reply, 400, 'malformed_request');
+    if (body['login'] !== undefined && body['login'] !== session.user.login) return fail(reply, 403, 'forbidden');
     const teamId = body['team_id'] ?? '';
-    const membership = session.user.memberships.find((m) => m.team_id === teamId);
-    if (membership === undefined) return fail(reply, 404, 'not_found');
-    let userId = session.user.userId;
-    const login = body['login'];
-    if (login !== undefined && login !== session.user.login) {
-      if (membership.role === 'member' || !isLogin(login)) return fail(reply, 404, 'not_found');
-      const member = await pool.query<{ user_id: string }>(
-        // A device reports in its owner's name, so an admin may enroll one only for someone they manage.
-        "SELECT u.user_id::text AS user_id FROM users u JOIN memberships m ON m.user_id = u.user_id WHERE u.login = $1 AND m.team_id = $2 AND ($3 OR m.role = 'member')",
-        [login, teamId, membership.role === 'owner'],
-      );
-      if (member.rows[0] === undefined) return fail(reply, 404, 'not_found');
-      userId = member.rows[0].user_id;
-    }
-    const created = await withTeams(pool, [], (client) => createEnrollmentCode(client, teamId, userId, session.user.userId));
+    if (roleIn(session.user, teamId) === undefined) return fail(reply, 404, 'not_found');
+    const created = await withTeams(pool, [], (client) => createEnrollmentCode(client, teamId, session.user.userId));
     return { code: created.code, expires_at: created.expiresAt };
   });
 
@@ -575,11 +596,4 @@ export function registerWeb(app: FastifyInstance, options: WebOptions): Web {
       return session === undefined ? undefined : { readTeams: session.user.memberships.map((m) => m.team_id), writeTeam: undefined, userId: session.user.userId };
     },
   };
-}
-
-/** The session cookie value this reply is setting. */
-function cookieFromReply(reply: FastifyReply): string {
-  const header = reply.getHeader('set-cookie');
-  const text = Array.isArray(header) ? (header[0] ?? '') : String(header ?? '');
-  return cookieValue(text.split(';')[0]) ?? '';
 }

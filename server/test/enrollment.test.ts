@@ -72,11 +72,11 @@ async function enrolled(cookie: string, teamId: string, reporterId: string = ran
 }
 
 describe('enrollment codes', () => {
-  it('are issued to members for themselves and to admins for members of their team only', async () => {
+  it('are issued to people for themselves only, admins included', async () => {
     assert.match(await codeFor(grace.cookie, { team_id: teamA }), /^[A-Za-z0-9_-]{22}$/);
-    assert.match(await codeFor(ada.cookie, { team_id: teamA, login: 'grace' }), /^[A-Za-z0-9_-]{22}$/);
-    assert.equal((await asUser(grace.cookie, '/v1/enrollment-codes', { team_id: teamA, login: 'ada' })).statusCode, 404, 'members cannot enroll for others');
-    assert.equal((await asUser(ada.cookie, '/v1/enrollment-codes', { team_id: teamA, login: 'bob' })).statusCode, 404, 'not a member of that team');
+    assert.equal((await asUser(ada.cookie, '/v1/enrollment-codes', { team_id: teamA, login: 'grace' })).statusCode, 403, 'an admin cannot enroll for a member');
+    assert.equal((await asUser(grace.cookie, '/v1/enrollment-codes', { team_id: teamA, login: 'ada' })).statusCode, 403, 'members cannot enroll for others');
+    assert.equal((await asUser(ada.cookie, '/v1/enrollment-codes', { team_id: teamA, login: 'bob' })).statusCode, 403, 'whoever it is');
     assert.equal((await asUser(grace.cookie, '/v1/enrollment-codes', { team_id: teamB })).statusCode, 404, 'not their team');
     assert.equal((await app.inject({ method: 'POST', url: '/v1/enrollment-codes', headers: { ...SAME, cookie: `${COOKIE}=${grace.cookie}`, origin: 'https://evil.test', 'content-type': 'application/json' }, payload: '{}' })).statusCode, 403);
     const rows = (await admin.query('SELECT code_hash FROM enrollment_codes')).rows;

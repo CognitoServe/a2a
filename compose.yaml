@@ -1,8 +1,10 @@
 # A2A team server with its database: `docker compose up -d --build` (docs/DEPLOYMENT.md).
 # Needs deploy/tls/server.crt and deploy/tls/server.key. Optional settings, in the environment or a .env file:
 #   A2A_PORT            port on this machine (default 8443)
+#   A2A_BIND            address it listens on (default 127.0.0.1: this computer only; 0.0.0.0: every network it is on)
 #   A2A_RETENTION_DAYS  days that activity is kept (default 30)
 #   A2A_PUBLIC_URL, A2A_SIGNUP, mail and Google/GitHub sign-in: docs/HOSTING.md
+# Images are pinned by digest: a changed tag changes nothing here. Renewing them: docs/DEPLOYMENT.md, "Update".
 name: a2a
 
 x-common: &common
@@ -14,7 +16,10 @@ x-common: &common
 
 services:
   prepare:
-    image: postgres:18-bookworm
+    image: postgres:18-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+    mem_limit: 128m
+    pids_limit: 64
+    security_opt: ["no-new-privileges:true"]
     entrypoint: ["sh", "/prepare.sh"]
     network_mode: none
     volumes:
@@ -28,7 +33,12 @@ services:
 
   db:
     <<: *common
-    image: postgres:18-bookworm
+    image: postgres:18-bookworm@sha256:d010eedf02d9fddccef1645e12d6ea4154b2b412606e130bc2149740613fcbc0
+    # Far above what a team needs (docs/DEPLOYMENT.md): a runaway process cannot take the whole machine.
+    mem_limit: 1g
+    cpus: 2
+    pids_limit: 200
+    shm_size: 128m
     depends_on:
       prepare: { condition: service_completed_successfully }
     environment:
@@ -53,6 +63,9 @@ services:
     <<: *common
     build: .
     image: a2a-server
+    mem_limit: 512m
+    cpus: 2
+    pids_limit: 100
     depends_on:
       db: { condition: service_healthy }
     environment:
@@ -74,7 +87,7 @@ services:
     volumes:
       - server-secrets:/run/a2a:ro
     networks: [database, public]
-    ports: ["${A2A_PORT:-8443}:8443"]
+    ports: ["${A2A_BIND:-127.0.0.1}:${A2A_PORT:-8443}:8443"]
     read_only: true
     cap_drop: [ALL]
     init: true

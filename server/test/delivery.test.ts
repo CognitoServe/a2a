@@ -22,7 +22,6 @@ import { fileURLToPath } from 'node:url';
 import type { FastifyInstance } from 'fastify';
 import pg from 'pg';
 
-import type { NormalizedEvent } from '../../reporter/src/event.js';
 import { openEventQueue, type EventQueue } from '../../reporter/src/event-queue.js';
 import { DELIVERY_FILE_NAME } from '../../reporter/src/reporter.js';
 import { requestStatus, sendEvent } from '../../reporter/src/reporter-client.js';

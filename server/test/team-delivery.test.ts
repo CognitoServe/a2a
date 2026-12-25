@@ -72,7 +72,7 @@ after(async () => {
   rmSync(BASE, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
 
-const code = async () => (await createEnrollmentCode(pool, teamId, user.userId, user.userId)).code;
+const code = async () => (await createEnrollmentCode(pool, teamId, user.userId)).code;
 const newRoot = () => mkdtempSync(join(BASE, 'root-'));
 const delivery = (root: string) => {
   try {
@@ -179,7 +179,7 @@ describe('team delivery', { skip: !WINDOWS }, () => {
       await reporter.close();
       const other = await createTeam(pool, 'Team B');
       const bob = await createUser(pool, other, `bob-${randomBytes(3).toString('hex')}`);
-      const next = (await createEnrollmentCode(pool, other, bob.userId, bob.userId)).code;
+      const next = (await createEnrollmentCode(pool, other, bob.userId)).code;
       assert.equal((await enroll([url, next, '--ca', tls.certPath, '--root', root], process.env, process.platform, answer(false))).code, 0);
       assert.equal(asked, 2);
       reporter = await start(root);

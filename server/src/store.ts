@@ -33,9 +33,23 @@ SELECT $7::uuid, i.* FROM ${INPUT} AS i ORDER BY 2
 ON CONFLICT (team_id, event_id) DO NOTHING
 RETURNING event_id::text`;
 
+/** How far a device's clock may be ahead (PR-16). */
+export const MAX_AHEAD_MS = 5 * 60 * 1000;
+
+/**
+ * Events dated later than MAX_AHEAD_MS from now get the time they arrived, in the order they were sent: a wrong clock must
+ * not keep a session "just now" for days. Past times, such as events recorded offline, are always kept.
+ */
+export function notAhead(events: readonly NormalizedEvent[], arrived: number): NormalizedEvent[] {
+  return events.map((e, i) => (Date.parse(e.observed_at) > arrived + MAX_AHEAD_MS ? { ...e, observed_at: new Date(arrived - (events.length - 1 - i)).toISOString() } : e));
+}
+
+// The time of an event that `notAhead` moved differs from the one a retry brings; it is still the same event.
 const COMPARE = `SELECT i.event_id::text AS event_id,
-  (e.schema_version, e.provider, e.session_ref, e.event_type, e.observed_at, e.repository, e.branch, e.activity)
-    IS NOT DISTINCT FROM (i.schema_version, i.provider, i.session_ref, i.event_type, i.observed_at, i.repository, i.branch, i.activity) AS identical
+  (e.schema_version, e.provider, e.session_ref, e.event_type, e.repository, e.branch, e.activity)
+    IS NOT DISTINCT FROM (i.schema_version, i.provider, i.session_ref, i.event_type, i.repository, i.branch, i.activity)
+    AND (e.observed_at = i.observed_at
+      OR (i.observed_at > e.received_at + interval '${MAX_AHEAD_MS / 1000 - 60} seconds' AND e.observed_at <= e.received_at + interval '1 minute')) AS identical
 FROM ${INPUT} AS i (event_id, schema_version, provider, session_ref, event_type, observed_at, repository, branch, activity)
 JOIN events e ON e.team_id = $7::uuid AND e.event_id = i.event_id`;
 
@@ -108,10 +122,11 @@ async function storeOnce(pool: pg.Pool, teamId: string, batch: readonly Normaliz
     // Before anything else: retention holds the same locks, so it never deletes the owner of a session being reported.
     await lockSessions(client, teamId, refs);
     const foreign = ownerId === undefined ? new Set<string>() : await claimSessions(client, teamId, ownerId, refs);
-    const events = batch.filter((e) => !foreign.has(e.session_ref));
+    const received = batch.filter((e) => !foreign.has(e.session_ref));
+    const events = notAhead(received, Date.now());
     const inserted = new Set((await client.query<{ event_id: string }>(INSERT, parameters(events, teamId))).rows.map((row) => row.event_id));
     const outcomes = new Map<string, StoreOutcome>();
-    const existing = events.filter((e) => !inserted.has(e.event_id));
+    const existing = received.filter((e) => !inserted.has(e.event_id));
     if (existing.length > 0) {
       for (const row of (await client.query<{ event_id: string; identical: boolean }>(COMPARE, parameters(existing, teamId))).rows) {
         outcomes.set(row.event_id, row.identical ? 'duplicate' : 'conflict');

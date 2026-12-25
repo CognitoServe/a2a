@@ -31,14 +31,15 @@ export const isReporterSecret = (value: unknown): value is string => typeof valu
 export const isDeviceLabel = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() === value && [...value].length >= 1 && [...value].length <= 40 && !/[\p{Cc}\p{Cf}]/u.test(value);
 
-export async function createEnrollmentCode(db: Queryable, teamId: string, userId: string, createdBy: string): Promise<{ code: string; expiresAt: string }> {
+/** A code for a device of `userId`, made by that person. */
+export async function createEnrollmentCode(db: Queryable, teamId: string, userId: string): Promise<{ code: string; expiresAt: string }> {
   const code = randomBytes(16).toString('base64url');
   const result = await db.query<{ expires_at: string }>(
-    `INSERT INTO enrollment_codes (code_hash, team_id, user_id, created_by, expires_at) VALUES ($1, $2, $3, $4, now() + make_interval(secs => $5))
+    `INSERT INTO enrollment_codes (code_hash, team_id, user_id, created_by, expires_at) VALUES ($1, $2, $3, $3, now() + make_interval(secs => $4))
      RETURNING to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS expires_at`,
-    [sha256(code), teamId, userId, createdBy, ENROLLMENT_CODE_TTL_MS / 1000],
+    [sha256(code), teamId, userId, ENROLLMENT_CODE_TTL_MS / 1000],
   );
-  await audit(db, createdBy, 'enrollment_code_created', userId, teamId);
+  await audit(db, userId, 'enrollment_code_created', userId, teamId);
   return { code, expiresAt: result.rows[0]?.expires_at ?? '' };
 }
 
@@ -50,7 +51,7 @@ export async function enrollmentAccount(db: Queryable, code: string): Promise<st
   const row = (
     await db.query<{ account: string }>(
       `SELECT c.team_id::text || ':' || c.user_id::text AS account FROM enrollment_codes c JOIN memberships m ON m.team_id = c.team_id AND m.user_id = c.user_id
-       WHERE c.code_hash = $1 AND c.used_at IS NULL AND c.expires_at > now()`,
+       WHERE c.code_hash = $1 AND c.used_at IS NULL AND c.expires_at > now() AND c.created_by = c.user_id`,
       [sha256(code)],
     )
   ).rows[0];
@@ -70,7 +71,7 @@ export async function enrollReporter(db: Queryable & { query: Queryable['query']
     const code = (
       await db.query<{ team_id: string; user_id: string }>(
         `SELECT c.team_id::text AS team_id, c.user_id::text AS user_id FROM enrollment_codes c JOIN memberships m ON m.team_id = c.team_id AND m.user_id = c.user_id
-         WHERE c.code_hash = $1 AND c.used_at IS NULL AND c.expires_at > now() FOR UPDATE OF c`,
+         WHERE c.code_hash = $1 AND c.used_at IS NULL AND c.expires_at > now() AND c.created_by = c.user_id FOR UPDATE OF c`,
         [sha256(input.code)],
       )
     ).rows[0];
