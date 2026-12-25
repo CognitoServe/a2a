@@ -848,6 +848,24 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-083 — The usage receiver needs a secret, and usage never costs a conversation (2026-12-25)
+- **Context:** the receiver on 127.0.0.1:8797 took records from any local program that knew a session ID. That was accepted
+  before (S-3) as "can only add token counts". The pre-release audit showed more: false budget alerts, old conversations pushed
+  out by the size limit, and Codex hooks held up to 2 s with their events lost, because each record was its own transaction.
+- **Decision:** `a2a usage enable --yes` makes a random 256-bit secret in the owner-only personal folder and puts it into the
+  address the agents send to. Without that file A2A does not listen. Besides the secret: at most 100 requests in ten seconds,
+  2 MB each and 4,000 records waiting (then 429); 100 records per transaction, with hooks served in between; 100,000 rows in all,
+  oldest usage goes first; usage does not count towards the history's size limit; it no longer changes a
+  conversation's first or last time, and a time more than an hour before the session is refused.
+- **In the address, not a header:** both agents are known to use the configured address as it is; headers would need another
+  setting per agent. It never leaves this computer, and A2A does not print it.
+- **Limits:** the agents' settings files hold the secret. A program that can read them can still send false numbers, and here
+  the Codex sandbox accounts can read `~/.claude/settings.json`. The limits hold in that case too. The history file may grow by
+  about 85 MB at most beyond its size limit.
+- **Consequences:** settings written by an older A2A are shown as such and replaced by `usage enable --yes`. Enabling or
+  disabling reopens the history, so an open viewer page needs its new link.
+- **Status:** Implemented; not in the installed 0.2.3.
+
 ## D-082 — An Antigravity turn's prompt is confirmed by the turn's end (2026-12-25)
 - **Decision:** the hook hands over `lastUserInput` again at `Stop`, and the history sets it as the prompt of the turn that
   this very `Stop` closed. When a turn starts with the same text as the turn before, no prompt is stored until then: it is

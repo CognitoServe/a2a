@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from 'node:crypto';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -423,9 +423,26 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
 
   it('usage: the agent\'s telemetry lands on the same conversation as its hooks, and nothing is kept while paused (D-061)', async () => {
     const { root } = await reporterWithPersonal(true);
-    const status = await requestPersonal('status', { root });
-    assert.ok(status.ok);
-    const port = status.status['usage_port'] as number;
+    const usagePort = async () => {
+      const answer = await requestPersonal('status', { root });
+      return answer.ok && answer.status['open'] === true ? answer.status['usage_port'] : undefined;
+    };
+    assert.equal(await usagePort(), null, 'A2A does not listen before usage is enabled');
+    // Agents' settings of this test only.
+    const env = { ...process.env, CLAUDE_CONFIG_DIR: join(root, 'cc'), CODEX_HOME: join(root, 'cx') };
+    mkdirSync(env.CLAUDE_CONFIG_DIR);
+    mkdirSync(env.CODEX_HOME);
+    say.length = 0;
+    assert.equal(await run(['usage', 'enable', '--root', root], { ...io, env }), 0);
+    assert.equal(existsSync(join(root, 'personal', 'usage-token')), false, 'nothing without --yes');
+    assert.equal(await run(['usage', 'enable', '--claude', '--yes', '--root', root], { ...io, env }), 0);
+    const token = readFileSync(join(root, 'personal', 'usage-token'), 'utf8').trim();
+    assert.ok(!say.join('\n').includes(token), 'the secret is never printed');
+    let port: unknown;
+    for (let i = 0; i < 100 && typeof port !== 'number'; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      port = await usagePort();
+    }
     assert.ok(typeof port === 'number' && port > 0);
     const session = randomUUID();
     assert.deepEqual(await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: 'count tokens' }), { code: 0, out: '' });
@@ -444,7 +461,7 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
       ] }] }] }] });
     const send = (body: string) =>
       new Promise<number>((resolve, reject) => {
-        const r = request({ host: '127.0.0.1', port, path: '/v1/logs', method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => {
+        const r = request({ host: '127.0.0.1', port, path: `/${token}/v1/logs`, method: 'POST', headers: { 'Content-Type': 'application/json' } }, (res) => {
           res.resume();
           resolve(res.statusCode ?? 0);
         });
@@ -453,6 +470,7 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
       });
     assert.equal(await send(telemetry('req_a', session)), 200);
     assert.equal(await send(telemetry('req_a', session)), 200, 'a re-sent batch');
+    await new Promise((resolve) => setTimeout(resolve, 100));
     const link = (JSON.parse(readFileSync(join(root, 'personal', 'viewer.json'), 'utf8')) as { link: string }).link;
     const auth = { Authorization: `Bearer ${link.split('#')[1] as string}` };
     const list = JSON.parse((await get(link, '/api/conversations', auth)).body) as { conversations: { session_ref: string }[] };
@@ -465,8 +483,12 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     const host = new URL(link).host;
     assert.equal((await get(link, '/api/recording/pause', { ...auth, Origin: `http://${host}` }, 'POST')).status, 200);
     assert.equal(await send(telemetry('req_b', session)), 200);
+    await new Promise((resolve) => setTimeout(resolve, 100));
     const after = JSON.parse((await get(link, '/api/usage', auth)).body) as { providers: { requests: number }[] };
     assert.equal(after.providers[0]?.requests, 1, 'nothing kept while paused');
+    assert.equal(await run(['usage', 'disable', '--yes', '--root', root], { ...io, env }), 0);
+    assert.equal(existsSync(join(root, 'personal', 'usage-token')), false, 'the secret goes with the last agent');
+    await assert.rejects(send(telemetry('req_c', session)), 'A2A stops listening');
   });
 
   it('on: the exact prompt and final message are stored locally; the queue, counters and diagnostics never hold them', async () => {

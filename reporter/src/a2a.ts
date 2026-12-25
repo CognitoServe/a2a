@@ -25,7 +25,9 @@
 
 import { KINDS, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, showToast, toastXml, type HistoryEntry, type Kind, type NotifySettings } from './notify.js';
 import { claudeUsage, codexUsage } from './usage-config.js';
+import { readUsageToken, USAGE_TOKEN_FILE_NAME } from './personal-usage.js';
 import { spawn } from 'node:child_process';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, resolve } from 'node:path';
@@ -731,22 +733,37 @@ async function notify(io: Io, root: string, words: readonly string[]): Promise<n
 }
 
 /** `usage`: shows, or with --yes changes, where Claude Code and Codex send their token usage (D-061). */
-function usage(io: Io, words: readonly string[], flags: Flags): number {
+async function usage(io: Io, root: string, words: readonly string[], flags: Flags): Promise<number> {
   const action = words[0] ?? 'status';
   if (words.length > 1 || (action !== 'status' && action !== 'enable' && action !== 'disable')) throw new UsageError(USAGE);
   const apply = action !== 'status' && flags.has('--yes');
   const only = flags.has('--claude') || flags.has('--codex');
+  const directory = join(root, PERSONAL_DIRECTORY_NAME);
+  let token = readUsageToken(directory);
+  if (action === 'enable' && apply && token === undefined) {
+    const protection = protectionFor(process.platform);
+    token = randomBytes(32).toString('hex');
+    if (protection === undefined || !openReporterDirectory(root, directory, protection) || !writeAtomically(directory, USAGE_TOKEN_FILE_NAME, `${token}\n`)) {
+      throw new Error('the secret for the usage address could not be saved for this user only');
+    }
+  }
   const reports = [
-    ...(!only || flags.has('--claude') ? [['Claude Code', claudeUsage(action, apply, io.env)] as const] : []),
-    ...(!only || flags.has('--codex') ? [['Codex', codexUsage(action, apply, io.env)] as const] : []),
+    ...(!only || flags.has('--claude') ? [['Claude Code', claudeUsage(action, apply, token, io.env)] as const] : []),
+    ...(!only || flags.has('--codex') ? [['Codex', codexUsage(action, apply, token, io.env)] as const] : []),
   ];
   for (const [name, r] of reports) {
-    const state = r.state === 'enabled' ? 'sends token usage to A2A' : r.state === 'disabled' ? 'does not send token usage to A2A' : r.state === 'conflict' ? `left alone: ${r.detail}` : `cannot read the file (${r.detail})`;
+    const state = r.state === 'enabled' ? 'sends token usage to A2A' : r.state === 'disabled' ? 'does not send token usage to A2A' : r.state === 'outdated' ? 'set up for an older A2A, so nothing arrives; run "usage enable --yes" again' : r.state === 'conflict' ? `left alone: ${r.detail}` : `cannot read the file (${r.detail})`;
     io.say(`${name}: ${state} (${r.file})`);
+  }
+  if (apply) {
+    // The secret goes once no agent uses it; the reporter then stops listening.
+    const inUse = [claudeUsage('status', false, token, io.env), codexUsage('status', false, token, io.env)].some((r) => r.state === 'enabled');
+    if (!inUse) rmSync(join(directory, USAGE_TOKEN_FILE_NAME), { force: true });
+    if (!(await requestPersonal('reload', { root, timeoutMs: 5_000 })).ok) io.say('Reporter: not running. The change applies when it starts.');
   }
   if (action !== 'status' && !apply) {
     io.say(action === 'enable'
-      ? 'Nothing changed. With --yes, A2A adds to these files: for Claude Code an "env" block (CLAUDE_CODE_ENABLE_TELEMETRY=1, logs over http/json to 127.0.0.1:8797, metrics off); for Codex an [otel] table (logs to 127.0.0.1:8797, log_user_prompt = false). Only token numbers, model and session are kept; prompts and tool details stay off. New sessions pick it up; restart open ones.'
+      ? 'Nothing changed. With --yes, A2A adds to these files: for Claude Code an "env" block (CLAUDE_CODE_ENABLE_TELEMETRY=1, logs over http/json to 127.0.0.1:8797 with a secret in the address, metrics off); for Codex an [otel] table (logs to 127.0.0.1:8797, log_user_prompt = false). Only token numbers, model and session are kept; prompts and tool details stay off. New sessions pick it up; restart open ones.'
       : 'Nothing changed. With --yes, A2A removes exactly what "usage enable" added.');
   }
   io.say('Antigravity: gives its hooks no token counts, so A2A has none.');
@@ -871,7 +888,7 @@ export async function run(args: readonly string[], io: Io): Promise<number> {
     if (command === 'hooks') return hooks(io, root, words, flags);
     if (command === 'label') return label(io, root, words, flags);
     if (command === 'personal') return await personal(io, root, words, flags);
-    if (command === 'usage') return usage(io, words, flags);
+    if (command === 'usage') return await usage(io, root, words, flags);
     if (command === 'notify') return await notify(io, root, words);
     if (command === 'local-only') return await localOnly(io, root, words);
     if (command === 'link') return await linkDevice(io, root, words, flags);

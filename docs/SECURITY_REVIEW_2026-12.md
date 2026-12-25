@@ -12,7 +12,7 @@ Scope: `reporter/src/personal-usage.ts`, `usage-config.ts`, `notify.ts`, `person
 |----|----------|------|---------|--------|
 | S-1 | Low | Network | Usage receiver had no connection cap; a local process could hold many idle connections open. | Fixed: `maxConnections = 64`. |
 | S-2 | Low | Tests | The receiver's DNS-rebinding guard (Host must be 127.0.0.1/localhost) had no regression test. | Fixed: test added. |
-| S-3 | Info | Network | Any local process can post usage records to 127.0.0.1:8797. It can only add token counts for a session whose id it knows; it cannot read anything. Same trust boundary as the hook pipe's local users. | Accepted, documented. |
+| S-3 | Info | Network | Any local process can post usage records to 127.0.0.1:8797. It can only add token counts for a session whose id it knows; it cannot read anything. Same trust boundary as the hook pipe's local users. | Accepted then. **Underrated:** it could also remove history and hold up hooks. Fixed by D-083. |
 | S-4 | Info | Privacy | `a2a usage enable --yes` changes the agents' global settings (exporter endpoint only, prompts off for Codex). Never run automatically. | Owner decision pending. |
 
 ## Checked, no issue found

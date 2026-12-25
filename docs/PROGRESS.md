@@ -723,5 +723,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   Upgrade tested first with a test build (20 of 20). Backup of the database (restored once as a test), history, agent settings and the
   0.2.2 installer. All 173 stored turns are the same as in the backup, hook files and enrolment are unchanged, events arrive.
 
+- **Usage receiver protected on 2026-12-25 (D-083, EXP-4.59):** secret address, limits, storage in small steps; usage no longer
+  removes conversations or delays hooks. Reporter 746 of 746. Committed locally; not installed.
+
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

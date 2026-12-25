@@ -11,6 +11,7 @@ import { join } from 'node:path';
 import { PROVIDERS, type Provider } from './event.js';
 import type { StorageProtection } from './key-store-windows.js';
 import { loadOrCreatePersonalKey, type KeyProtector } from './personal-key.js';
+import { readUsageToken, startUsageReceiver, USAGE_PORT, USAGE_TOKEN_FILE_NAME } from './personal-usage.js';
 import { HISTORY_FILE_NAME, isRecording, PERSONAL_DIRECTORY_NAME, PERSONAL_KEY_FILE_NAME, readPersonalSettings, serializeSettings, SETTINGS_FILE_NAME, VIEWER_FILE_NAME } from './personal-settings.js';
 import type { PersonalStore } from './personal-store.js';
 import type { Viewer } from './personal-viewer.js';
@@ -134,7 +135,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     if (store !== undefined) {
       await shut(); // limits may have changed
     }
-    const present = [SETTINGS_FILE_NAME, PERSONAL_KEY_FILE_NAME, HISTORY_FILE_NAME].map((name) => join(directory, name)).filter((path) => existsSync(path));
+    const present = [SETTINGS_FILE_NAME, PERSONAL_KEY_FILE_NAME, HISTORY_FILE_NAME, USAGE_TOKEN_FILE_NAME].map((name) => join(directory, name)).filter((path) => existsSync(path));
     // Never blocks the reporter while it serves hooks (EXP-4.33).
     const verdict = options.protection.verifyAllAsync === undefined ? options.protection.verifyAll(directory, present) : await options.protection.verifyAllAsync(directory, present);
     if (verdict !== 'ok') {
@@ -178,21 +179,19 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       return status();
     }
     // Token usage from the agents' own telemetry export (D-061): kept only while recording, like everything else here.
-    if (options.usagePort !== null && options.sessionRef !== undefined) {
+    // Only once `a2a usage enable` made the exporters' secret (D-083).
+    const token = readUsageToken(directory);
+    if (options.usagePort !== null && options.sessionRef !== undefined && token !== undefined) {
       const refOf = options.sessionRef;
-      const { startUsageReceiver, USAGE_PORT } = await import('./personal-usage.js');
       usage = await startUsageReceiver((records) => {
         if (store === undefined || !isRecording(readPersonalSettings(options.root))) return;
-        for (const record of records) {
-          const sessionRef = refOf(record.provider, record.sessionId);
-          if (sessionRef === undefined) continue;
-          try {
-            store.addUsage({ ...record, sessionRef });
-          } catch {
-            // One bad record never stops the rest.
-          }
-        }
-      }, options.usagePort ?? USAGE_PORT);
+        store.addUsage(
+          ...records.flatMap((record) => {
+            const sessionRef = refOf(record.provider, record.sessionId);
+            return sessionRef === undefined ? [] : [{ ...record, sessionRef }];
+          }),
+        );
+      }, token, options.usagePort ?? USAGE_PORT);
     }
     purgeTimer = setInterval(() => {
       try {

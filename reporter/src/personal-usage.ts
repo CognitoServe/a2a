@@ -8,16 +8,29 @@
  *   write, reasoning.
  * Everything else in the export (account, email, organization, host name, other events, any prompt or tool field) is
  * dropped unread and never stored. A missing or malformed number stays `null`; it never becomes zero.
+ *
+ * Only exporters that know the secret in the address may send (D-083): `a2a usage enable` makes it and writes it into the
+ * agents' settings. Without it A2A does not listen at all.
  */
 
-import { createHash } from 'node:crypto';
+import { createHash, timingSafeEqual } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
+import { join } from 'node:path';
 
 import type { Provider } from './event.js';
 
 /** The port the agents' exporters are configured to send to (fixed: their configuration names it). */
 export const USAGE_PORT = 8797;
-const MAX_BODY_BYTES = 8 * 1024 * 1024;
+/** The secret of the exporters' address, in the owner-only personal folder. */
+export const USAGE_TOKEN_FILE_NAME = 'usage-token';
+const MAX_BODY_BYTES = 2 * 1024 * 1024;
+/** Requests taken per window, and records waiting to be stored; beyond them exporters are asked to come back later. */
+const WINDOW_MS = 10_000;
+const REQUESTS_PER_WINDOW = 100;
+const MAX_WAITING_RECORDS = 4_000;
+/** Records stored at a time; hooks are served in between. */
+const RECORDS_PER_STEP = 100;
 const MAX_RECORDS_PER_REQUEST = 2_000;
 const MAX_TOKENS = 1_000_000_000;
 const ID = /^[A-Za-z0-9._:-]{1,128}$/;
@@ -88,7 +101,8 @@ function claudeCode(a: Attributes, at: string): UsageRecord | undefined {
     sessionId: sessionId.toLowerCase(),
     at,
     model: text(a.get('model'), MODEL),
-    requestKey: requestId !== null ? `cc:${requestId}` : `cc:${sessionId.toLowerCase()}:${sequence}`,
+    // The session ID itself is kept encrypted elsewhere, so a key made from it is a hash.
+    requestKey: `cc:${requestId ?? createHash('sha256').update(`${sessionId.toLowerCase()}|${sequence}`).digest('hex').slice(0, 32)}`,
     promptId: text(a.get('prompt.id'), ID),
     input: count(a.get('input_tokens')),
     inputCalculated: false,
@@ -155,16 +169,39 @@ export function parseOtlpLogs(body: unknown): UsageRecord[] {
   return out;
 }
 
+/** The exporters' secret, `undefined` when usage was never enabled or the file is damaged. */
+export function readUsageToken(directory: string): string | undefined {
+  try {
+    return /^([0-9a-f]{64})\n$/.exec(readFileSync(join(directory, USAGE_TOKEN_FILE_NAME), 'utf8'))?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
 export interface UsageReceiver {
   readonly port: number;
   close(): Promise<void>;
 }
 
 /**
- * Listens on 127.0.0.1 for OTLP/JSON logs. Answers at once and never fails the exporter for content it ignores, so the
- * agent is never affected. Browsers are refused (an `Origin` header), as are wrong hosts and oversized bodies.
+ * Listens on 127.0.0.1 for OTLP/JSON logs at `/<token>/v1/logs`. Answers at once and never fails the exporter for content
+ * it ignores, so the agent is never affected. Browsers are refused (an `Origin` header), as are wrong hosts, a wrong
+ * secret and oversized bodies. Records are handed over a few at a time, so a flood never holds up the hooks.
  */
-export function startUsageReceiver(onRecords: (records: UsageRecord[]) => void, port = USAGE_PORT): Promise<UsageReceiver | undefined> {
+export function startUsageReceiver(onRecords: (records: UsageRecord[]) => void, token: string, port = USAGE_PORT): Promise<UsageReceiver | undefined> {
+  const secret = Buffer.from(`/${token}/`);
+  const waiting: UsageRecord[] = [];
+  let step: NodeJS.Immediate | undefined;
+  let windowStart = 0;
+  let requests = 0;
+  const store = () => {
+    try {
+      onRecords(waiting.splice(0, RECORDS_PER_STEP));
+    } catch {
+      // Storage problems never reach the exporter.
+    }
+    step = waiting.length > 0 ? setImmediate(store) : undefined;
+  };
   const server: Server = createServer((request, response) => {
     const reply = (status: number) => {
       if (!response.headersSent) response.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' });
@@ -172,9 +209,25 @@ export function startUsageReceiver(onRecords: (records: UsageRecord[]) => void, 
     };
     const host = request.headers.host ?? '';
     if (request.method !== 'POST' || request.headers.origin !== undefined || !/^(127\.0\.0\.1|localhost):\d+$/.test(host)) return reply(403);
-    if (request.url !== '/v1/logs') {
+    const url = Buffer.from(request.url ?? '');
+    if (url.length < secret.length || !timingSafeEqual(url.subarray(0, secret.length), secret)) {
+      response.setHeader('Connection', 'close');
       request.resume();
-      return reply(request.url === '/v1/metrics' || request.url === '/v1/traces' ? 200 : 404);
+      return reply(401);
+    }
+    const path = url.subarray(secret.length).toString();
+    if (path !== 'v1/logs') {
+      request.resume();
+      return reply(path === 'v1/metrics' || path === 'v1/traces' ? 200 : 404);
+    }
+    if (Date.now() - windowStart >= WINDOW_MS) {
+      windowStart = Date.now();
+      requests = 0;
+    }
+    requests += 1;
+    if (requests > REQUESTS_PER_WINDOW) {
+      request.resume();
+      return reply(429);
     }
     if (!(request.headers['content-type'] ?? '').includes('json')) {
       request.resume();
@@ -193,6 +246,7 @@ export function startUsageReceiver(onRecords: (records: UsageRecord[]) => void, 
     });
     request.on('end', () => {
       if (size > MAX_BODY_BYTES) return;
+      if (waiting.length >= MAX_WAITING_RECORDS) return reply(429);
       reply(200);
       let body: unknown;
       try {
@@ -200,14 +254,8 @@ export function startUsageReceiver(onRecords: (records: UsageRecord[]) => void, 
       } catch {
         return;
       }
-      const records = parseOtlpLogs(body);
-      if (records.length > 0) {
-        try {
-          onRecords(records);
-        } catch {
-          // Storage problems never reach the exporter.
-        }
-      }
+      waiting.push(...parseOtlpLogs(body));
+      if (waiting.length > 0) step ??= setImmediate(store);
     });
     request.on('error', () => undefined);
   });
@@ -221,7 +269,13 @@ export function startUsageReceiver(onRecords: (records: UsageRecord[]) => void, 
       const address = server.address();
       resolve({
         port: typeof address === 'object' && address !== null ? address.port : port,
-        close: () => new Promise((done) => server.close(() => done())),
+        close: () =>
+          new Promise((done) => {
+            clearImmediate(step);
+            waiting.length = 0;
+            server.close(() => done());
+            server.closeAllConnections();
+          }),
       });
     });
   });

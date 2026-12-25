@@ -11,7 +11,7 @@ import { after, describe, it } from 'node:test';
 import { openPersonalStore, type PersonalStore } from '../src/personal-store.js';
 import { summarizeConversation } from '../src/personal-summary.js';
 import { parseOtlpLogs, startUsageReceiver, type UsageRecord } from '../src/personal-usage.js';
-import { CLAUDE_ENV, CODEX_BLOCK, claudeUsage, codexUsage } from '../src/usage-config.js';
+import { claudeEnv, claudeUsage, codexBlock, codexUsage } from '../src/usage-config.js';
 
 const BASE = mkdtempSync(join(tmpdir(), 'a2a-usage-test-'));
 const opened: PersonalStore[] = [];
@@ -162,8 +162,8 @@ describe('usage accounting', () => {
     ];
     seen(st, ref('a'), yesterday);
     seen(st, ref('b'), now.toISOString(), 'codex');
-    for (const r of rows) assert.equal(st.addUsage(r), 'stored');
-    assert.equal(st.addUsage(rows[0] as Parameters<PersonalStore['addUsage']>[0]), 'duplicate');
+    for (const r of rows) assert.deepEqual(st.addUsage(r), ['stored']);
+    assert.deepEqual(st.addUsage(rows[0] as Parameters<PersonalStore['addUsage']>[0]), ['duplicate']);
     st.setProject(ref('b'), 'Payments');
     const report = st.usageReport(now);
     // Independent sums over the same rows.
@@ -205,40 +205,77 @@ describe('usage accounting', () => {
     assert.equal(st.usageReport().providers.length, 0);
     const old = new Date(Date.now() - 3 * 86_400_000).toISOString();
     seen(st, ref('d'), old);
-    assert.equal(st.addUsage(usage({ sessionRef: ref('d'), at: old, requestKey: 'cc:old' })), 'stored');
+    assert.deepEqual(st.addUsage(usage({ sessionRef: ref('d'), at: old, requestKey: 'cc:old' })), ['stored']);
     st.purge();
     assert.equal(st.usageStamp(), '0:0');
     seen(st, ref('e'));
-    assert.equal(st.addUsage(usage({ sessionRef: ref('e'), requestKey: 'cc:e' })), 'stored');
+    assert.deepEqual(st.addUsage(usage({ sessionRef: ref('e'), requestKey: 'cc:e' })), ['stored']);
     st.deleteAll();
     assert.equal(st.usageReport().sessions.length, 0);
   });
 });
 
 describe('usage abuse (SEC-USAGE)', () => {
+  it('never moves, reorders or pushes out a conversation, however much usage arrives', async () => {
+    const st = await openPersonalStore(join(BASE, 'evict.db'), randomBytes(32), { retentionDays: 30, maxBytes: 2 * 1024 * 1024 });
+    assert.ok(st !== undefined);
+    opened.push(st);
+    const at = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+    for (const [i, c] of ['1', '2', '3', '4', '5'].entries()) seen(st, ref(c), at(100 - i));
+    const before = JSON.stringify(st.conversations());
+    assert.deepEqual(st.addUsage(usage({ sessionRef: ref('1'), at: '1970-01-01T00:00:00.000Z' })), ['refused'], 'long before the session');
+    for (let n = 0; n < 200; n += 1) st.addUsage(...Array.from({ length: 100 }, () => usage({ sessionRef: ref(String((n % 5) + 1)) })));
+    st.purge();
+    assert.equal(st.usageStamp().split(':')[0], '20000');
+    assert.equal(JSON.stringify(st.conversations()), before);
+    assert.ok(st.stats().bytes < 2 * 1024 * 1024, 'usage does not count towards the size of the history');
+  });
+
   it('refuses usage for unknown conversations, future dates and past the per-conversation cap', async () => {
     const st = await store('abuse.db');
     // An unknown session: no conversation is created, so fabricated exports cannot fill or reorder the history.
-    assert.equal(st.addUsage(usage({ sessionRef: ref('f') })), 'refused');
+    assert.deepEqual(st.addUsage(usage({ sessionRef: ref('f') })), ['refused']);
     assert.equal(st.stats().conversations, 0);
     seen(st, ref('f'));
     // The wrong provider for a known session is refused too.
-    assert.equal(st.addUsage(usage({ sessionRef: ref('f'), provider: 'codex', requestKey: 'cx:wrong' })), 'refused');
+    assert.deepEqual(st.addUsage(usage({ sessionRef: ref('f'), provider: 'codex', requestKey: 'cx:wrong' })), ['refused']);
     // A date beyond the clock allowance would outlive retention and survive the size cap: refused.
-    assert.equal(st.addUsage(usage({ sessionRef: ref('f'), at: '2099-01-01T00:00:00.000Z' })), 'refused');
-    assert.equal(st.addUsage(usage({ sessionRef: ref('f'), at: new Date(Date.now() + 60_000).toISOString() })), 'stored', 'small clock differences are fine');
+    assert.deepEqual(st.addUsage(usage({ sessionRef: ref('f'), at: '2099-01-01T00:00:00.000Z' })), ['refused']);
+    assert.deepEqual(st.addUsage(usage({ sessionRef: ref('f'), at: new Date(Date.now() + 60_000).toISOString() })), ['stored'], 'small clock differences are fine');
     assert.equal(st.usageReport().providers[0]?.requests, 1);
   });
 });
 
+const TOKEN = 'ab'.repeat(32);
+const stepDone = () => new Promise((resolve) => setTimeout(resolve, 20));
+
 describe('usage receiver', () => {
+  it('stores a flood a few records at a time, and asks for later when too much waits or comes', async () => {
+    const sizes: number[] = [];
+    let turns = 0;
+    const receiver = await startUsageReceiver((records) => sizes.push(records.length), TOKEN, 0);
+    assert.ok(receiver !== undefined);
+    const body = JSON.stringify({ resourceLogs: [{ scopeLogs: [{ logRecords: Array.from({ length: 1000 }, () => (otlp(claudeRequest()) as { resourceLogs: { scopeLogs: { logRecords: unknown[] }[] }[] }).resourceLogs[0]?.scopeLogs[0]?.logRecords[0]) }] }] });
+    const send = (text: string) => fetch(`http://127.0.0.1:${receiver.port}/${TOKEN}/v1/logs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: text }).then((r) => r.status);
+    const other = setInterval(() => (turns += 1), 0);
+    assert.equal(await send(body), 200);
+    while (sizes.length < 10) await stepDone();
+    clearInterval(other);
+    assert.deepEqual(sizes, Array.from({ length: 10 }, () => 100));
+    assert.ok(turns > 0);
+    const answers: number[] = [];
+    for (let i = 0; i < 101; i += 1) answers.push(await send('{}'));
+    assert.deepEqual([answers[0], answers.at(-1)], [200, 429], 'at most 100 requests in ten seconds');
+    await receiver.close();
+  });
+
   it('accepts OTLP/JSON from local exporters only, answers at once, and never fails the exporter', async () => {
     const got: UsageRecord[] = [];
     let explode = false;
     const receiver = await startUsageReceiver((records) => {
       if (explode) throw new Error('storage failure');
       got.push(...records);
-    }, 0);
+    }, TOKEN, 0);
     assert.ok(receiver !== undefined);
     const post = (path: string, body: string, headers: Record<string, string> = { 'Content-Type': 'application/json' }, method = 'POST') =>
       new Promise<number>((resolve) => {
@@ -249,17 +286,23 @@ describe('usage receiver', () => {
         r.on('error', () => resolve(0));
         r.end(body);
       });
-    assert.equal(await post('/v1/logs', JSON.stringify(otlp(claudeRequest()))), 200);
+    assert.equal(await post(`/${TOKEN}/v1/logs`, JSON.stringify(otlp(claudeRequest()))), 200);
+    await stepDone();
     assert.equal(got.length, 1);
-    assert.equal(await post('/v1/metrics', '{}'), 200);
-    assert.equal(await post('/v1/logs', 'not json'), 200);
-    assert.equal(await post('/v1/logs', '\u0000', { 'Content-Type': 'application/x-protobuf' }), 415);
-    assert.equal(await post('/v1/logs', '{}', { 'Content-Type': 'application/json', Origin: 'http://evil.example' }), 403);
-    assert.equal(await post('/v1/logs', '', {}, 'GET'), 403);
-    assert.equal(await post('/v1/logs', '{}', { 'Content-Type': 'application/json', Host: 'rebound.example:8797' }), 403, 'DNS rebinding: a foreign Host is refused');
-    assert.ok([0, 413].includes(await post('/v1/logs', 'x'.repeat(9 * 1024 * 1024))));
+    for (const path of ['/v1/logs', `/${'0'.repeat(64)}/v1/logs`, `/${TOKEN.slice(1)}/v1/logs`, '/', `/${TOKEN}`]) {
+      assert.equal(await post(path, JSON.stringify(otlp(claudeRequest()))), 401, 'without the secret');
+    }
+    await stepDone();
+    assert.equal(got.length, 1, 'nothing taken without the secret');
+    assert.equal(await post(`/${TOKEN}/v1/metrics`, '{}'), 200);
+    assert.equal(await post(`/${TOKEN}/v1/logs`, 'not json'), 200);
+    assert.equal(await post(`/${TOKEN}/v1/logs`, '\u0000', { 'Content-Type': 'application/x-protobuf' }), 415);
+    assert.equal(await post(`/${TOKEN}/v1/logs`, '{}', { 'Content-Type': 'application/json', Origin: 'http://evil.example' }), 403);
+    assert.equal(await post(`/${TOKEN}/v1/logs`, '', {}, 'GET'), 403);
+    assert.equal(await post(`/${TOKEN}/v1/logs`, '{}', { 'Content-Type': 'application/json', Host: 'rebound.example:8797' }), 403, 'DNS rebinding: a foreign Host is refused');
+    assert.ok([0, 413].includes(await post(`/${TOKEN}/v1/logs`, 'x'.repeat(9 * 1024 * 1024))));
     explode = true;
-    assert.equal(await post('/v1/logs', JSON.stringify(otlp(claudeRequest()))), 200, 'a storage failure never reaches the agent');
+    assert.equal(await post(`/${TOKEN}/v1/logs`, JSON.stringify(otlp(claudeRequest()))), 200, 'a storage failure never reaches the agent');
     await receiver.close();
   });
 });
@@ -273,20 +316,31 @@ describe('a2a usage enable | disable', () => {
     const env = { ...process.env, CLAUDE_CONFIG_DIR: claudeDir, CODEX_HOME: codexDir };
     writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({ model: 'x', env: { KEEP: '1' } }));
     writeFileSync(join(codexDir, 'config.toml'), 'model = "gpt"\n');
-    assert.equal(claudeUsage('enable', false, env).state, 'disabled', 'nothing without --yes');
-    assert.equal(claudeUsage('enable', true, env).state, 'enabled');
-    assert.equal(codexUsage('enable', true, env).state, 'enabled');
-    assert.deepEqual(JSON.parse(readFileSync(join(claudeDir, 'settings.json'), 'utf8')), { model: 'x', env: { KEEP: '1', ...CLAUDE_ENV } });
-    assert.equal(readFileSync(join(codexDir, 'config.toml'), 'utf8'), `model = "gpt"\n\n${CODEX_BLOCK}`);
-    assert.equal(codexUsage('enable', true, env).state, 'enabled', 'idempotent');
-    assert.equal(claudeUsage('disable', true, env).state, 'disabled');
-    assert.equal(codexUsage('disable', true, env).state, 'disabled');
+    assert.equal(claudeUsage('enable', false, TOKEN, env).state, 'disabled', 'nothing without --yes');
+    assert.equal(claudeUsage('enable', true, TOKEN, env).state, 'enabled');
+    assert.equal(codexUsage('enable', true, TOKEN, env).state, 'enabled');
+    assert.deepEqual(JSON.parse(readFileSync(join(claudeDir, 'settings.json'), 'utf8')), { model: 'x', env: { KEEP: '1', ...claudeEnv(TOKEN) } });
+    assert.equal(readFileSync(join(codexDir, 'config.toml'), 'utf8'), `model = "gpt"\n\n${codexBlock(TOKEN)}`);
+    assert.equal(codexUsage('enable', true, TOKEN, env).state, 'enabled', 'idempotent');
+    // Settings of an older A2A, or with another secret, are A2A's own: renewed, not left alone, and removable.
+    const newer = 'cd'.repeat(32);
+    assert.equal(claudeUsage('status', false, newer, env).state, 'outdated');
+    assert.equal(codexUsage('status', false, newer, env).state, 'outdated');
+    writeFileSync(join(claudeDir, 'settings.json'), readFileSync(join(claudeDir, 'settings.json'), 'utf8').replace(`/${TOKEN}`, ''));
+    writeFileSync(join(codexDir, 'config.toml'), `${readFileSync(join(codexDir, 'config.toml'), 'utf8').replace(`/${TOKEN}`, '')}[after]\n`);
+    assert.equal(claudeUsage('enable', true, newer, env).state, 'enabled');
+    assert.equal(codexUsage('enable', true, newer, env).state, 'enabled');
+    assert.deepEqual(JSON.parse(readFileSync(join(claudeDir, 'settings.json'), 'utf8')), { model: 'x', env: { KEEP: '1', ...claudeEnv(newer) } });
+    assert.equal(readFileSync(join(codexDir, 'config.toml'), 'utf8'), `model = "gpt"\n\n${codexBlock(newer)}[after]\n`);
+    writeFileSync(join(codexDir, 'config.toml'), `model = "gpt"\n\n${codexBlock(newer)}`);
+    assert.equal(claudeUsage('disable', true, TOKEN, env).state, 'disabled');
+    assert.equal(codexUsage('disable', true, TOKEN, env).state, 'disabled');
     assert.deepEqual(JSON.parse(readFileSync(join(claudeDir, 'settings.json'), 'utf8')), { model: 'x', env: { KEEP: '1' } });
     assert.equal(readFileSync(join(codexDir, 'config.toml'), 'utf8'), 'model = "gpt"\n');
     writeFileSync(join(claudeDir, 'settings.json'), JSON.stringify({ env: { OTEL_EXPORTER_OTLP_ENDPOINT: 'https://company' } }));
     writeFileSync(join(codexDir, 'config.toml'), '[otel]\nexporter = "none"\n');
-    assert.equal(claudeUsage('enable', true, env).state, 'conflict');
-    assert.equal(codexUsage('enable', true, env).state, 'conflict');
+    assert.equal(claudeUsage('enable', true, TOKEN, env).state, 'conflict');
+    assert.equal(codexUsage('enable', true, TOKEN, env).state, 'conflict');
     assert.equal(readFileSync(join(codexDir, 'config.toml'), 'utf8'), '[otel]\nexporter = "none"\n');
   });
 });

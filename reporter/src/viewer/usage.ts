@@ -16,7 +16,7 @@ export async function usageView(projectFilter?: string) {
   const head = el('div', 'bar'); head.append(el('h1', null, 'Usage')); box.append(head, tabs('usage'));
   box.append(el('p', 'muted small', 'Token counts the agents themselves export (OpenTelemetry), kept only on this computer and deleted with their conversations. Input excludes cache reads and writes; Codex input is calculated as its reported input minus cached tokens.'));
   if (!u.providers.length) {
-    const empty = el('div', 'task'); empty.append(el('h2', null, 'No usage recorded yet'), el('p', null, st.usage_port ? 'A2A is listening for usage on 127.0.0.1:' + st.usage_port + '. Claude Code and Codex only send it once their telemetry export points here: run "a2a usage enable" in a terminal to see the change, then add --yes to apply it.' : 'The usage receiver is not running (its port may be in use).')); box.append(empty); return;
+    const empty = el('div', 'task'); empty.append(el('h2', null, 'No usage recorded yet'), el('p', null, st.usage_port ? 'A2A is listening for usage on 127.0.0.1:' + st.usage_port + '. Claude Code and Codex send it from their next new session.' : 'A2A is not listening for usage. Run "a2a usage enable" in a terminal to see the change it makes to the agents\' settings, then add --yes to apply it. If you did that already, its port may be in use.')); box.append(empty); return;
   }
   const p = u.periods; const days = fillDays(u.daily); const active = days.filter((x) => x.total > 0); const high = active.reduce((a, b) => (b.total > (a ? a.total : -1) ? b : a), null);
   const cards = el('div', 'cards');

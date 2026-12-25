@@ -1,7 +1,7 @@
 # Token usage (Level 2 Block 4, D-061)
 
-Token usage in the personal viewer (**Usage** button). It is local only, kept in the personal history, deleted with
-each conversation and subject to the same retention and size limits. It is collected only while personal history is
+Token usage in the personal viewer (**Usage** button). It is local only, kept in the personal history, and deleted with
+each conversation. It is collected only while personal history is
 recording.
 
 ## Where the numbers come from
@@ -52,14 +52,17 @@ A missing or malformed number is stored as unknown, never zero. Each sum shows h
   - `OTEL_LOGS_EXPORTER=otlp`
   - `OTEL_METRICS_EXPORTER=none`
   - `OTEL_EXPORTER_OTLP_PROTOCOL=http/json`
-  - `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:8797/v1/logs`
+  - `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:8797/<secret>/v1/logs`
   - Claude Code ignores these variables in project settings.
 - **Codex** (`~/.codex/config.toml`, between A2A marker lines):
-  - `[otel] exporter = { otlp-http = { endpoint = "…/v1/logs", protocol = "json" } }`
+  - `[otel] exporter = { otlp-http = { endpoint = "…/<secret>/v1/logs", protocol = "json" } }`
   - `log_user_prompt = false`
 
 Both refuse to change a file that already exports telemetry elsewhere. `a2a usage disable --yes` removes exactly
-what was added. New sessions pick up the change.
+what was added. New sessions pick up the change. An open viewer page needs its new link afterwards.
+
+The secret is made on this computer when usage is enabled and removed when it is disabled for both agents (D-083).
+Without it A2A does not listen on 8797. Settings from an older A2A have none: run `a2a usage enable --yes` again.
 
 If A2A is not running, the agents keep working. Verified: a Claude Code run with an unreachable endpoint answered
 normally in 5 s.
@@ -72,5 +75,6 @@ normally in 5 s.
 - **Not retroactive.** Usage from before the export was turned on is not available.
 - **Sessions without telemetry.** Desktop apps follow the same settings only where they read these files. This is
   not verified.
-- **Local trust.** The receiver accepts any local process. Another program could add false numbers, but could not
-  read anything. This is accepted for personal statistics.
+- **Local trust.** A program that can read the agents' settings files can read the secret and add false numbers. It cannot
+  read anything through the receiver, push out conversations or hold up the agents (EXP-4.59).
+- **Amounts.** At most 100,000 requests are kept, the oldest go first; they do not count towards the history's size limit.

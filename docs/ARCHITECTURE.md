@@ -649,8 +649,9 @@ Startup instructions in `dashboard/README.md`.
 
 ## Token usage receiver (Level 2 Block 4, D-061)
 `reporter/src/personal-usage.ts`:
-- **Receiver:** an HTTP server on 127.0.0.1:8797 (`/v1/logs`, OTLP/JSON, at most 8 MB, no browsers). It starts and
-  stops with the personal store and answers at once, so an exporter is never slowed.
+- **Receiver:** an HTTP server on 127.0.0.1:8797 (`/<secret>/v1/logs`, OTLP/JSON, at most 2 MB, no browsers). It starts and
+  stops with the personal store, only when usage is enabled, and answers at once. Records are stored 100 at a time, with
+  hooks served in between; too many requests or waiting records get 429 (D-083).
 - **Parser:** `parseOtlpLogs` keeps an allow-list of fields from two event types and drops everything else unread.
 - **Storage:** records go to the `usage` table (personal store schema 4, cascading with `conversations`), deduplicated
   by request key and only while recording.

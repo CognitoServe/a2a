@@ -68,7 +68,7 @@ it); Notifications settings and history; export; deletion.
 ## Security limits (what this does not protect against)
 
 - Anyone who can run programs as your Windows user can read the history (that is what the key protection allows).
-- Any local process can post usage records to 127.0.0.1:8797 (it cannot read anything).
+- If usage is enabled, a program that can read your agents' settings can send false usage numbers (it cannot read anything).
 - The page link carries a per-run key; anyone you give the link to while A2A runs can read your history.
 - This code has had internal reviews (`docs/SECURITY_REVIEW_2026-12.md`), not an independent security audit.
 

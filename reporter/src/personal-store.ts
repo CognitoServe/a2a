@@ -183,7 +183,8 @@ export interface PersonalStore {
    * recorded, never dated in the future and at most USAGE_PER_SESSION rows a conversation: the receiver is unauthenticated,
    * so a local process must not be able to create conversations or push real history out (acceptance test SEC-USAGE).
    */
-  addUsage(input: { provider: Provider; sessionRef: string; at: string; requestKey: string; model: string | null; promptId: string | null; input: number | null; inputCalculated: boolean; cacheRead: number | null; cacheWrite: number | null; output: number | null; reasoning: number | null; costUsd: number | null }): 'stored' | 'duplicate' | 'refused';
+  /** One or more requests, in one transaction. Usage never creates, moves or pushes out a conversation. */
+  addUsage(...input: { provider: Provider; sessionRef: string; at: string; requestKey: string; model: string | null; promptId: string | null; input: number | null; inputCalculated: boolean; cacheRead: number | null; cacheWrite: number | null; output: number | null; reasoning: number | null; costUsd: number | null }[]): ('stored' | 'duplicate' | 'refused')[];
   /** Changes whenever usage is added or deleted: for caching reports. */
   usageStamp(): string;
   /** Usage totals by period, day, week, provider, model, project and session; local dates. */
@@ -564,6 +565,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     writes += 1;
     if (writes % 50 === 0) store.purge();
   };
+  const usageRows = () => (q('SELECT count(*) AS n FROM usage').get() as { n: number }).n;
   const deleteIndexed = (where: string, ...params: (string | number)[]) => {
     for (const row of q(`SELECT id FROM turns ${where}`).all(...params) as { id: number }[]) {
       q('DELETE FROM search WHERE rowid IN (?, ?)').run(row.id * 2, row.id * 2 + 1);
@@ -819,24 +821,34 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       afterWrite();
     },
 
-    addUsage(u) {
-      if (Date.parse(u.at) > Date.now() + USAGE_FUTURE_MS) return 'refused';
-      let refused = false;
-      const stored = transaction(() => {
-        if (q('SELECT 1 FROM usage WHERE request_key = ?').get(u.requestKey) !== undefined) return false;
-        const known = q('SELECT 1 FROM conversations WHERE session_ref = ? AND provider = ?').get(u.sessionRef, u.provider) !== undefined;
-        if (!known || (q('SELECT count(*) AS n FROM usage WHERE session_ref = ?').get(u.sessionRef) as { n: number }).n >= USAGE_PER_SESSION) {
-          refused = true;
-          return false;
-        }
-        touch(u.provider, u.sessionRef, u.at);
-        q(
-          'INSERT INTO usage (session_ref, provider, at, request_key, model, prompt_id, input, input_calculated, cache_read, cache_write, output, reasoning, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        ).run(u.sessionRef, u.provider, u.at, u.requestKey, u.model, u.promptId, u.input, u.inputCalculated ? 1 : 0, u.cacheRead, u.cacheWrite, u.output, u.reasoning, u.costUsd);
-        return true;
-      });
-      if (stored) afterWrite();
-      return stored ? 'stored' : refused ? 'refused' : 'duplicate';
+    addUsage(...input) {
+      const latestAllowed = Date.now() + USAGE_FUTURE_MS;
+      const sessions = new Map<string, { firstAt: number; count: number } | undefined>();
+      const results = transaction(() =>
+        input.map((u) => {
+          const id = `${u.provider}|${u.sessionRef}`;
+          if (!sessions.has(id)) {
+            const known = q('SELECT first_at FROM conversations WHERE session_ref = ? AND provider = ?').get(u.sessionRef, u.provider) as { first_at: string } | undefined;
+            sessions.set(id, known && { firstAt: Date.parse(known.first_at), count: (q('SELECT count(*) AS n FROM usage WHERE session_ref = ?').get(u.sessionRef) as { n: number }).n });
+          }
+          const session = sessions.get(id);
+          const at = Date.parse(u.at);
+          if (session === undefined || at > latestAllowed || at < session.firstAt - USAGE_EARLY_MS) return 'refused' as const;
+          if (q('SELECT 1 FROM usage WHERE request_key = ?').get(u.requestKey) !== undefined) return 'duplicate' as const;
+          if (session.count >= USAGE_PER_SESSION) return 'refused' as const;
+          session.count += 1;
+          q(
+            'INSERT INTO usage (session_ref, provider, at, request_key, model, prompt_id, input, input_calculated, cache_read, cache_write, output, reasoning, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          ).run(u.sessionRef, u.provider, u.at, u.requestKey, u.model, u.promptId, u.input, u.inputCalculated ? 1 : 0, u.cacheRead, u.cacheWrite, u.output, u.reasoning, u.costUsd);
+          return 'stored' as const;
+        }),
+      );
+      if (results.includes('stored')) {
+        const extra = usageRows() - USAGE_ROWS;
+        if (extra > 0) q('DELETE FROM usage WHERE id IN (SELECT id FROM usage ORDER BY at LIMIT ?)').run(extra);
+        afterWrite();
+      }
+      return results;
     },
 
     usageStamp() {
@@ -1017,9 +1029,9 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     stats() {
       const counts = q('SELECT (SELECT count(*) FROM conversations) AS c, (SELECT count(*) FROM turns) AS t').get() as { c: number; t: number };
       const pages = q('SELECT (SELECT page_count FROM pragma_page_count()) - (SELECT freelist_count FROM pragma_freelist_count()) AS p, (SELECT page_size FROM pragma_page_size()) AS s').get() as { p: number; s: number };
-      // The library and GitHub's cache do not count towards the history's size cap: they never push conversations out.
+      // The library, GitHub's cache and usage do not count towards the history's size cap: they never push conversations out.
       const other = q('SELECT (SELECT coalesce(sum(length(item)), 0) FROM library) + (SELECT coalesce(sum(length(item)), 0) FROM github_items) AS n').get() as { n: number };
-      return { conversations: counts.c, turns: counts.t, bytes: Math.max(0, pages.p * pages.s - Math.ceil(other.n / pages.s) * pages.s) };
+      return { conversations: counts.c, turns: counts.t, bytes: Math.max(0, pages.p * pages.s - Math.ceil((other.n + usageRows() * USAGE_ROW_BYTES) / pages.s) * pages.s) };
     },
 
     close() {
@@ -1034,8 +1046,14 @@ const SESSION_ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 export const PROJECT_CHARS = 60;
 /** Usage rows kept per conversation; the conversation view reads at most 20,000 (SEC-USAGE). */
 const USAGE_PER_SESSION = 20_000;
+/** Usage rows kept in all; the oldest go first. */
+const USAGE_ROWS = 100_000;
+/** The most room one usage row takes with its indexes (measured with the longest fields, EXP-4.59). */
+const USAGE_ROW_BYTES = 1_000;
 /** Allowed clock difference for a usage timestamp: later ones are refused, so they cannot outlive retention. */
 const USAGE_FUTURE_MS = 10 * 60_000;
+/** Usage may be this much older than what A2A first saw of its session. */
+const USAGE_EARLY_MS = 60 * 60_000;
 
 /** Sums that keep missing numbers visible: SUM skips NULL, and each `missing_*` counts the requests without it. */
 const SUM_COLUMNS = `count(*) AS requests,

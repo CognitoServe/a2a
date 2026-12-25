@@ -4,7 +4,8 @@
  * Claude Code: an `env` block in the user's `~/.claude/settings.json` (Claude Code ignores these variables in project
  * settings). Codex: an `[otel]` table in `~/.codex/config.toml`, between A2A's marker lines. Prompt and tool details
  * stay off (their defaults; Codex's `log_user_prompt = false` is written explicitly). Nothing is changed when the
- * person already exports telemetry elsewhere: A2A would otherwise take it over.
+ * person already exports telemetry elsewhere: A2A would otherwise take it over. The address holds the receiver's secret
+ * (D-083), so reports never show it.
  */
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -13,23 +14,27 @@ import { join } from 'node:path';
 import { claudeConfigDir, codexConfigDir } from './hook-install.js';
 import { USAGE_PORT } from './personal-usage.js';
 
-const ENDPOINT = `http://127.0.0.1:${USAGE_PORT}/v1/logs`;
+const endpoint = (token: string) => `http://127.0.0.1:${USAGE_PORT}/${token}/v1/logs`;
+/** Any address `usage enable` ever wrote: with another secret, or none (before D-083). */
+const OUR_ENDPOINT = new RegExp(`^http://127\\.0\\.0\\.1:${USAGE_PORT}(/[0-9a-f]{64})?/v1/logs$`);
+const ENDPOINT_NAME = 'OTEL_EXPORTER_OTLP_LOGS_ENDPOINT';
 
-export const CLAUDE_ENV: Readonly<Record<string, string>> = {
+export const claudeEnv = (token: string): Readonly<Record<string, string>> => ({
   CLAUDE_CODE_ENABLE_TELEMETRY: '1',
   OTEL_LOGS_EXPORTER: 'otlp',
   OTEL_METRICS_EXPORTER: 'none',
   OTEL_EXPORTER_OTLP_PROTOCOL: 'http/json',
-  OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: ENDPOINT,
-};
+  [ENDPOINT_NAME]: endpoint(token),
+});
 
 const BEGIN = '# >>> A2A token usage (a2a usage enable): exports usage numbers to A2A on this computer only';
 const END = '# <<< A2A token usage';
-export const CODEX_BLOCK = `${BEGIN}\n[otel]\nexporter = { otlp-http = { endpoint = "${ENDPOINT}", protocol = "json" } }\nlog_user_prompt = false\n${END}\n`;
+export const codexBlock = (token: string) => `${BEGIN}\n[otel]\nexporter = { otlp-http = { endpoint = "${endpoint(token)}", protocol = "json" } }\nlog_user_prompt = false\n${END}\n`;
 
 export interface UsageConfigReport {
   readonly file: string;
-  readonly state: 'enabled' | 'disabled' | 'conflict' | 'unreadable';
+  /** `outdated`: A2A's own settings, but not with the current secret; nothing arrives until they are enabled again. */
+  readonly state: 'enabled' | 'disabled' | 'outdated' | 'conflict' | 'unreadable';
   readonly detail?: string;
 }
 
@@ -43,7 +48,7 @@ function replaceFile(file: string, before: string | undefined, text: string): vo
 }
 
 /** Claude Code's user settings: state, and the change when `apply` is set. */
-export function claudeUsage(action: 'status' | 'enable' | 'disable', apply: boolean, env: NodeJS.ProcessEnv = process.env): UsageConfigReport {
+export function claudeUsage(action: 'status' | 'enable' | 'disable', apply: boolean, token = '', env: NodeJS.ProcessEnv = process.env): UsageConfigReport {
   const file = join(claudeConfigDir(env), 'settings.json');
   const before = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
   let settings: Record<string, unknown> = {};
@@ -57,43 +62,48 @@ export function claudeUsage(action: 'status' | 'enable' | 'disable', apply: bool
     }
   }
   const current = settings['env'] !== null && typeof settings['env'] === 'object' && !Array.isArray(settings['env']) ? (settings['env'] as Record<string, unknown>) : {};
-  const ours = Object.entries(CLAUDE_ENV).every(([k, v]) => current[k] === v);
-  const foreign = Object.keys(current).filter((k) => (k.startsWith('OTEL_') || k === 'CLAUDE_CODE_ENABLE_TELEMETRY') && current[k] !== CLAUDE_ENV[k]);
-  if (action === 'status') return { file, state: ours ? 'enabled' : foreign.length > 0 ? 'conflict' : 'disabled', ...(foreign.length > 0 ? { detail: `already sets ${foreign.join(', ')}` } : {}) };
+  const wanted = claudeEnv(token);
+  const isOurs = (k: string) => (k === ENDPOINT_NAME ? OUR_ENDPOINT.test(String(current[k])) : current[k] === wanted[k]);
+  const ours = Object.keys(wanted).every(isOurs);
+  const now = !ours ? 'disabled' : current[ENDPOINT_NAME] === wanted[ENDPOINT_NAME] ? 'enabled' : 'outdated';
+  const foreign = Object.keys(current).filter((k) => (k.startsWith('OTEL_') || k === 'CLAUDE_CODE_ENABLE_TELEMETRY') && !isOurs(k));
+  if (action === 'status') return { file, state: ours ? now : foreign.length > 0 ? 'conflict' : 'disabled', ...(foreign.length > 0 ? { detail: `already sets ${foreign.join(', ')}` } : {}) };
   if (action === 'enable') {
     if (foreign.length > 0) return { file, state: 'conflict', detail: `already sets ${foreign.join(', ')}; telemetry goes elsewhere, left unchanged` };
-    if (!ours && apply) replaceFile(file, before, `${JSON.stringify({ ...settings, env: { ...current, ...CLAUDE_ENV } }, null, 2)}\n`);
-    return { file, state: ours || apply ? 'enabled' : 'disabled' };
+    if (now !== 'enabled' && apply) replaceFile(file, before, `${JSON.stringify({ ...settings, env: { ...current, ...wanted } }, null, 2)}\n`);
+    return { file, state: apply ? 'enabled' : now };
   }
-  const left = Object.fromEntries(Object.entries(current).filter(([k, v]) => CLAUDE_ENV[k] !== v));
+  const left = Object.fromEntries(Object.entries(current).filter(([k]) => !(k in wanted) || !isOurs(k)));
   if (Object.keys(left).length !== Object.keys(current).length && apply) {
     const { env: _unused, ...rest } = settings;
     replaceFile(file, before, `${JSON.stringify(Object.keys(left).length === 0 ? rest : { ...rest, env: left }, null, 2)}\n`);
     return { file, state: 'disabled' };
   }
-  return { file, state: ours && !apply ? 'enabled' : 'disabled' };
+  return { file, state: apply ? 'disabled' : now };
 }
 
 /** Codex's `config.toml`: state, and the change when `apply` is set. */
-export function codexUsage(action: 'status' | 'enable' | 'disable', apply: boolean, env: NodeJS.ProcessEnv = process.env): UsageConfigReport {
+export function codexUsage(action: 'status' | 'enable' | 'disable', apply: boolean, token = '', env: NodeJS.ProcessEnv = process.env): UsageConfigReport {
   const file = join(codexConfigDir(env), 'config.toml');
   const before = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
   const text = before ?? '';
   const start = text.indexOf(BEGIN);
   const end = start < 0 ? -1 : text.indexOf(END, start);
   const ours = start >= 0 && end > start;
+  const block = codexBlock(token);
+  const now = !ours ? 'disabled' : `${text.slice(start, end + END.length)}\n` === block ? 'enabled' : 'outdated';
   const outside = ours ? text.slice(0, start) + text.slice(end + END.length) : text;
   const foreign = /^\s*\[otel[\].]|^\s*otel\s*[.=]/m.test(outside);
-  if (action === 'status') return { file, state: ours ? 'enabled' : foreign ? 'conflict' : 'disabled', ...(foreign ? { detail: 'already has an [otel] section' } : {}) };
+  if (action === 'status') return { file, state: ours ? now : foreign ? 'conflict' : 'disabled', ...(foreign ? { detail: 'already has an [otel] section' } : {}) };
   if (action === 'enable') {
     if (foreign) return { file, state: 'conflict', detail: 'already has an [otel] section; telemetry goes elsewhere, left unchanged' };
-    if (!ours && apply) replaceFile(file, before, `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n${CODEX_BLOCK}`);
-    return { file, state: ours || apply ? 'enabled' : 'disabled' };
+    if (now !== 'enabled' && apply) replaceFile(file, before, ours ? text.slice(0, start) + block.trimEnd() + text.slice(end + END.length) : `${text}${text === '' || text.endsWith('\n') ? '' : '\n'}\n${block}`);
+    return { file, state: apply ? 'enabled' : now };
   }
   if (ours && apply) {
     const after = (text.slice(0, start).replace(/\n+$/, '\n') + text.slice(end + END.length).replace(/^\r?\n/, '')).replace(/^\n$/, '');
     replaceFile(file, before, after);
     return { file, state: 'disabled' };
   }
-  return { file, state: ours && !apply ? 'enabled' : 'disabled' };
+  return { file, state: apply ? 'disabled' : now };
 }

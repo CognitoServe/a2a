@@ -2108,3 +2108,20 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   given to any hook at a turn's start or end, so A2A does not have them.
 - **Tests:** reporter 744 of 744 (3 new), three agents together 17 of 17. In the full run (four parts at once) the start-up test F2
   missed its 9 s limit by 0.4 s; its whole file (38) then passed alone.
+
+## EXP-4.59 — Flooding the usage receiver, before and after D-083 (2026-12-25)
+- **Method:** isolated reporters with synthetic sessions, 10 MB history limit. After the fix, four connections sent requests of
+  2,000 forged records for 14 s while real Codex hook programs ran one after another. The attacker first lacked, then knew the secret.
+
+  | | Before (0.2.3) | After, without secret | After, secret known |
+  |---|---|---|---|
+  | Codex hook, median / p95 / max | 1.9 s in 4 of 6 | 102 / 125 / 330 ms | 104 / 204 / 287 ms |
+  | Hooks that failed | 5 | 0 of 126 | 0 of 111 |
+  | Forged rows stored | 8,000 | 0 | 28,000 |
+  | Conversations lost | 9 of 10 (20 MB limit, 60,000 rows) | 0 | 0 of 109 |
+
+  Quiet: median 83, p95 98 ms (60 hooks). The before and after runs differ in length and load; the before run sent four requests.
+- **Row size:** about 320 bytes with short fields, 856 with the longest; 1,000 is used.
+- **Discarded:** a first run whose sessions did not exist yet, because the history was still opening.
+- **Not verified:** a real Claude Code or Codex session sending to an address with the secret.
+- **Tests:** reporter 746 of 746 (2 new, others extended).
