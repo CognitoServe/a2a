@@ -1,0 +1,167 @@
+# Checks every change (docs/DEVELOPMENT.md, "Checks"). It publishes nothing, holds no secret and can only read the repository.
+# Actions are pinned to full commits and images to digests; scripts/check-repo.mjs refuses anything else.
+name: checks
+on:
+  push: { branches: [main] }
+  pull_request:
+  schedule: [{ cron: "17 5 * * 1" }] # new vulnerabilities appear in old code: once a week
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GITLEAKS: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+  TRIVY: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+
+jobs:
+  repository:
+    name: Private files, secrets, pins, lint, full disk
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - run: node --test scripts/check-repo.test.mjs
+      - run: node scripts/check-repo.mjs
+      - name: Secrets in the whole history
+        run: docker run --rm --network none -v "$PWD:/repo:ro" "$GITLEAKS" git /repo --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore
+      - run: npm ci --ignore-scripts
+        working-directory: reporter
+      - run: npm run lint
+        working-directory: reporter
+      - run: npm run build
+        working-directory: reporter
+      - name: Personal history on a full disk
+        run: docker run --rm --tmpfs /disk:size=6m -v "$PWD/reporter:/reporter:ro" "$(grep -oEm1 'node:24[^ ]+' Dockerfile)" node /reporter/test/live/disk-full.mjs
+
+  dependencies:
+    name: Known vulnerabilities
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: npm packages, and that they are what npm signed
+        run: |
+          for part in reporter server dashboard desktop; do
+            (cd "$part" && npm ci --ignore-scripts && npm audit --audit-level=high && npm audit signatures)
+          done
+      - name: Lock files, Rust included
+        run: docker run --rm -v "$PWD:/repo:ro" "$TRIVY" fs /repo --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --skip-dirs '**/node_modules'
+      - name: Server image
+        run: |
+          docker build --tag a2a-server:check .
+          docker save a2a-server:check --output "$RUNNER_TEMP/server.tar"
+          docker run --rm -v "$RUNNER_TEMP:/scan:ro" "$TRIVY" image --input /scan/server.tar --scanners vuln,secret --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+      # Other people's images: only they can fix them, so this shows what to renew and blocks nothing.
+      - name: Database and proxy images (for information)
+        run: |
+          for image in $(grep -hoE '(postgres|caddy):[^ ]+@sha256:[0-9a-f]{64}' compose.yaml compose.hosted.yaml | sort -u); do
+            docker run --rm "$TRIVY" image "$image" --scanners vuln --severity HIGH,CRITICAL --ignore-unfixed
+          done
+      - name: Compose files, Dockerfile
+        run: docker run --rm -v "$PWD:/repo:ro" "$TRIVY" config /repo --severity HIGH,CRITICAL --exit-code 1 --skip-dirs '**/node_modules'
+
+  reporter:
+    name: Reporter tests
+    runs-on: windows-2025 # its storage protection is Windows' own
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - run: npm ci --ignore-scripts
+        working-directory: reporter
+      - run: npm run typecheck
+        working-directory: reporter
+      - run: npm test
+        working-directory: reporter
+
+  server:
+    name: Server, isolation and migration tests
+    runs-on: windows-2025 # its delivery tests run the real reporter
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - name: PostgreSQL programs on the PATH
+        shell: pwsh
+        run: |
+          Add-Content -Path $env:GITHUB_PATH -Value $env:PGBIN
+          & (Join-Path $env:PGBIN 'initdb.exe') --version
+      - run: npm ci --ignore-scripts
+        working-directory: reporter
+      - run: npm run build
+        working-directory: reporter
+      - run: npm ci --ignore-scripts
+        working-directory: server
+      - run: npm run typecheck
+        working-directory: server
+      - run: npm test
+        working-directory: server
+
+  dashboard:
+    name: Dashboard tests and build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - run: npm ci
+        working-directory: dashboard
+      - run: npm test
+        working-directory: dashboard
+      - run: npm run build
+        working-directory: dashboard
+
+  deployment:
+    name: Server from its compose file
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - run: bash deploy/check-deployment.sh
+
+  desktop:
+    name: Desktop program and installer
+    runs-on: windows-2025
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with: { node-version: "24" }
+      - run: rustup toolchain install 1.95.0 --profile minimal --component clippy && rustup default 1.95.0
+      - run: npm ci --ignore-scripts
+        working-directory: reporter
+      - run: npm run build
+        working-directory: reporter
+      - run: npm ci
+        working-directory: desktop
+      - run: npm run stage
+        working-directory: desktop
+      - run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: desktop/src-tauri
+      - run: cargo test --locked
+        working-directory: desktop/src-tauri
+      - name: Build, and look for private names in the result
+        run: npm run build
+        working-directory: desktop
+      - name: Install on this empty machine, compare, uninstall
+        shell: pwsh
+        run: ./desktop/scripts/check-installer.ps1 -OnThisMachine
+      # The result is thrown away on purpose: it is unsigned, and an unsigned program is not for handing out (PR-07).

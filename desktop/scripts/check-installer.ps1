@@ -1,0 +1,24 @@
+# Installs the built installer, compares what arrived with what was built, and uninstalls (docs/PACKAGING.md).
+# It replaces an installed A2A, so it is for an empty machine such as the one CI uses, and refuses to run anywhere else.
+param([switch]$OnThisMachine)
+$ErrorActionPreference = 'Stop'
+$tauri = Join-Path $PSScriptRoot '..\src-tauri'
+$app = Join-Path $env:LOCALAPPDATA 'A2A'
+if (-not $OnThisMachine -or -not $env:CI -or (Test-Path $app) -or (Test-Path (Join-Path $env:USERPROFILE '.a2a'))) {
+  throw 'This replaces an installed A2A: run it on an empty machine only.'
+}
+$version = (Get-Content -Raw (Join-Path $tauri 'tauri.conf.json') | ConvertFrom-Json).version
+$setup = Join-Path $tauri "target\release\bundle\nsis\A2A_${version}_x64-setup.exe"
+$run = Start-Process -FilePath $setup -ArgumentList '/S' -Wait -PassThru
+if ($run.ExitCode -ne 0) { throw "the installer ended with $($run.ExitCode)" }
+$built = (Resolve-Path (Join-Path $tauri 'runtime')).Path
+foreach ($file in Get-ChildItem -Recurse -File $built) {
+  $there = Join-Path (Join-Path $app 'runtime') $file.FullName.Substring($built.Length + 1)
+  if ((Get-FileHash $there).Hash -ne (Get-FileHash $file.FullName).Hash) { throw "$there differs from what was built" }
+}
+$status = (& (Join-Path $app 'runtime\node\node.exe') (Join-Path $app 'runtime\reporter\dist\src\a2a.js') status) -join "`n"
+if ($status -notmatch 'Reporter') { throw "the installed program does not answer: $status" }
+$run = Start-Process -FilePath (Join-Path $app 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
+for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $app 'A2A.exe')); $i++) { Start-Sleep -Milliseconds 500 }
+if (Test-Path (Join-Path $app 'A2A.exe')) { throw 'uninstalling left the program behind' }
+Write-Output "installed, compared and uninstalled $version"

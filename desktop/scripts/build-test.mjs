@@ -6,8 +6,10 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { withoutLocalPaths } from './build-release.mjs';
+
 const desktop = join(dirname(fileURLToPath(import.meta.url)), '..');
-const env = { ...process.env, CARGO_TARGET_DIR: join(desktop, 'src-tauri', 'target-test'), CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', CARGO_PROFILE_RELEASE_OPT_LEVEL: '0' };
+const env = { ...withoutLocalPaths(process.env), CARGO_TARGET_DIR: join(desktop, 'src-tauri', 'target-test'), CARGO_PROFILE_RELEASE_LTO: 'off', CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16', CARGO_PROFILE_RELEASE_OPT_LEVEL: '0' };
 const version = process.argv.find((a) => a.startsWith('--version='))?.slice(10);
 const config = join(desktop, 'src-tauri', 'target-test', 'test.conf.json');
 mkdirSync(dirname(config), { recursive: true });

@@ -38,7 +38,6 @@ writeFileSync(join(out, 'node', 'NOTICE.txt'), `Node.js ${pin.version} (https://
 const manifest = {
   node: { version: pin.version, signer: signature.split('|')[1], bytes: statSync(join(out, 'node', 'node.exe')).size, sha256: sha(join(out, 'node', 'node.exe')) },
   reporter: { version: pkg.version, a2a_js_sha256: sha(join(out, 'reporter', 'dist', 'src', 'a2a.js')) },
-  staged_at: new Date().toISOString(),
 };
 writeFileSync(join(out, 'RUNTIME.json'), `${JSON.stringify(manifest, null, 2)}\n`);
 console.log(`staged Node.js ${pin.version} (${manifest.node.signer}) and reporter ${pkg.version} into src-tauri/runtime`);

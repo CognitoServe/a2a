@@ -26,3 +26,16 @@ docs/testing/individual-v1/*.zip
 # Mail and sign-in secrets of a deployment (docs/HOSTING.md)
 deploy/secrets/*
 !deploy/secrets/README.md
+
+# Security findings, evidence and backups stay on this computer (this repository is public; scripts/check-repo.mjs)
+docs/security/pre-release-audit/
+docs/security/remediation/
+*.dump
+*.dump.cms
+*.sealed
+*.dpapi
+*.db
+*.pem
+*.key
+*.pfx
+*.p12

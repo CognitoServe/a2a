@@ -1,0 +1,5 @@
+# Synthetic values in tests, looked at one by one on 2026-12-25; anything new is reported (docs/DEVELOPMENT.md, Checks).
+c33ffc5bf65b97d1c8460fe6fedd9cfb0bd434a6:dashboard/src/account/TeamSpace.test.tsx:generic-api-key:56
+f6b0010d19551828624b59ff8f06d8c5678fe933:reporter/test/antigravity.test.ts:generic-api-key:37
+cf2c9db9fb223eadffb4e36564424fb22107dbe9:docs/testing/phase-2/evidence/e2e.mjs:generic-api-key:111
+a3a6dd61f2b1582c45d270d23bf5bf51154e1421:reporter/test/event-queue.test.ts:generic-api-key:699

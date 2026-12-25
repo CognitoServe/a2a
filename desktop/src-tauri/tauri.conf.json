@@ -44,6 +44,7 @@
       "runtime/": "runtime/"
     },
     "windows": {
+      "signCommand": "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File ../scripts/sign.ps1 %1",
       "nsis": {
         "installMode": "currentUser",
         "installerHooks": "installer-hooks.nsh",
