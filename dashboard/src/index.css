@@ -195,6 +195,17 @@ summary {
   }
 }
 
+/* Windows high contrast replaces every background and border colour: mark the current page by its border. */
+@media (forced-colors: active) {
+  nav button {
+    border-color: Canvas;
+  }
+  [aria-current='page'] {
+    border-color: Highlight;
+    outline: 1px solid Highlight;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

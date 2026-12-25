@@ -872,7 +872,7 @@ Proposed technology choices are never recorded as Accepted.
 - **Status:** Implemented (EXP-4.61). Not yet installed on the owner's computer.
 
 ## D-084 — Remediation of the pre-release audit (2026-12-25)
-- **Context:** the audit of 2026-12-25 left 24 findings, PR-01 to PR-24, one of them critical and two high.
+- **Context:** the audit of 2026-12-25 left 24 findings, PR-01 to PR-24: one high (resolved the same day), six medium, nine low, eight informational.
 - **Decisions that change behaviour:**
   1. **Nobody connects a device for someone else.** An enrollment code is always for the person who asks. Before, a workspace
      administrator could get one for a member and send activity in that member's name.

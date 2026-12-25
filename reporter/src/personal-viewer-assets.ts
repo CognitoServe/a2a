@@ -191,6 +191,7 @@ ol.replay{min-height:230px}ol.replay .now{color:var(--ink);font-weight:600}ol.re
 @media (max-width:1180px){.notice #arrivals{display:none}.twocol{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:900px){.row .st{width:auto}button.row{flex-wrap:wrap;gap:6px 12px}.searchbox i,.searchbox kbd{display:none}body{height:auto;min-height:100vh}main{grid-template-columns:minmax(0,1fr)}aside{border-right:0;border-bottom:1px solid var(--line);max-height:46vh}#detail{padding:20px 16px 32px}.right{margin-left:0}nav{flex-wrap:wrap}nav button{padding:0 10px}table.wide{min-width:620px}.task dl{grid-template-columns:minmax(0,1fr)}.task dd{border-top:0;padding-top:0}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (forced-colors:active){.meter,.meter span,.splitbar span,.legend span::before,.st::before,.rec::before,#arrivals .ok::before{forced-color-adjust:none}.tabs button:not(.on){border-bottom-color:Canvas}nav button.on,.tabs button.on{border-color:Highlight}}
 `;
 
 const CHEVRON = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="#9aa0ac" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>`;
