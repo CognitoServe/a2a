@@ -101,9 +101,11 @@ export function bars(rows, keyName, labelOf) {
   axis(svg, rows, labelOf, w, h);
   return svg;
 }
-export function table(headers, rows) {
-  const t = el('table', 'utable'); const head = el('tr'); for (const h of headers) head.append(el('th', null, h)); t.append(head);
-  for (const r of rows) { const tr = el('tr'); for (const c of r.cells) { const td = el('td'); if (typeof c === 'string') td.textContent = c; else td.append(c); tr.append(td); } if (r.onclick) { tr.className = 'click'; tr.onclick = r.onclick; } t.append(tr); }
+export function table(headers, rows, extra = '') {
+  const t = el('table', 'utable ' + extra); const head = el('tr'); for (const h of headers) head.append(el('th', null, h)); t.append(head);
+  for (const r of rows) { const tr = el('tr'); for (const c of r.cells) { const td = el('td'); // In a row that opens something, the first cell is a button, so the keyboard reaches it; its click is the row's.
+    const into = r.onclick && !tr.childElementCount ? el('button', 'cell') : td; if (into !== td) { into.type = 'button'; td.append(into); }
+    into.append(c); tr.append(td); } if (r.onclick) { tr.className = 'click'; tr.onclick = r.onclick; } t.append(tr); }
   return t;
 }
 export const sumCells = (s) => [fmt(s.total), fmt(s.input), fmt(s.cache_read), fmt(s.cache_write), fmt(s.output), String(s.requests)];

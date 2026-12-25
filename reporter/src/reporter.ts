@@ -264,6 +264,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     const notifier = createNotifier({
       settings: () => readNotifySettings(root),
       linkFor: (sessionRef) => (personal.isOpen() && sessionRef !== null ? `http://127.0.0.1:${VIEWER_PORT}/#session=${sessionRef}` : personal.isOpen() ? `http://127.0.0.1:${VIEWER_PORT}/` : undefined),
+      forward: (note) => personal.notify(note),
       history: {
         read: () => {
           try {

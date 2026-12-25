@@ -37,7 +37,7 @@ editable names and project labels; search over names, prompts, replies, projects
 failures, per day, per project, per session; thresholds stated); Usage (tokens, cache, cost where the agent reports
 it); Notifications settings and history; export; deletion.
 
-### Workspace pages (D-075 to D-079)
+### Workspace pages (D-075 to D-081)
 
 - **Today**: what needs you, what works, what finished, and your calendar. *Pick up again* gives the agent's own resume command.
 - **Projects**: each project across agents, with branches, a timeline, potential overlaps and reports. Give folders their names here.
@@ -45,13 +45,19 @@ it); Notifications settings and history; export; deletion.
 - **Library**: what you chose to keep, with categories, tags, search, export and import.
 - **Usage**: tokens, plus *Compare*, *Budgets* and *Recurring failures*. *Replay* is in each conversation.
 - **Ctrl K** searches all of it. The bell keeps what A2A told you.
+- **Slack, Discord, webhooks** (under the bell): off until you add a destination. Sends the notifications you choose, and a report
+  when you press *Send* in it. Other services can check `X-A2A-Signature`: `sha256=` and the HMAC-SHA256, with your key, of the
+  `X-A2A-Timestamp` value, a dot and the body.
 
 ## Privacy
 
-- Stored only in `~/.a2a/personal/history.db`, encrypted (AES-256-GCM) with a key protected by Windows for your user.
+- Stored only in `~/.a2a/personal/history.db`. Conversation texts, titles, the library, tokens and addresses are encrypted
+  (AES-256-GCM) with a key protected by Windows for your user. Not encrypted, but in a folder only your user may open: times,
+  tool categories, model names, token counts, and project, branch and repository names.
 - Versions up to 0.2.1 encrypted the texts with a fixed key by mistake (D-074). The first start of a newer version repairs
   the history. Delete older copies of `history.db`: they can be read by anyone who has them.
-- Never sent to the A2A server, your team or any other service. No AI summarisation: summaries are rules over what
+- Conversations are never sent to the A2A server, your team or any other service. What you add under the bell gets only
+  notification lines and the reports you send. GitHub is asked only for repositories you choose. No AI summarisation: summaries are rules over what
   was recorded.
 - Not recorded: hidden reasoning, intermediate agent messages, tool inputs and outputs, files, transcripts.
   Conversations from before recording was turned on cannot be recovered (A2A does not read transcript files).

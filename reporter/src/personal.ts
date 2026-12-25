@@ -14,6 +14,7 @@ import { loadOrCreatePersonalKey, type KeyProtector } from './personal-key.js';
 import { HISTORY_FILE_NAME, isRecording, PERSONAL_DIRECTORY_NAME, PERSONAL_KEY_FILE_NAME, readPersonalSettings, serializeSettings, SETTINGS_FILE_NAME, VIEWER_FILE_NAME } from './personal-settings.js';
 import type { PersonalStore } from './personal-store.js';
 import type { Viewer } from './personal-viewer.js';
+import { createWebhooks, type Note, type Post } from './webhooks.js';
 
 const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 
@@ -55,6 +56,8 @@ export interface PersonalController {
   event(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; branch?: string; model?: string }): void;
   /** Budgets that became near or were reached since the last call (D-079). */
   budgetAlerts(): readonly { readonly id: string; readonly title: string; readonly body: string }[];
+  /** A notification that was shown, for the person's own destinations (D-081). Only while the history is open. */
+  notify(note: Note): void;
   /** Deletes every conversation (store open) or the history and its key (store closed). */
   deleteAll(): boolean;
   close(): Promise<void>;
@@ -75,6 +78,8 @@ export interface PersonalOptions {
   readonly notifications?: import('./personal-viewer.js').NotificationAccess;
   /** What else the viewer may read or change: folder labels (D-040) and the person's connections. */
   readonly access?: import('./workspace.js').ViewerAccess;
+  /** Replaces outgoing requests in tests. */
+  readonly post?: Post;
   /** The usage receiver's port (D-061); `USAGE_PORT` by default, 0 for any free port, null for none. */
   readonly usagePort?: number | null;
   /** The opaque session reference for a provider session ID, with the same key the hooks use. */
@@ -90,6 +95,8 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
   let purgeTimer: NodeJS.Timeout | undefined;
   let problem: PersonalStatus['problem'];
   let pending: Promise<PersonalStatus> | undefined;
+  // Addresses are in the encrypted store, so nothing can be sent while it is closed.
+  const webhooks = createWebhooks({ store: () => store, ...(options.post === undefined ? {} : { post: options.post }) });
 
   const shut = async () => {
     clearInterval(purgeTimer);
@@ -162,7 +169,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       },
       options.viewerPort,
       options.notifications,
-      options.access,
+      { ...options.access, webhooks },
     );
     if (viewer === undefined || !options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link: viewer.link })}\n`)) {
       await shut();
@@ -227,6 +234,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         // Metadata for the timeline only; never affects the event.
       }
     },
+    notify: (note) => webhooks.notify(note),
     budgetAlerts() {
       try {
         return store === undefined || insights === undefined ? [] : insights.budgetAlerts(store);
@@ -248,6 +256,9 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         return false;
       }
     },
-    close: shut,
+    close() {
+      webhooks.close();
+      return shut();
+    },
   };
 }

@@ -3,6 +3,7 @@
 import { api, button, el, json, NAME, page, table, view, when } from './dom.js';
 import { mark, openAt } from './conversations.js';
 import { setUnread } from './today.js';
+import { destinations } from './webhooks.js';
 
 const KIND_LABEL: Record<string, string> = { approval: 'Waiting for approval (observed)', finished: 'Finished its turn, waiting for you (observed)', failure: 'Turn failed, or 3 tool failures in a row (observed)', stalled: 'No activity for a while (inferred)', server_lost: 'Cannot reach the A2A server (inferred after 3 failed tries)', server_back: 'Server reachable again (observed)', budget: 'A budget of yours is near or reached (observed)' };
 const KIND_SHORT: Record<string, string> = { approval: 'Approval', finished: 'Finished', failure: 'Failure', stalled: 'No activity', server_lost: 'Server', server_back: 'Server', budget: 'Budget' };
@@ -21,7 +22,7 @@ export async function notificationsView() {
     body.replaceChildren(rows.length ? table(['When', 'About', 'Notification', 'Basis', 'Windows'], rows.map((e) => {
       const title = el('span', null, e.title); if (e.at > data.seen) title.prepend(el('span', 'new', 'New'));
       return { cells: [when(e.at), KIND_SHORT[e.kind] || e.kind, title, e.basis, OUTCOME[e.outcome] || e.outcome], onclick: e.session_ref ? () => openAt(e.session_ref) : undefined };
-    })) : el('p', 'muted', s.enabled ? 'No notifications yet.' : 'Notifications are off, so nothing is collected here. Turn them on below.'));
+    }), 'wide') : el('p', 'muted', s.enabled ? 'No notifications yet.' : 'Notifications are off, so nothing is collected here. Turn them on below.'));
   };
   const filter = el('select'); filter.setAttribute('aria-label', 'Show');
   for (const [value, label] of [['', 'All notifications'], ...[...new Set(entries.map((e) => KIND_SHORT[e.kind] || e.kind))].map((k) => [k, k])]) { const o = el('option', null, label); o.value = value; filter.append(o); }
@@ -47,5 +48,6 @@ export async function notificationsView() {
     const value = { enabled: onC.checked, kinds: checked(kinds), providers: checked(provs), cooldown_minutes: Number(cd.value), stall_minutes: Number(st.value), quiet: qf.value && qt.value ? { from: qf.value, to: qt.value } : null };
     note.textContent = await api('/api/notifications', json('PUT', value)).then(() => 'Saved. The reporter uses it at once.', () => 'Not saved: check the numbers (cooldown 0–1440, no activity 2–1440).');
   });
+  panel('Slack, Discord and other services', el('p', 'muted small', 'Sends the notifications you choose elsewhere, for example to your phone. Agents, timing and quiet hours are those below.'), await destinations(s.enabled));
   panel('Settings', onL, el('h2', null, 'What to notify'), kb, el('h2', null, 'Agents'), pb, el('h2', null, 'Timing'), cdL, stL, ql, save, note);
 }

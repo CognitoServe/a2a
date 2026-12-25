@@ -10,6 +10,7 @@ import type { NotificationAccess } from './personal-viewer.js';
 import { GITHUB_KINDS } from './personal-github.js';
 import type { PersonalStore } from './personal-store.js';
 import type { SessionSummary } from './personal-summary.js';
+import type { Webhooks } from './webhooks.js';
 import { project, projects, recovery, report, reportMarkdown, today } from './personal-report.js';
 
 export interface Answer {
@@ -40,6 +41,8 @@ export interface ViewerAccess {
   readonly labels?: LabelAccess;
   /** Replaces the requests to GitHub in tests. */
   readonly github?: GithubGet;
+  /** The person's destinations for notifications and reports (D-081). */
+  readonly webhooks?: Webhooks;
 }
 
 export interface WorkspaceContext extends ViewerAccess {
@@ -68,7 +71,7 @@ const unread = ({ history, notifications }: WorkspaceContext) => {
 
 /** Answers a workspace route; undefined when the path is not one. */
 export function answerWorkspace(context: WorkspaceContext, { method, path, params, body }: WorkspaceRequest): Answer | Promise<Answer> | undefined {
-  const { history, summaryOf, labels, github: get = githubGet } = context;
+  const { history, summaryOf, labels, github: get = githubGet, webhooks } = context;
   const parts = path.split('/').slice(2);
   switch (`${method} ${parts[0]}`) {
     case 'GET today':
@@ -194,6 +197,31 @@ export function answerWorkspace(context: WorkspaceContext, { method, path, param
       if (kind === undefined || !REF.test(String(v['session_ref'])) || typeof v['repo'] !== 'string' || typeof v['ref'] !== 'string' || v['ref'].length > 64 || v['repo'].length > 150) return bad('invalid_body');
       return history.github.setLink({ session_ref: String(v['session_ref']), repo: v['repo'], kind, ref: v['ref'] }, verdict) ? ok({}) : NOT_FOUND;
     }
+    case 'GET webhooks':
+      return webhooks === undefined ? NOT_FOUND : ok({ channels: webhooks.list() });
+    case 'POST webhooks': {
+      if (webhooks === undefined) return NOT_FOUND;
+      if (parts[1] === undefined) {
+        const added = webhooks.add(body);
+        return typeof added === 'string' ? bad('invalid_destination', added) : ok(added);
+      }
+      const answer = (outcome: string | undefined): Answer => (outcome === undefined ? NOT_FOUND : ok({ outcome }));
+      if (parts[2] === 'test') return webhooks.test(parts[1]).then(answer);
+      const v = (body ?? {}) as { period?: unknown; date?: unknown; project?: unknown; agreed?: unknown };
+      if (parts[2] !== 'report') return NOT_FOUND;
+      if (v.agreed !== true) return bad('not_agreed', 'Read the report and confirm first.');
+      if ((v.period !== 'day' && v.period !== 'week') || typeof v.date !== 'string' || !DAY.test(v.date) || Number.isNaN(Date.parse(v.date))) return bad('invalid_period');
+      // Made here and always without session names and the agents' words, whatever the page asks for.
+      const text = reportMarkdown(report(history, summaryOf, { period: v.period, date: v.date, words: false, ...(typeof v.project === 'string' && v.project !== '' ? { project: v.project } : {}) }));
+      return webhooks.report(parts[1], text.split('\n', 1)[0]?.replace(/^# /, '') ?? 'Report', text).then(answer);
+    }
+    case 'PATCH webhooks': {
+      if (webhooks === undefined) return NOT_FOUND;
+      const problem = webhooks.change(parts[1] ?? '', body);
+      return problem === undefined ? ok({ channels: webhooks.list() }) : bad('invalid_destination', problem);
+    }
+    case 'DELETE webhooks':
+      return webhooks?.remove(parts[1] ?? '') === true ? ok({}) : NOT_FOUND;
     default:
       return undefined;
   }

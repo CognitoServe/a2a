@@ -739,6 +739,22 @@ Proposed technology choices are never recorded as Accepted.
 - **Alternatives:** Render and Fly.io need changes to how the server recognises its proxy, and cost more with a database.
 - **Status:** Configuration tested locally. Nothing ordered or deployed; the owner decides.
 
+## D-081 — Slack, Discord and other webhooks, sent from the person's computer (2026-12-24)
+- **Context:** people want A2A's notifications elsewhere, and reports in a channel.
+- **Decision:** the reporter sends them. The A2A server takes no part and holds no address, so a team server cannot be used to reach
+  other systems. Off until the person adds a destination and confirms; at most ten.
+- **What is sent:** A2A's own notification lines, a test, or one report the person read and sent by hand. Never conversation text
+  or session names; project names in notifications only if allowed for that destination. Quiet hours and agent choices apply.
+- **Addresses are credentials:** in the encrypted vault, never returned, logged or put in an error text. No personal history, no sending.
+- **Destinations:** HTTPS with a valid certificate, no redirects. Slack and Discord only at their documented addresses. For others,
+  number addresses and local names are refused, and the looked-up address is checked in the connection itself, so a DNS answer
+  that changes later does not reach a private network. Local receivers are therefore not possible.
+- **Retries:** four tries in about three minutes for no answer, 429 (`Retry-After` respected up to five minutes) and 5xx; none for other
+  refusals. 404 and 410 pause the destination. The queue is short and in memory: an old notification has no value.
+- **Forgery:** other services get a timestamp and an HMAC-SHA256 signature; the key is shown once.
+- **Refused:** automatic reports, server-side webhooks, incoming webhooks and commands from Slack or Discord (that would be control).
+- **Status:** Implemented. Tested with a local HTTPS server and replaced requests; not with real Slack or Discord accounts.
+
 ## D-080 — The shared part of a workspace (2026-12-24)
 - **Context:** a team wants activity, handoffs, summaries, standups and usage in one place. Until now the server held no
   text that a person wrote, and conversations must stay on each computer.

@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PROVIDER_NAME, PROVIDERS, type Provider } from './event.js';
+import type { Note } from './webhooks.js';
 
 export const NOTIFY_FILE = 'notifications.json';
 export const NOTIFY_HISTORY_FILE = 'notifications-history.json';
@@ -161,6 +162,8 @@ export interface NotifierOptions {
   /** Where a click leads for a session (the personal viewer when it runs), else undefined. */
   readonly linkFor?: (sessionRef: string | null) => string | undefined;
   readonly history?: { read(): HistoryEntry[]; write(entries: readonly HistoryEntry[]): void };
+  /** Also gets each notification that is shown, for the person's own destinations (D-081). Never waited for. */
+  readonly forward?: (note: Note) => void;
   readonly now?: () => Date;
 }
 
@@ -199,7 +202,7 @@ export function createNotifier(options: NotifierOptions): Notifier {
     }
   };
 
-  const fire = (kind: Kind, provider: Provider | null, sessionRef: string | null, title: string, body: string, about = sessionRef ?? '') => {
+  const fire = (kind: Kind, provider: Provider | null, sessionRef: string | null, project: string | undefined, what: string, body: string, about = sessionRef ?? '') => {
     const s = options.settings();
     if (!s.enabled || !s.kinds[kind] || (provider !== null && !s.providers[provider])) return;
     const key = `${kind}|${about}`;
@@ -207,8 +210,10 @@ export function createNotifier(options: NotifierOptions): Notifier {
     if (t - (last.get(key) ?? -Infinity) < s.cooldown_minutes * 60_000) return;
     last.set(key, t);
     if (last.size > 2000) last.delete(last.keys().next().value as string);
+    const title = provider === null ? what : `${PROVIDER_NAME[provider]}${project === undefined ? '' : ` · ${project}`}: ${what}`;
     const base = { at: now().toISOString(), kind, basis: BASIS[kind], provider, session_ref: sessionRef, title, body };
     if (inQuietHours(s.quiet, now())) return record({ ...base, outcome: 'quiet_hours' });
+    options.forward?.({ at: base.at, kind, basis: base.basis, provider, agent: provider === null ? null : PROVIDER_NAME[provider], project: project ?? null, what, body });
     // One toast at a time, at most a few waiting: a burst never piles up processes.
     if (pending >= 3) return record({ ...base, outcome: 'failed' });
     pending += 1;
@@ -219,12 +224,9 @@ export function createNotifier(options: NotifierOptions): Notifier {
     });
   };
 
-  const where = (provider: Provider, project: string | undefined) => `${PROVIDER_NAME[provider]}${project === undefined ? '' : ` · ${project}`}`;
-
   return {
     event({ provider, sessionRef, type, project }) {
       try {
-        const label = where(provider, project);
         if (type === 'tool_use_start' || type === 'permission_request' || type === 'prompt_submit' || type === 'tool_use_end' || type === 'tool_use_failure') {
           busy.set(sessionRef, { provider, at: now().getTime(), project, notified: false });
           if (busy.size > 500) busy.delete(busy.keys().next().value as string);
@@ -232,13 +234,13 @@ export function createNotifier(options: NotifierOptions): Notifier {
         if (type === 'agent_stop' || type === 'session_end' || type === 'agent_turn_failure' || type === 'agent_exit') busy.delete(sessionRef);
         // "In a row" counts tool outcomes: the start (and permission request) before each failure does not end the run (BUG-05).
         if (type !== 'tool_use_failure' && type !== 'tool_use_start' && type !== 'permission_request') repeatedFailures.delete(sessionRef);
-        if (type === 'permission_request') fire('approval', provider, sessionRef, `${label}: waiting for your approval`, 'The agent asked for permission. Answer it in the agent.');
-        else if (type === 'agent_stop') fire('finished', provider, sessionRef, `${label}: finished its turn`, 'It is waiting for your next instruction.');
-        else if (type === 'agent_turn_failure') fire('failure', provider, sessionRef, `${label}: turn failed`, 'The agent reported that its turn failed.');
+        if (type === 'permission_request') fire('approval', provider, sessionRef, project, 'waiting for your approval', 'The agent asked for permission. Answer it in the agent.');
+        else if (type === 'agent_stop') fire('finished', provider, sessionRef, project, 'finished its turn', 'It is waiting for your next instruction.');
+        else if (type === 'agent_turn_failure') fire('failure', provider, sessionRef, project, 'turn failed', 'The agent reported that its turn failed.');
         else if (type === 'tool_use_failure') {
           const n = (repeatedFailures.get(sessionRef) ?? 0) + 1;
           repeatedFailures.set(sessionRef, n);
-          if (n === 3) fire('failure', provider, sessionRef, `${label}: repeated tool failures`, '3 tool failures in a row were observed.');
+          if (n === 3) fire('failure', provider, sessionRef, project, 'repeated tool failures', '3 tool failures in a row were observed.');
         }
       } catch {
         // Never affects the event.
@@ -248,20 +250,20 @@ export function createNotifier(options: NotifierOptions): Notifier {
       if (!configured) return;
       if (!serverLost && failures >= 3) {
         serverLost = true;
-        fire('server_lost', null, null, 'A2A: cannot reach the server', 'Events are kept on this computer and sent when the server is back.');
+        fire('server_lost', null, null, undefined, 'A2A: cannot reach the server', 'Events are kept on this computer and sent when the server is back.');
       } else if (serverLost && failures === 0) {
         serverLost = false;
-        fire('server_back', null, null, 'A2A: server reachable again', 'Queued events are being delivered.');
+        fire('server_back', null, null, undefined, 'A2A: server reachable again', 'Queued events are being delivered.');
       }
     },
-    budget: ({ id, title, body }) => fire('budget', null, null, title, body, id),
+    budget: ({ id, title, body }) => fire('budget', null, null, undefined, title, body, id),
     tick() {
       const s = options.settings();
       const t = now().getTime();
       for (const [ref, b] of busy) {
         if (!b.notified && t - b.at >= s.stall_minutes * 60_000) {
           b.notified = true;
-          fire('stalled', b.provider, ref, `${where(b.provider, b.project)}: no activity for ${s.stall_minutes} min`, 'No event observed and no turn end. It may be running a long command or waiting in the agent; A2A cannot tell.');
+          fire('stalled', b.provider, ref, b.project, `no activity for ${s.stall_minutes} min`, 'No event observed and no turn end. It may be running a long command or waiting in the agent; A2A cannot tell.');
         }
       }
     },

@@ -15,6 +15,7 @@ import { saveBudgets } from '../../src/personal-insights.js';
 import type { FolderLabel } from '../../src/labels.js';
 import { DEFAULT_SETTINGS, parseNotifySettings, type NotifySettings } from '../../src/notify.js';
 import { openPersonalStore } from '../../src/personal-store.js';
+import { createWebhooks } from '../../src/webhooks.js';
 import { startViewer } from '../../src/personal-viewer.js';
 
 const [port = '8896', mode = 'data', keep] = process.argv.slice(2);
@@ -126,6 +127,14 @@ const github: GithubGet = async (path) => {
   if (path.includes('/actions')) return { status: 200, body: { workflow_runs: [{ id: 9, name: 'Tests', status: 'in_progress', conclusion: null, head_branch: 'fix/basket-rounding', html_url: url('actions/runs/9'), actor: { login: 'sam' }, ...times(3) }, { id: 8, name: 'Tests', status: 'completed', conclusion: 'failure', head_branch: 'feature/archive', html_url: url('actions/runs/8'), actor: { login: 'sam' }, ...times(2950) }] } };
   return { status: 200, body: path.startsWith('/user/repos') ? [{ full_name: 'example/web-shop' }] : { login: 'sam' } };
 };
+/** Invented destinations; nothing is sent. */
+const webhooks = createWebhooks({ store: () => store, post: async (url) => ({ status: url.includes('discord') ? 404 : 200 }) });
+for (const c of [
+  { service: 'slack', name: 'My alerts', url: 'https://hooks.slack.com/services/T0/B0/invented', kinds: ['approval', 'failure'], project_names: true, agreed: true },
+  { service: 'discord', name: 'Hobby channel', url: 'https://discord.com/api/webhooks/1/invented', kinds: ['finished'], agreed: true },
+  { service: 'other', name: 'Home automation', url: 'https://hooks.example.com/a2a', kinds: [], agreed: true },
+]) if (process.argv[3] !== 'empty' && !webhooks.list().some((w) => w.name === c.name)) webhooks.add(c);
+for (const c of webhooks.list().slice(0, 2)) await webhooks.test(c.id);
 let folders: FolderLabel[] = [{ folder: 'C:\\code\\shop', repository: 'Web shop', branch: true }, { folder: 'C:\\code\\handbook', repository: 'Handbook', branch: false }];
 let settings: NotifySettings = DEFAULT_SETTINGS;
 const viewer = await startViewer(
@@ -135,7 +144,7 @@ const viewer = await startViewer(
   () => true,
   Number(port),
   { read: () => settings, save: (value) => { const next = parseNotifySettings(value); if (next === undefined) return false; settings = next; return true; }, history: () => history },
-  { labels: { list: () => folders, change: (folder, to) => { folders = [...folders.filter((f) => f.folder !== folder), ...(to === null ? [] : [{ folder, ...to }])]; }, shared: () => true }, github },
+  { labels: { list: () => folders, change: (folder, to) => { folders = [...folders.filter((f) => f.folder !== folder), ...(to === null ? [] : [{ folder, ...to }])]; }, shared: () => true }, github, webhooks },
 );
 if (viewer === undefined) throw new Error('viewer');
 process.stdout.write(`${viewer.link}\n`);
