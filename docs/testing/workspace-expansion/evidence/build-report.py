@@ -34,14 +34,14 @@ def items(*texts):
 
 
 P = []
-P.append(f'''<section class="first"><p class="kicker">Development report · 25 December 2026, second edition</p><h1>A2A 0.2.2: the workspace expansion</h1>
-<p class="lead">All ten blocks are built, and 0.2.2 is running on your server and in your installed app. Antigravity has
-now been tested with live conversations, which exposed a bug that is fixed in the code but not yet in your installed app. Two connections
+P.append(f'''<section class="first"><p class="kicker">Development report · 25 December 2026, third edition</p><h1>A2A 0.2.2: the workspace expansion</h1>
+<p class="lead">All ten blocks are built and running on your server and in your installed app, which is now 0.2.3. Antigravity has
+now been tested with live conversations, which exposed a bug. Version 0.2.3 of the app fixes it. Two connections
 have never been tried with a real account: a private GitHub repository, and a real Slack or Discord channel. Most new
 features are also not switched on for you yet, so your own pages look emptier than the screenshots here. The three areas you named come first below.</p>
 <h2>Status by block</h2>''')
 P.append(table(['Block', 'Status', 'What is still open'], [
-    ['1. Antigravity', '<span class="tag done">Done</span>', 'Your installed app needs an update for the fix of WE-08. Replies, tokens, failed commands, permission requests and session end are not given by Antigravity'],
+    ['1. Antigravity', '<span class="tag done">Done</span>', 'The IDE and the command line version were not tried. Replies, tokens, failed commands, permission requests and session end are not given by Antigravity'],
     ['2. Daily workspace', '<span class="tag done">Done</span>', 'The tray menu was tested as text and data, not looked at on screen'],
     ['3. Project intelligence', '<span class="tag done">Done</span>', 'None'],
     ['4. GitHub', '<span class="tag live">Done, not tried live</span>', 'Public repositories were read for real; a private one with a real token was not'],
@@ -55,11 +55,11 @@ P.append(table(['Block', 'Status', 'What is still open'], [
 P.append('''<p class="key"><span class="tag done">Done</span> built and tested. <span class="tag live">Done, not tried live</span> built and tested with
 documented or invented data, but never against the real service. <span class="tag no">Not possible</span> the agent does not provide it.</p></section>''')
 
-P.append('<section><h2>What is switched on in your installation</h2><p>Checked in your installed 0.2.2 on 25 December. Every new page answers. This is what each one has to work with today:</p>')
+P.append('<section><h2>What is switched on in your installation</h2><p>Checked in your installed app on 25 December. Every new page answers. This is what each one has to work with today:</p>')
 P.append(table(['Feature', 'Now', 'To use it'], [
     ['Today, recovery, search, calendar, failures, replay', '<span class="tag done">Active</span>', 'Nothing. They use the history you already record'],
     ['Claude Code and Codex', '<span class="tag done">Connected</span>', 'Nothing'],
-    ['Antigravity', '<span class="tag done">Connected</span>', 'Connected on 25 December with your approval. Until the update, a message you send while Antigravity is still working is recorded with the text of the message before it, or not at all'],
+    ['Antigravity', '<span class="tag done">Connected</span>', 'Nothing. Connected on 25 December with your approval'],
     ['Projects, overlaps, project reports', '<span class="tag off">Empty</span>', 'Personal history, <i>Projects</i>, <i>Add a folder</i>. No folder has a name yet, so there is nothing to group'],
     ['GitHub', '<span class="tag off">Not set up</span>', '<i>Projects</i>, <i>GitHub</i>: add a repository as owner/name. A token is needed for private ones only'],
     ['Tokens, cost, token budgets, trends', '<span class="tag off">No data</span>', 'Usage export is off in Claude Code and Codex. Turning it on changes their settings (<code>a2a.js usage enable</code> shows the change first), so it waits for your decision'],
@@ -95,7 +95,7 @@ P.append('<h3>Evidence</h3>' + items(
     'In the integration run, an Antigravity session delivered 5 of 5 events alone. Six sessions of all three agents at once delivered 45 of 45.',
     '<b>Live:</b> five real conversations in the Antigravity app. Session start, prompts, tools, turn ends and the model arrived. For the first two, all 16 events reached the server, and none of the conversation text or the model name did.',
     '<b>Found live:</b> a message sent while Antigravity was working was recorded with the text of the message before it, or not at all (WE-08). Antigravity gives the hook the old text when such a turn starts and the right one when it ends. A2A now uses both.',
-    '<b>Fix checked live:</b> the fixed version ran beside your installed one on the same four messages. The fixed one kept all four; the installed one lost one and recorded another wrongly.',
+    '<b>Fix checked live:</b> the fixed version ran beside 0.2.2 on the same four messages. The fixed one kept all four; 0.2.2 lost one and recorded another wrongly. The same code is now installed.',
     '<b>Not tried:</b> the Antigravity IDE and the command line version.'))
 P.append(fig('app-agents', 'The consent step in the desktop app, including what Antigravity does not provide. The agent tick boxes appear above this list when agents are found.') + '</section>')
 
@@ -201,7 +201,7 @@ P.append(table(['What was run', 'Result', 'When'], [
     ['Three agents together, offline and recovery', '17 of 17', 'repeated for this report'],
     ['Real Claude Code and Codex sessions at once', '8 of 8', '25 Dec'], ['Desktop app and two people in separate browsers', '51 of 51', '25 Dec'],
     ['Installer: upgrade, uninstall, reinstall', '20 of 20', '25 Dec, before the last style change'], ['Data written by 0.2.1, opened by the new version', '9 of 9', '25 Dec'],
-    ['With the Antigravity fix: reporter, all automated tests', '744 of 744 (**)', '25 Dec, second edition'], ['With the Antigravity fix: three agents together', '17 of 17', '25 Dec, second edition'],
+    ['With the Antigravity fix: reporter, all automated tests', '744 of 744 (**)', '25 Dec, second edition'], ['With the Antigravity fix: three agents together', '17 of 17', '25 Dec, second edition'], ['Installer: upgrade from 0.2.2 to 0.2.3', '20 of 20', '25 Dec, third edition'],
     ['Known vulnerabilities in dependencies', '0', '25 Dec'],
 ]))
 P.append('<p class="small">(*) In the first run nine server tests were cancelled by a fault in the tests themselves (WE-07). That part was fixed and run again in full: 110 of 110.</p>')
@@ -214,7 +214,7 @@ P.append(table(['ID', 'Severity', 'What was wrong', 'State'], [
     ['WE-03', 'Medium', 'The viewer claimed that activity is encrypted too. Times, tool kinds, model names and project names are not', 'The text now says so'],
     ['WE-04', 'Low', 'Some table rows worked with the mouse only', 'Fixed'], ['WE-05', 'Low', 'Navigation problems on narrow screens', 'Fixed'],
     ['WE-06', 'Low', 'The desktop app still had the old look', 'Fixed'], ['WE-07', 'Tests only', 'Tests that failed depending on the time of day or a random password', 'Fixed'],
-    ['WE-08', 'Medium', 'Antigravity: a message sent while the agent was working was recorded with the previous message\'s text, or not at all', 'Fixed and checked live, not yet in your installed app. What was recorded wrongly during the tests stays'],
+    ['WE-08', 'Medium', 'Antigravity: a message sent while the agent was working was recorded with the previous message\'s text, or not at all', 'Fixed in 0.2.3, checked live. What was recorded wrongly during the tests stays'],
     ['Open', 'Low', 'Found for this report: the status command says Antigravity reports "only in folders set up with --project". When it is not connected at all, it should say that', 'Not fixed yet'],
 ], 'nowrap') + '</section>')
 
@@ -227,10 +227,10 @@ P.append('<h2>Left out on purpose</h2><p>No remote control, remote prompts or re
 P.append('<h2>What changed in the code</h2><p>About 6,100 lines were added to the product and 2,100 to its tests. No new dependency. All commits are local; <b>nothing has been pushed</b>.</p>')
 P.append(table(['Commit', 'Content'], [
     ['<code>f6b0010</code>', 'Block 1, and the encryption fix'], ['<code>8c8810b</code>', 'Block 2'], ['<code>2df09ac</code>', 'Blocks 3 to 6'], ['<code>c33ffc5</code>', 'Block 7'],
-    ['<code>7272b32</code>', 'Block 8'], ['<code>44aca41</code>', 'Block 9'], ['<code>4f647a9</code>', 'Block 10, and the desktop app\'s design'], ['<code>d28f0ed</code>', 'Version 0.2.2, installed for you'],
+    ['<code>7272b32</code>', 'Block 8'], ['<code>44aca41</code>', 'Block 9'], ['<code>4f647a9</code>', 'Block 10, and the desktop app\'s design'], ['<code>d28f0ed</code>', 'Version 0.2.2, installed for you'], ['<code>8a5f29e</code>', 'The Antigravity fix, installed for you as 0.2.3'],
 ], 'narrow'))
 P.append('<h2>Ready for the public?</h2><p><b>No.</b> It is ready for your own use. A public launch still needs hosting, a domain, a mail provider, registered sign-in clients, a code-signing certificate, a publisher name, a privacy notice and an independent security review.</p>')
-P.append('<h2>What I suggest next</h2><ol><li><b>Update the installed app</b>, so that Antigravity messages sent while it works are recorded correctly.</li><li><b>Name one or two project folders.</b> Projects, overlaps and GitHub suggestions all depend on it.</li><li><b>Decide whether to turn on usage export.</b> Without it there are no tokens, costs or trends.</li><li><b>Add one GitHub repository</b>, a public one first.</li></ol>')
+P.append('<h2>What I suggest next</h2><ol><li><b>Name one or two project folders.</b> Projects, overlaps and GitHub suggestions all depend on it.</li><li><b>Decide whether to turn on usage export.</b> Without it there are no tokens, costs or trends.</li><li><b>Add one GitHub repository</b>, a public one first.</li></ol>')
 P.append('<p class="small">Details: <code>docs/testing/workspace-expansion/README.md</code> and its <code>evidence</code> folder; decisions D-073 to D-082 in <code>docs/DECISIONS.md</code>. All screenshots show invented people, projects and conversations.</p></section>')
 
 CSS = '''@page{size:A4;margin:15mm 14mm}*{box-sizing:border-box}body{margin:0;color:#1d2129;font:10pt/1.48 'Segoe UI',sans-serif}

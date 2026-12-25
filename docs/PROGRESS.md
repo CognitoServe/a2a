@@ -704,8 +704,8 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 
 ## Workspace expansion (2026-12-24, in progress)
 - Ten blocks; checklist, evidence and bugs: `docs/testing/workspace-expansion/README.md`. Local commits only.
-- Block 1, Antigravity (D-073, EXP-4.54): done; tested with live conversations on 2026-12-25 (EXP-4.57, EXP-4.58), which led to a fix (D-082)
-  that is in the code and not yet in the installed app.
+- Block 1, Antigravity (D-073, EXP-4.54): done; tested with live conversations on 2026-12-25 (EXP-4.57, EXP-4.58), which led to a fix (D-082),
+  installed with 0.2.3.
 - **Critical fix (D-074):** personal history was encrypted with a fixed zero key. The installed 0.2.1 still has this.
 - Block 2, daily workspace (D-075): Today, recovery, one search, notification centre, live tray.
 - Blocks 3 to 6 (D-076 to D-079, EXP-4.55): projects and reports, read-only GitHub, private library, comparisons, budgets and replay.
@@ -719,6 +719,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   waiting events delivered. WE-01 on this computer: all 280 stored texts opened with the zero key before and none after; all
   readable in the app. The history copies in the backups are still in the old form. Previous image: `a2a-server:before-workspace`.
   Antigravity was connected on 2026-12-25 with the owner's consent.
+- **Installed app updated to 0.2.3 on 2026-12-25 (11:12), at the owner's request**, for the Antigravity fix only; the server is unchanged.
+  Upgrade tested first with a test build (20 of 20). Backup of the database (restored once as a test), history, agent settings and the
+  0.2.2 installer. All 173 stored turns are the same as in the backup, hook files and enrolment are unchanged, events arrive.
 
 ## Next step
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

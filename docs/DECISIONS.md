@@ -857,7 +857,7 @@ Proposed technology choices are never recorded as Accepted.
   of showing a wrong one. A `Stop` whose turn start was missed changes nothing, unless the end of
   the turn before was lost too: its message is then added to that turn. No new field is read; nothing more goes to the server.
 - **Alternative:** using `fullyIdle` to recognise waiting messages (it also covers background commands).
-- **Status:** Implemented; checked live. Not yet in the installed app.
+- **Status:** Implemented; checked live. Installed with 0.2.3.
 
 ## D-073 — Google Antigravity through four hooks (2026-12-24)
 - **Decision:** register `SessionStart`, `PreInvocation`, `PostToolUse` and `Stop` in Antigravity's shared

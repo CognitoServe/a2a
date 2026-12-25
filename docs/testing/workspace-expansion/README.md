@@ -28,7 +28,7 @@ approval. Nothing is pushed or published, and no agent settings were changed. Th
 | WE-05 | Low | Below 900 px the open page could be scrolled out of the navigation, and the search button read only "Ctrl K". | Fixed. |
 | WE-06 | Low | The desktop app's own window still had the look from before the redesign. | Fixed: same tokens, checked by a test. |
 | WE-07 | Test only | Workspace tests failed before noon (they used times in the future, which the store refuses) and then hung; about 1 server run in 200 failed because a random hexadecimal password contained the login "ada". | Fixed. |
-| WE-08 | Medium | Live Antigravity: a message sent while the agent was still working was recorded with the previous message's text, or not at all when Antigravity took it into the running turn (EXP-4.58). | Fixed (D-082) and checked live beside the installed version; not yet in the installed app. What 0.2.2 recorded wrongly on 2026-12-25 stays as it is. |
+| WE-08 | Medium | Live Antigravity: a message sent while the agent was still working was recorded with the previous message's text, or not at all when Antigravity took it into the running turn (EXP-4.58). | Fixed (D-082) and checked live beside the installed version; installed with 0.2.3 on 2026-12-25. What 0.2.2 recorded wrongly on 2026-12-25 stays as it is. |
 
 ## Block 1: Antigravity
 
@@ -219,5 +219,5 @@ folders set up with --project", also when it is not connected at all. A report s
 | A second, clean computer; Linux; macOS | not available |
 
 **Public launch: not ready.** The software passes its tests, but hosting, domain, mail, sign-in clients, code signing, publisher name, privacy
-notice and an independent security review are still open. The owner's own installation was updated to 0.2.2 on 2026-12-25; WE-01 is repaired
+notice and an independent security review are still open. The owner's own installation was updated to 0.2.2 on 2026-12-25, and the app to 0.2.3 the same day (WE-08); WE-01 is repaired
 there; the one backup made just before the update still opens with the zero key.
