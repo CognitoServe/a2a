@@ -862,7 +862,8 @@ Proposed technology choices are never recorded as Accepted.
 - **Compatibility:** app 2.33.0, CLI 1.5.22 (release notes: quoted Windows commands, current prompt, root conversation).
   Servers must be updated before reporters send the third agent's events; heartbeats fall back to the older form.
 - **Alternatives:** the Agent Plugins format (needs a plugin install and has fewer fields); reading transcripts (refused).
-- **Status:** Implemented; not yet tested with a live Antigravity session.
+- **Status:** Implemented; first live conversations 2026-12-25 (EXP-4.57): events arrive as documented, but a second turn
+  repeats the first prompt (WE-08, open).
 
 ## D-072 — One design system for the dashboard and the viewer (2026-12-24)
 - **Decision:** a small set of tokens and shared components; colour is reserved for agent states and everything else is

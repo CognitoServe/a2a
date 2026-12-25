@@ -6,7 +6,7 @@ approval. Nothing is pushed or published, and no agent settings were changed. Th
 
 | Block | State |
 |---|---|
-| 1 Antigravity integration | done, except a live session (blocked, below) |
+| 1 Antigravity integration | **in progress**: live conversations arrive, but turns are recorded wrongly (WE-08) |
 | 2 Daily developer workspace | done; the tray menu itself was not looked at in an installed app |
 | 3 Project intelligence | done |
 | 4 GitHub integration | done; a private repository with a real token was not tested (needs the owner's token) |
@@ -28,6 +28,7 @@ approval. Nothing is pushed or published, and no agent settings were changed. Th
 | WE-05 | Low | Below 900 px the open page could be scrolled out of the navigation, and the search button read only "Ctrl K". | Fixed. |
 | WE-06 | Low | The desktop app's own window still had the look from before the redesign. | Fixed: same tokens, checked by a test. |
 | WE-07 | Test only | Workspace tests failed before noon (they used times in the future, which the store refuses) and then hung; about 1 server run in 200 failed because a random hexadecimal password contained the login "ada". | Fixed. |
+| WE-08 | Medium | Live Antigravity: after the first turn ends, a second turn is recorded with the first prompt's text again; the person's second message was not found. | **Open**, cause not known (EXP-4.57). |
 
 ## Block 1: Antigravity
 
@@ -210,7 +211,7 @@ folders set up with --project", also when it is not connected at all. A report s
 
 | What | Why |
 |---|---|
-| A live Antigravity conversation | needs hooks in the owner's Antigravity settings and the owner's quota: consent |
+| Antigravity: a correct second prompt, a failed command, the IDE | first live test on 2026-12-25 left these open (EXP-4.57) |
 | A private GitHub repository | needs a token of the owner |
 | Real Slack and Discord channels | need the owner's accounts |
 | The tray menu by eye | its texts and data are tested; the menu needs mouse control of the desktop |

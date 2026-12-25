@@ -2063,3 +2063,21 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Upgrade [Verified]:** a history written by 0.2.0 (installer) and 0.2.1 (source) is readable afterwards; queued events are kept.
 - **At rest [Verified]:** the history file holds the model name in readable form, like times, tool categories and project names (WE-03).
 - **Limits:** Antigravity with documented payloads only. The person's own Codex hooks may also have reported the invented test turns to their own A2A.
+
+## EXP-4.57 — First live Antigravity conversations (2026-12-25)
+- **Question:** does a real Antigravity release send what its hook documentation says?
+- **Method:** the installed 0.2.2, connected with the owner's consent (no `hooks.json` existed before; the other agents'
+  settings unchanged by checksum). The owner sent an invented test prompt in Antigravity (2.42.0 installed). Read back
+  from the timeline and turns of these conversations only, and from a dump of the server database.
+- **Verified:** two conversations, 16 events. Each has a start, a prompt with its exact text, a failed read, two commands,
+  turn ends and a model name; the reply is marked unavailable. The server has the same 16 events and no prompt text,
+  file name or model name (dump of 14,517 lines searched).
+- **Problem (WE-08, open):** each conversation has a second turn, 0.5 s after the first one ended, with the *first*
+  prompt's text again. The owner's second message ("Which day is the meeting?") is in neither. Two explanations fit:
+  (a) Antigravity starts its loop again after `Stop`, for example when a background command ends (`fullyIdle: false` is
+  documented), so the turn is not the person's; (b) the second message was waiting and `lastUserInput` still held the
+  previous one. A2A reads neither `fullyIdle` nor compares prompts, so its records cannot tell which.
+- **Also open:** the prompt asked for a command that fails, but both commands were reported without an error. Whether
+  Antigravity gives hooks no sign of a failed command, or that command was not run, is not known. `summary.txt` was
+  not in the test folder, and nothing recorded says why.
+- **Not verified:** which Antigravity program was used (app or IDE); hook time in Antigravity.
