@@ -2130,3 +2130,59 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   No usage was stored; the address was on this computer. A build with type errors now produces nothing, and this test file
   can no longer reach the real settings.
 - **Tests:** reporter 746 of 746 (2 new, others extended).
+
+## EXP-4.60 — The audit's attacks against the corrected code (2026-12-25)
+- **Question:** do the attacks that worked in the audit still work?
+- **Method:** each original attack as a test, on synthetic accounts, databases and folders: `server/test/remediation.test.ts` (11) and
+  `reporter/test/remediation.test.ts` (14). WE-01 and the history's encryption checked with separate Python code.
+- **Result:** none works any more. A 0.2.1 history: 12 of 12 texts opened with a zero key before, 0 of 12 after the current program
+  opened it. Usage without the secret: 663 of 663 refused; with it, 26,000 rows did not cost one conversation or hook.
+- **Not verified:** usage from a live Codex session.
+
+## EXP-4.61 — Events while the reporter is away, and how long hooks take (2026-12-25)
+- **Question:** why were 134 events lost, does that end, and why did hook times vary?
+- **Loss:** 122 found no reporter; 107 of them within ten minutes, while a new build was being installed and an agent worked. 10 got
+  no answer in time and 2 ran out of time, all at busy moments.
+- **Method:** eight sessions at once, two providers' formats, the reporter ended by force four times.
+- **Result:** 200 of 200 events arrived, each once, none left waiting; every hook ended with code 0 and printed nothing. At full
+  processor load: 72 of 72 with three kills, 54 of them kept on disk and taken in later. The app restarted the reporter 12 seconds after a kill.
+- **Hook time** (240 hooks in six runs, processor about 18% busy): median 82 to 85 ms, p95 112 to 115, p99 127 to 138, max 173. An empty Node.js
+  start takes 47 ms of that. Ten sessions at once: median 217, p95 230, p99 237.
+- **Variation explained:** with the processor at 93 to 96% (other programs) the median was 394 ms and the empty start 193 ms; at 100%
+  with compilers running, over 1,000 ms. Both grow together, so the computer's load is the cause, not A2A.
+- **Limits:** the text of prompts and replies from a gap is not kept, only that something happened. At most 5,000 events and 7 days.
+
+## EXP-4.62 — Deployment: key, backup, limits (2026-12-25)
+- **Method:** `deploy/check-deployment.sh`, a project of its own that is removed afterwards.
+- **Result:** ports on this computer only; limits set; a new TLS key taken over without losing data; without a certificate no backup;
+  the backup is encrypted, refused when changed, cut or opened with another key, and restores. `tls-key-access.ps1 -Apply` was
+  tried on a synthetic key only.
+
+## EXP-4.63 — Scans and builds (2026-12-25)
+- **Packages:** npm audit 0 in four parts; trivy 0 medium or higher in the lockfiles. **Secrets:** gitleaks, four synthetic test values.
+- **Images:** the server's has no known problem with a fix available. The newest `caddy:2-alpine` has 21 high ones and `postgres:18-bookworm`
+  25 in `gosu`; only their makers can fix them.
+- **Found:** `A2A.exe` 0.2.4 held 63 paths with the builder's Windows user name. 0.2.5 holds none.
+
+## EXP-4.64 — Practical tests left over from the audit (2026-12-25)
+- **Upgrade 0.2.4 to 0.2.5, cut off half-way** (test identity): 15 of 15. The history and key survive, `node.exe` was empty until the installer ran
+  again, then everything resumed. Stopping by the person stays stopped.
+- **A really full disk** (6 MB): 1,082 conversations stored, none damaged. Two defects found and fixed: a misleading error, and deleting that
+  reported failure after it had worked. Now `reporter/test/live/disk-full.mjs`.
+- **Large library:** 5,000 items saved, searched, exported and all there after reopening. At full processor load a list or search took 1.0 to
+  1.8 s; with 2,500 items on a quiet computer 47 to 110 ms.
+- **Keyboard:** every control of the viewer's frame and of the app's setup page is reached by Tab and shows a mark.
+- **Windows high contrast** (emulated in Edge): bars, colour keys and the selected tab could not be seen. Fixed.
+- **A mistake in this testing:** a test copy was uninstalled from a shell without its own folders. Its clean-up took A2A's hooks out of the
+  owner's real agent settings and stopped the real reporter, from 15:49 to 17:48. No data was lost; the settings were restored
+  byte for byte from the backup, with the owner's approval. The test installer now refuses to run without its own folders (checked).
+- **Not tested:** the tray menu, a second Windows account, a Windows restart and real sleep.
+
+## EXP-4.65 — Why the device list failed in two test runs (2026-12-25)
+- **Observed:** with the processor full, two tests in `sharing.test.ts` failed twice at the same place: `GET /v1/devices` answered 503 after 5 s.
+- **First idea, wrong:** PostgreSQL's JIT. Switching it off changed nothing (4.3 s and 4.2 s; with it 2.5 s). A rewritten query was also no
+  cure (3.4 s; an earlier form of it over 5 s) and was dropped.
+- **Cause:** a brand-new database has no statistics (`reltuples` -1). The planner expects one row and compares every pair of about 620 sessions.
+- **Checked:** after `ANALYZE` the same, unchanged query took 0.23 to 0.54 s instead of 4.2 to 4.6 s.
+- **Meaning:** PostgreSQL collects statistics itself, normally within about a minute, so this concerns a new or just restored database for a
+  short time (assumption for the owner's server: not measured there). The test now runs `ANALYZE` first; the product is unchanged.
