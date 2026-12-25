@@ -22,7 +22,28 @@ Var A2AStoppedForUpgrade
   Pop $R8
 !macroend
 
+; The test program must never reach the person's real A2A or agent settings: without its own folders it does nothing.
+!macro A2A_ISOLATED_ONLY
+  !if "${PRODUCTNAME}" == "A2A Test"
+    ReadEnvStr $R9 "A2A_DESKTOP_ROOT"
+    ReadEnvStr $R8 "CLAUDE_CONFIG_DIR"
+    ${If} $R9 == ""
+    ${OrIf} $R8 == ""
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
+    ReadEnvStr $R9 "CODEX_HOME"
+    ReadEnvStr $R8 "A2A_ANTIGRAVITY_DIR"
+    ${If} $R9 == ""
+    ${OrIf} $R8 == ""
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
+  !endif
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
+  !insertmacro A2A_ISOLATED_ONLY
   StrCpy $A2AStoppedForUpgrade 0
   ${If} ${FileExists} "$INSTDIR\runtime\node\node.exe"
     !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
@@ -43,6 +64,7 @@ Var A2AStoppedForUpgrade
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  !insertmacro A2A_ISOLATED_ONLY
   !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
   StrCpy $R8 0
   ${If} $UpdateMode = 1
