@@ -69,6 +69,8 @@ after(async () => {
 
 const post = (user: User, url: string, body: unknown) =>
   app.inject({ method: 'POST', url, headers: { ...SAME, cookie: `${COOKIE}=${user.cookie}`, 'content-type': 'application/json' }, payload: JSON.stringify(body) });
+/** A new database has no statistics until PostgreSQL's own first analysis (about a minute); without them the device list takes seconds (EXP-4.65). */
+const analyzed = () => pool.query('ANALYZE session_index, session_reporters, reporters, reporter_credentials');
 const get = (user: User, url: string) => app.inject({ method: 'GET', url, headers: { host: HOST, cookie: `${COOKIE}=${user.cookie}` } });
 const share = async (user: User, teamId: string, sharing: string) => assert.equal((await post(user, '/v1/sharing', { team_id: teamId, sharing })).statusCode, 200);
 const report = (credential: string, body: unknown, url = '/v1/events') =>
@@ -347,6 +349,7 @@ describe('agent connections (D-056)', () => {
     assert.equal((await report(d.credential, { events: [event({ session_ref: ref, event_type: 'session_start', observed_at: '2026-12-23T10:00:00.000Z' })] })).json().accepted, 1);
     const integrations = { claude_code: { hooks: 'installed', version: '2.1.168' }, codex: { hooks: 'installed', version: null } };
     assert.equal((await report(d.credential, { reporter_id: d.reporterId, processes: { claude_code: 1, codex: 1 }, integrations }, '/v1/heartbeat')).statusCode, 200);
+    await analyzed();
     const mine = (await get(grace, '/v1/devices')).json().devices.find((x: { reporter_id: string }) => x.reporter_id === d.reporterId);
     assert.deepEqual(
       [mine?.claude_code_hooks, mine?.codex_hooks, mine?.claude_code_version, mine?.codex_version, mine?.claude_code_last_event_at, mine?.codex_last_event_at],
@@ -360,6 +363,7 @@ describe('agent connections (D-056)', () => {
     assert.equal((await report(newer.credential, { events: [event({ provider: 'antigravity', session_ref: antigravityRef, event_type: 'prompt_submit', observed_at: '2026-12-23T11:00:00.000Z' })] })).json().accepted, 1);
     const three = { ...integrations, antigravity: { hooks: 'installed', version: '2.42.0' } };
     assert.equal((await report(newer.credential, { reporter_id: newer.reporterId, processes: { claude_code: 0, codex: 0, antigravity: 1 }, integrations: three }, '/v1/heartbeat')).statusCode, 200);
+    await analyzed();
     const seen = (await get(grace, '/v1/devices')).json().devices.find((x: { reporter_id: string }) => x.reporter_id === newer.reporterId);
     assert.deepEqual(
       [seen?.antigravity_hooks, seen?.antigravity_version, seen?.antigravity_processes, seen?.antigravity_monitored, seen?.antigravity_last_event_at],
@@ -412,6 +416,7 @@ describe('Level 1 fields are the owner’s only (D-047, D-048)', () => {
     assert.deepEqual((await get(grace, `/v1/sessions/${ref}/events`)).json().events.map((e: { activity: string | null }) => e.activity), [null, 'edit']);
     assert.deepEqual((await get(bob, `/v1/sessions/${ref}/events`)).json().events.map((e: { activity: string | null }) => e.activity), [null, null]);
     // Devices: the owner sees their own device with the counts and monitored sessions; others do not see it.
+    await analyzed();
     const mine = (await get(grace, '/v1/devices')).json().devices.find((x: { reporter_id: string }) => x.reporter_id === d.reporterId);
     assert.deepEqual([mine?.device, mine?.claude_code_processes, mine?.codex_processes, mine?.claude_code_monitored], ['desk', 2, 0, 1]);
     for (const user of [ada, bob]) assert.ok(!(await get(user, '/v1/devices')).json().devices.some((x: { reporter_id: string }) => x.reporter_id === d.reporterId));
