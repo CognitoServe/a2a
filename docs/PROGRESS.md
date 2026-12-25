@@ -733,8 +733,10 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 
 - **Audit remediation on 2026-12-25 (D-084, D-085, EXP-4.60 to 4.65), version 0.2.5, local commits only:** every finding of the pre-release audit
   is fixed in code, prepared for the owner's decision, or accepted with reasons. The reporter keeps events while it is away, restarts after
-  a crash and shows gaps. CI is written but has never run. **Not applied:** the owner's server and installed app are still as before.
+  a crash and shows gaps. CI is written but has never run. **Applied on 2026-12-25 at 19:33** with the
+  owner's approval, after an encrypted backup that was checked: server with migration 0015 (all rows kept, this computer only), then app
+  0.2.5 (installed files equal the built ones, history intact, no event lost during the update).
 
 ## Next step
-The owner decides on: installing 0.2.5 and updating the server, the TLS key's access and a new key, code signing, and pushing.
+The owner decides on: the TLS key's access and a new key, code signing, and pushing.
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.
