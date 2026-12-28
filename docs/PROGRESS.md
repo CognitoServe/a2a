@@ -748,6 +748,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **GitHub on 2026-12-28 (EXP-4.70):** pushed with the owner's approval; the checks ran there for the first time. A2A now also works when started
   from PowerShell 7 (in the source, not in the installed 0.2.7). All 7 jobs pass on `c2bc794`. Open: one uninstall there left the program behind.
 
+- **Antigravity usage, Block 1 on 2026-12-28 (EXP-4.71):** audit only, no product code. Proposal: Antigravity's own OpenTelemetry export instead of
+  reading transcripts (`docs/ANTIGRAVITY_USAGE_INTEGRATION_AUDIT.md`). Block 2 awaits the owner's decision.
+
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on each push and on releasing.

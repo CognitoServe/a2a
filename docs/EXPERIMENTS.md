@@ -2243,3 +2243,11 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   30 seconds after the uninstaller returned; nothing about uninstalling had changed between them. Cause unknown. Not reproduced here: 8 of 8 clean
   with the isolated test build (0.2.5). The check now installs and uninstalls ten times and says what was left (not run on GitHub yet).
 - **Limit for people (expected, not tried):** A2A does not start from a terminal opened "as administrator", or in the built-in Administrator account.
+
+## EXP-4.71 — An Antigravity token tracker, read and tested with invented records (2026-12-28)
+- **Question:** can A2A get Antigravity's token counts from `antigravity-token-usage-tracker` (commit `f0545f1`)?
+- **Method:** source read; 33 tests with invented records (`docs/testing/antigravity-usage/`) behind a guard that refuses real `.gemini` folders,
+  programs and the network; public reports read. No transcript of the owner was opened, nothing was installed.
+- **Result:** 33 of 33 pass, 17 of them reproduce something A2A must not copy (missing counts become 0, repeats count twice, one bad value stops
+  the report, readable cache). Antigravity 2.39.0 and newer can export usage by OpenTelemetry, which needs no transcript.
+- **Not verified:** the export on Windows, in the desktop app and in the IDE. Details: `docs/ANTIGRAVITY_USAGE_INTEGRATION_AUDIT.md`.
