@@ -105,6 +105,10 @@ jobs:
         working-directory: reporter
       - run: npm run build
         working-directory: reporter
+      # The server hands out the built dashboard, and a test asks it for the page.
+      - run: npm ci && npm run build
+        shell: bash
+        working-directory: dashboard
       - run: npm ci --ignore-scripts
         working-directory: server
       - run: npm run typecheck

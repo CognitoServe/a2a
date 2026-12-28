@@ -12,6 +12,7 @@ import { openEventQueue } from '../src/event-queue.js';
 import { MAX_INPUT_BYTES } from '../src/input.js';
 import { pipePathFor, proofFor } from '../src/ipc.js';
 import { loadOrCreateSessionKey } from '../src/key-store.js';
+import { windowsPowerShellEnv } from '../src/key-store-windows.js';
 import { startReporter, type Reporter, type ReporterOptions } from '../src/reporter.js';
 import { deriveSessionRef } from '../src/session-ref.js';
 import { assertExcludes } from './helpers.js';
@@ -166,7 +167,7 @@ async function stoppedReporterRoot(): Promise<string> {
 /** Independent ACL inspection (Get-Acl), not the production check. */
 function sddlOf(path: string): string {
   const result = spawnSync(POWERSHELL, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', '(Get-Acl -LiteralPath $env:P).Sddl'], {
-    env: { ...process.env, P: path },
+    env: { ...windowsPowerShellEnv(), P: path },
     encoding: 'utf8',
     windowsHide: true,
   });

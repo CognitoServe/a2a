@@ -20,5 +20,13 @@ $status = (& (Join-Path $app 'runtime\node\node.exe') (Join-Path $app 'runtime\r
 if ($status -notmatch 'Reporter') { throw "the installed program does not answer: $status" }
 $run = Start-Process -FilePath (Join-Path $app 'uninstall.exe') -ArgumentList '/S' -Wait -PassThru
 for ($i = 0; $i -lt 60 -and (Test-Path (Join-Path $app 'A2A.exe')); $i++) { Start-Sleep -Milliseconds 500 }
-if (Test-Path (Join-Path $app 'A2A.exe')) { throw 'uninstalling left the program behind' }
+if (Test-Path (Join-Path $app 'A2A.exe')) {
+  # Which step stopped: everything still there means it gave up before deleting, one file means that file was in use.
+  $left = @(Get-ChildItem -Recurse -File $app)
+  Write-Output "uninstaller ended with $($run.ExitCode); $($left.Count) files left, such as $(($left | Select-Object -First 5).Name -join ', ')"
+  Get-Process | Where-Object { $_.Path -like "$app*" -or $_.Name -like 'Un_*' } | ForEach-Object { Write-Output "running: $($_.Name)" }
+  $node = Join-Path $app 'runtime\node\node.exe'
+  if (Test-Path $node) { & $node (Join-Path $app 'runtime\reporter\dist\src\a2a.js') remove --yes; Write-Output "remove ended with $LASTEXITCODE" }
+  throw 'uninstalling left the program behind'
+}
 Write-Output "installed, compared and uninstalled $version"
