@@ -4,6 +4,9 @@
 (2026-12-08) Antigravity can export its own usage by OpenTelemetry. That gives every field A2A may keep, without opening a transcript, through
 the receiver A2A already has for Claude Code and Codex (D-061). **Recommended: use that export.** If its live check fails, fall back to approach B.
 
+**Update (Block 2, same day):** the live check passed for the desktop app and the CLI, see `docs/testing/antigravity-usage/block-2/README.md`. It settles risks 1, 4 and 5
+of section 7. The rest of this document is unchanged.
+
 Each statement is marked where it matters: **[V]** verified here, **[R]** reported by others (source given), **[A]** assumption.
 
 ## 1. Upstream project

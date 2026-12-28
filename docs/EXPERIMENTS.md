@@ -2251,3 +2251,14 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Result:** 33 of 33 pass, 17 of them reproduce something A2A must not copy (missing counts become 0, repeats count twice, one bad value stops
   the report, readable cache). Antigravity 2.39.0 and newer can export usage by OpenTelemetry, which needs no transcript.
 - **Not verified:** the export on Windows, in the desktop app and in the IDE. Details: `docs/ANTIGRAVITY_USAGE_INTEGRATION_AUDIT.md`.
+
+## EXP-4.72 — Antigravity's own telemetry, tried live (2026-12-28)
+- **Question:** does the OpenTelemetry export deliver usable token counts from the desktop app (2.42.0) and the CLI (1.6.4) on this computer?
+- **Method:** separate loopback receiver that keeps only approved fields; variables for the started test programs only; invented conversations.
+- **Result:** yes, both. In 17 of 17 comparable CLI runs the counts equal `agy`'s own. Input excludes cached input; output includes thinking. A repeated delivery has
+  the same request ID. The conversation ID equals the hook's (CLI) and the app's own (desktop). The invented words were in none of 132 requests.
+- **Unexpected:** the desktop app calls its surface `website`; a subagent reports under its own conversation ID; failed calls report 0; usage is lost while the
+  receiver is away.
+- **Speed (CLI, 8 runs each, median):** off 22.8 s, on 23.7 s, receiver not there 24.5 s; less than the variation between runs.
+- **Open:** cache creation is always 0 (meaning unknown); one run with telemetry on got stuck after a failed sign-in, cause unknown; desktop speed and the IDE not
+  tested. Details: `docs/testing/antigravity-usage/block-2/README.md`.

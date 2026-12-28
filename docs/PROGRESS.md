@@ -749,7 +749,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   from PowerShell 7 (in the source, not in the installed 0.2.7). All 7 jobs pass on `c2bc794`. Open: one uninstall there left the program behind.
 
 - **Antigravity usage, Block 1 on 2026-12-28 (EXP-4.71):** audit only, no product code. Proposal: Antigravity's own OpenTelemetry export instead of
-  reading transcripts (`docs/ANTIGRAVITY_USAGE_INTEGRATION_AUDIT.md`). Block 2 awaits the owner's decision.
+  reading transcripts (`docs/ANTIGRAVITY_USAGE_INTEGRATION_AUDIT.md`). Block 2 followed the same day.
+- **Antigravity usage, Block 2 on 2026-12-28 (EXP-4.72):** live check of that export, PASS for the desktop app and the CLI; no product code. The production adapter
+  awaits the owner's approval (`docs/testing/antigravity-usage/block-2/README.md`).
 
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.
