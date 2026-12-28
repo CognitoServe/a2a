@@ -2233,8 +2233,13 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Fix:** every Windows PowerShell that A2A starts gets the environment without `PSModulePath`. The new test fails without it.
 - **Second run (commit bdaced2):** the desktop job passes, with installing and uninstalling on GitHub's empty machine. The same 175 reporter tests fail:
   there was a second cause.
-- **Second cause (assumption, half of it verified):** GitHub runs steps as an administrator. Windows writes its built-in Administrator as `LA`
+- **Second cause (confirmed by the later runs):** GitHub runs steps as an administrator. Windows writes its built-in Administrator as `LA`
   instead of the account's ID (verified here, in memory), and what an administrator creates can belong to the group. A2A accepts neither.
 - **Decision:** the check stays strict; on GitHub the reporter and server tests run as an ordinary account made there
-  (`.github/run-as-ordinary-user.ps1`). Not verified yet: it can only run there.
+  (`.github/run-as-ordinary-user.ps1`). With it 764 of 765 reporter and 444 of 445 server tests passed; the last two were faults of the checks
+  (a test helper with the same `PSModulePath` cause, and a dashboard that was not built for the server's test of it).
+- **Result (commit c2bc794):** all 7 jobs pass; reporter 765 of 765, server 445 of 445.
+- **Open: an uninstall that left the program behind, once.** Of the three runs that got to the installer check, one ended with `A2A.exe` still there
+  30 seconds after the uninstaller returned; nothing about uninstalling had changed between them. Cause unknown. Not reproduced here: 8 of 8 clean
+  with the isolated test build (0.2.5). The check now installs and uninstalls ten times and says what was left (not run on GitHub yet).
 - **Limit for people (expected, not tried):** A2A does not start from a terminal opened "as administrator", or in the built-in Administrator account.

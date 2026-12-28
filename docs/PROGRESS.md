@@ -745,6 +745,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   computer after an encrypted backup. Reporter tests 759 of 763 with another project loading the computer; the other four pass alone.
   With the owner's consent Windows trusts the server's own certificate for this account (EXP-4.69); it runs out on 2027-12-25.
 
+- **GitHub on 2026-12-28 (EXP-4.70):** pushed with the owner's approval; the checks ran there for the first time. A2A now also works when started
+  from PowerShell 7 (in the source, not in the installed 0.2.7). All 7 jobs pass on `c2bc794`. Open: one uninstall there left the program behind.
+
 ## Next step
-The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing, and pushing.
-Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.
+The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.
+Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on each push and on releasing.
