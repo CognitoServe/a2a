@@ -18,13 +18,21 @@ Add-LocalGroupMember -SID 'S-1-5-32-545' -Member $name # Users
 icacls $env:GITHUB_WORKSPACE /grant "${name}:(OI)(CI)M" /T /C /Q | Out-Null
 if ($LASTEXITCODE -ne 0) { throw 'the workspace could not be opened for the account' }
 
-# The account gets its own environment (its TEMP and profile), and this step's PATH: the chosen Node.js and PostgreSQL.
+# The process inherits this step's environment (the chosen Node.js and PostgreSQL on the PATH), so the personal folders in it
+# are replaced by the account's own. Windows makes the profile when the process starts.
 $log = Join-Path $env:GITHUB_WORKSPACE 'as-user.log'
 $start = Join-Path $env:GITHUB_WORKSPACE 'as-user.cmd'
 Set-Content -LiteralPath $start -Encoding oem -Value @(
   '@echo off'
-  "set `"PATH=$($env:PATH.Replace('%', '%%'))`""
-  'set "CI=true"'
+  "set `"USERNAME=$name`""
+  "set `"USERPROFILE=%SystemDrive%\Users\$name`""
+  "set `"HOMEPATH=\Users\$name`""
+  'set "HOME="'
+  'set "APPDATA=%USERPROFILE%\AppData\Roaming"'
+  'set "LOCALAPPDATA=%USERPROFILE%\AppData\Local"'
+  'set "TEMP=%LOCALAPPDATA%\Temp"'
+  'set "TMP=%LOCALAPPDATA%\Temp"'
+  'if not exist "%TEMP%" mkdir "%TEMP%" || exit /b 1'
   "cd /d `"$(Join-Path $env:GITHUB_WORKSPACE $Folder)`" || exit /b 1"
   "call $Command > `"$log`" 2>&1"
   'exit /b %errorlevel%'
