@@ -22,7 +22,7 @@ A2A only watches. It cannot start, stop, instruct or approve anything for an age
 - **Today:** what needs you, what is working, what has finished
 - **Conversations:** your prompts and the agents' final answers, with search, bookmarks, replay and export
 - **Projects and reports** across all three agents, and a library for what you want to keep
-- **Usage:** tokens for Claude Code and Codex, with budgets (off until you turn it on)
+- **Token usage:** what Claude Code, Codex and Antigravity report, by time, model, project and session, with an estimate at API list prices and budgets (off until you turn it on)
 - **Notifications** in Windows, and in Slack, Discord or a webhook if you add one
 - **GitHub:** pull requests, issues and checks of repositories you choose, read-only
 

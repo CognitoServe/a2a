@@ -31,7 +31,7 @@ function fromAddress(): { ref: string; turn: number | null } | null {
 const openWanted = ({ ref, turn }: { ref: string; turn: number | null }) => openAt(ref, turn).catch((e) => (e instanceof Missing ? missing() : fail(e)));
 const conversationsView = () => (current ? openAt(current.ref) : showFiltered({}));
 
-addTab('usage', 'Usage', () => usageView()); addTab('compare', 'Compare', () => compareView()); addTab('budgets', 'Budgets', budgetsView); addTab('patterns', 'Recurring failures', patternsView);
+addTab('usage', 'Tokens', () => usageView()); addTab('compare', 'Compare', () => compareView()); addTab('budgets', 'Budgets', budgetsView); addTab('patterns', 'Recurring failures', patternsView);
 
 const pages: Record<string, () => Promise<unknown>> = { today: todayView, convos: conversationsView, projects: projectsView, library: libraryView, activity: () => activityView(), usage: () => usageView(), notify: notificationsView };
 for (const [id, show] of Object.entries(pages)) $(id).onclick = () => show().catch(fail);
@@ -46,7 +46,7 @@ const commands: Command[] = [
   { label: 'Daily report', run: () => openReport() },
   { label: 'Weekly report', run: () => openReport({ period: 'week' }) },
   { label: 'Activity', run: () => activityView() },
-  { label: 'Usage', run: () => usageView() },
+  { label: 'Token usage', run: () => usageView() },
   { label: 'Compare agents, models and sessions', run: () => compareView() },
   { label: 'Budgets', run: budgetsView },
   { label: 'Recurring failures', run: patternsView },

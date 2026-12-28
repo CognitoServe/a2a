@@ -168,7 +168,7 @@ describe('usage accounting', () => {
     for (const r of rows) assert.deepEqual(st.addUsage(r), ['stored']);
     assert.deepEqual(st.addUsage(rows[0] as Parameters<PersonalStore['addUsage']>[0]), ['duplicate']);
     st.setProject(ref('b'), 'Payments');
-    const report = st.usageReport(now);
+    const report = await st.usageReport();
     // Independent sums over the same rows.
     const expect = (list: typeof rows) => ({
       requests: list.length,
@@ -180,15 +180,16 @@ describe('usage accounting', () => {
     assert.deepEqual({ requests: cc?.requests, input: cc?.input, output: cc?.output, cache_read: cc?.cache_read }, expect(rows.slice(0, 3)));
     assert.equal(cc?.missing_output, 1);
     assert.equal(cc?.total, 10 + 100 + 20 + 5 + (1 + 0 + 0 + 1) + (10 + 100 + 20));
-    assert.equal(cc?.cost_usd, 0.02);
-    assert.equal(cc?.cost_requests, 2);
-    assert.equal(report.periods.today.requests, 3);
-    assert.equal(report.periods.yesterday.requests, 1);
-    assert.equal(report.periods.last_7_days.requests, 4);
+    assert.equal(cc?.api_cost, 0.02);
+    assert.equal(cc?.api_cost_requests, 2);
+    const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toISOString();
+    assert.equal((await st.usageReport({ from: midnight })).total.requests, 3);
+    assert.equal((await st.usageReport({ to: midnight })).total.requests, 1);
+    assert.equal(report.total.requests, 4);
     assert.deepEqual(report.models.map((m) => m.model).sort(), ['claude-opus-4-7', 'claude-sonnet-4-6', 'gpt-6-luna']);
     assert.deepEqual(report.projects.map((p) => [p.project, p.sessions]), [['Payments', 1], [null, 1]]);
     assert.deepEqual(report.sessions.map((x) => x.session_ref), [ref('b'), ref('a')]);
-    assert.equal(report.daily.reduce((a, x) => a + x.requests, 0), 4);
+    assert.equal(report.series.reduce((a, x) => a + x.requests, 0), 4);
   });
 
   it('places usage on the turn it belongs to, and deletion and retention remove it', async () => {
@@ -205,7 +206,7 @@ describe('usage accounting', () => {
     assert.deepEqual(summary.turns.map((x) => [x.tokens?.requests, x.tokens?.output, x.tokens?.incomplete]), [[1, 5, 0], [2, 50, 1]]);
     assert.equal(summary.tokens?.requests, 3);
     assert.equal(st.deleteConversation(ref('c')), true);
-    assert.equal(st.usageReport().providers.length, 0);
+    assert.equal((await st.usageReport()).providers.length, 0);
     const old = new Date(Date.now() - 3 * 86_400_000).toISOString();
     seen(st, ref('d'), old);
     assert.deepEqual(st.addUsage(usage({ sessionRef: ref('d'), at: old, requestKey: 'cc:old' })), ['stored']);
@@ -214,7 +215,7 @@ describe('usage accounting', () => {
     seen(st, ref('e'));
     assert.deepEqual(st.addUsage(usage({ sessionRef: ref('e'), requestKey: 'cc:e' })), ['stored']);
     st.deleteAll();
-    assert.equal(st.usageReport().sessions.length, 0);
+    assert.equal((await st.usageReport()).sessions.length, 0);
   });
 });
 
@@ -245,7 +246,7 @@ describe('usage abuse (SEC-USAGE)', () => {
     // A date beyond the clock allowance would outlive retention and survive the size cap: refused.
     assert.deepEqual(st.addUsage(usage({ sessionRef: ref('f'), at: '2099-01-01T00:00:00.000Z' })), ['refused']);
     assert.deepEqual(st.addUsage(usage({ sessionRef: ref('f'), at: new Date(Date.now() + 60_000).toISOString() })), ['stored'], 'small clock differences are fine');
-    assert.equal(st.usageReport().providers[0]?.requests, 1);
+    assert.equal((await st.usageReport()).providers[0]?.requests, 1);
   });
 });
 

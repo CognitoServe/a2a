@@ -657,7 +657,9 @@ Startup instructions in `dashboard/README.md`.
   memory only). Its request ID is stored as a keyed hash. The column `surface` (schema 8) says desktop app or CLI.
 - **Storage:** records go to the `usage` table (personal store schema 4, cascading with `conversations`), deduplicated
   by request key and only while recording.
-- **Reading:** reports (`usageReport`) run in SQL on request; the viewer caches them by a usage stamp and the minute.
+- **Reading:** `usage-report.ts` (D-090) reads the requests 1,000 at a time and adds them up in between the agents' events; `GET /api/usage`
+  takes `from`, `to` (local days, both included), `provider`, `model` and `project`. The viewer caches the last answer by its question, a usage
+  stamp and the minute. `api-prices.ts` holds the dated price list for the estimates.
   Per-turn sums come from `summarizeConversation`, using the turn's time span.
 - **Settings:** `reporter/src/usage-config.ts` writes the agents' telemetry settings, only on `a2a usage enable --yes`; for Antigravity
   these are variables of the Windows user (`user-environment.ts`). `a2a remove` takes them all back.

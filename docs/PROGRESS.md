@@ -757,6 +757,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **0.2.8 on 2026-12-28 (EXP-4.73):** installed on the owner's computer after an encrypted backup; history upgraded to schema 8 with every row kept, hooks and
   settings unchanged. With the owner's approval Antigravity's usage is turned on: six user variables, nothing else changed. One real CLI request arrived with
   `agy`'s own numbers. A message from the desktop app arrived too. Open: the server still runs the 0.2.7 dashboard, whose Connections page says Antigravity has no token counts.
+- **Token usage page on 2026-12-28 (D-090, EXP-4.74):** one page with filters for period, agent, model and project, estimated API cost and cache savings, coverage per agent, and a
+  summary on *Today*. Usage is turned on for all three agents on the owner's computer, with approval; their real numbers match exactly. Committed locally, not pushed and not
+  installed. Still open: the running server shows the 0.2.7 dashboard with the old Antigravity text until it is updated.
 
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.

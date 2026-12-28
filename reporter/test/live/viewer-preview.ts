@@ -42,7 +42,7 @@ const TASKS: [string, string][] = [
   ['Plan the search page', 'Planned four steps, starting with the index.'],
 ];
 const PROJECTS: [string, string[]][] = [['Web shop', ['main', 'fix/basket-rounding', 'feature/archive']], ['Mail service', ['main', 'fix/retry-cap']], ['Handbook', ['main']]];
-const MODELS: Record<string, string[]> = { 'claude-code': ['claude-opus-5-6', 'claude-sonnet-5-6'], codex: ['gpt-6-codex'], antigravity: ['gemini-4-pro'] };
+const MODELS: Record<string, string[]> = { 'claude-code': ['claude-opus-5-6', 'claude-sonnet-5-6'], codex: ['gpt-6.2-sol', 'gpt-6-codex'], antigravity: ['gemini-4-helium'] };
 let n = 0;
 
 function session(provider: Provider, startedMinutesAgo: number, turns: number, end: 'stop' | 'approval' | 'failed' | 'working' | 'quiet') {
@@ -65,10 +65,20 @@ function session(provider: Provider, startedMinutesAgo: number, turns: number, e
       event(0.2 + random(), 'tool_use_start', kind);
       event(0.1 + random() * 1.5, random() < 0.09 ? 'tool_use_failure' : 'tool_use_end', kind);
     }
-    if (provider !== 'antigravity') {
+    // As the agents report it: Claude Code its own cost and no reasoning, Codex and Antigravity reasoning and no cost. The
+    // oldest sessions ran before the export was on, and a request that failed has no numbers.
+    if (startedMinutesAgo < 45 * 1440) {
       const cached = Math.round(20_000 + random() * 90_000);
       for (let k = 0; k < 1 + Math.floor(tools / 2); k += 1) {
-        store.addUsage({ provider, sessionRef: ref, at: new Date(t).toISOString(), requestKey: `${n}-${i}-${k}`, model, promptId: null, input: Math.round(900 + random() * 5000), inputCalculated: provider === 'codex', cacheRead: cached, cacheWrite: provider === 'codex' ? 0 : Math.round(random() * 9000), output: Math.round(400 + random() * 3500), reasoning: null, costUsd: provider === 'claude-code' ? 0.03 + random() * 0.12 : null });
+        const [input, write, output] = [Math.round(900 + random() * 5000), Math.round(random() * 9000), Math.round(400 + random() * 3500)];
+        const [fresh, cached5m, read, out] = model === 'claude-opus-5-6' ? [4, 5, 0.2, 20] : [2, 2.5, 0.1, 10];
+        const failed = provider === 'antigravity' && random() < 0.05;
+        store.addUsage({
+          provider, sessionRef: ref, at: new Date(t).toISOString(), requestKey: `${n}-${i}-${k}`, model, promptId: null, inputCalculated: provider === 'codex',
+          input: failed ? null : input, cacheRead: failed ? null : cached, cacheWrite: failed ? null : provider === 'claude-code' ? write : 0, output: failed ? null : output,
+          reasoning: failed || provider === 'claude-code' ? null : Math.round(output * 0.4), costUsd: provider === 'claude-code' ? (input * fresh + write * cached5m + cached * read + output * out) / 1e6 : null,
+          ...(provider === 'antigravity' ? { surface: random() < 0.6 ? 'app' : 'cli' } : {}),
+        });
       }
     }
     if (last && end === 'approval') return event(0.3, 'permission_request');

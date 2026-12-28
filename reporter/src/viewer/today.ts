@@ -4,6 +4,7 @@ import { $, ago, api, button, dur, el, fail, facts, NAME, page, plural, STATE, s
 import { budgetsView, budgetText } from './insights.js';
 import { openReport } from './reports.js';
 import { mark, openAt, resume, showFiltered } from './conversations.js';
+import { named, usageView } from './usage.js';
 
 /** Sessions as rows: state, name, where, when. The whole row opens the conversation. */
 export function sessionRows(rows, { actions = true } = {}) {
@@ -83,6 +84,9 @@ export async function todayView() {
   into(right, 'Since midnight',
     none ? el('p', 'muted', 'No activity yet today.') : facts([['Sessions', String(t.totals.sessions)], ['Prompts', String(t.totals.prompts)], ['Tool runs', String(t.totals.tool_runs)], ['Failures', String(t.totals.failures)], ['Observed activity', dur(t.totals.active_ms)], ['Waiting for you', dur(t.totals.waiting_for_you_ms)]]),
     ...(t.previous ? [el('p', 'muted small', 'Last active day, ' + dayName(t.previous.day) + ': ' + totalsLine(t.previous.totals) + '.')] : []));
+  into(right, 'Tokens today',
+    t.usage.requests ? facts(named(t.usage, ['total', 'input', 'output', 'hit', 'cost'])) : el('p', 'muted', 'No agent has reported token usage today.'),
+    button('Open token usage', () => usageView({ period: t.usage.requests ? '1' : '30', provider: '', model: '', project: '' })));
   if (t.reported.length) {
     const list = el('div');
     for (const r of t.reported) { const item = button('', () => openAt(r.session_ref), 'rep'); item.append(el('span', 't', r.title || 'Untitled'), el('span', 'small', r.text)); list.append(item); }

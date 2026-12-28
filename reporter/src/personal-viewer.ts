@@ -24,6 +24,7 @@ import type { PersonalStore } from './personal-store.js';
 import { activityReport } from './personal-activity.js';
 import { deriveStatus, summarizeConversation, type SessionSummary } from './personal-summary.js';
 import { VIEWER_ASSETS, viewerScript } from './personal-viewer-assets.js';
+import type { UsageFilter } from './usage-report.js';
 import { answerWorkspace, SEEN, type Answer, type ViewerAccess, type WorkspaceRequest } from './workspace.js';
 
 const IDLE_MS = 12 * 60 * 60_000;
@@ -40,6 +41,24 @@ const integer = (value: string | null, min: number, max: number): number | undef
   const n = Number(value);
   return n >= min && n <= max ? n : undefined;
 };
+/** The Usage page's question: local days `from` and `to` (both included), agent, model and project; empty model or project: none. */
+function usageFilter(params: URLSearchParams): UsageFilter | undefined {
+  const midnight = (name: string, plus: number) => {
+    const [, y, m, d] = /^(\d{4})-(\d{2})-(\d{2})$/.exec(params.get(name) ?? '') ?? [];
+    const day = new Date(Number(y), Number(m) - 1, Number(d) + plus);
+    return Number.isNaN(day.getTime()) ? undefined : day.toISOString();
+  };
+  const [from, to, provider, model, project] = [midnight('from', 0), midnight('to', 1), params.get('provider'), params.get('model'), params.get('project')];
+  if ((params.has('from') && from === undefined) || (params.has('to') && to === undefined) || (provider !== null && !isProvider(provider))) return undefined;
+  if ((model ?? '').length > 100 || (project ?? '').length > 100) return undefined;
+  return {
+    ...(from === undefined ? {} : { from }),
+    ...(to === undefined ? {} : { to }),
+    ...(provider === null ? {} : { provider }),
+    ...(model === null ? {} : { model: model === '' ? null : model }),
+    ...(project === null ? {} : { project: project === '' ? null : project }),
+  };
+}
 const SECURITY_HEADERS = {
   'Content-Security-Policy': "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
   'X-Content-Type-Options': 'nosniff',
@@ -122,7 +141,7 @@ export async function startViewer(
   expiry.unref();
   // Summaries (D-059) are derived from content, so they live only here, in memory: recomputed when the conversation
   // changes (or each minute, for time-based states), dropped on any deletion, never written or sent.
-  let usageCache: { readonly key: string; readonly value: unknown } | undefined;
+  let usageCache: { readonly key: string; readonly value: Promise<object> } | undefined;
   let activityCache: { readonly key: string; readonly value: unknown } | undefined;
   const summaries = new Map<string, { readonly key: string; readonly value: SessionSummary }>();
   const summaryOf = (history: PersonalStore, ref: string): SessionSummary | undefined => {
@@ -290,11 +309,18 @@ export async function startViewer(
       return send(response, 200, activityCache.value);
     }
     if (request.method === 'GET' && url.pathname === '/api/usage') {
-      // Recomputed only when usage changed or the minute (and so "today") moved on.
+      const filter = usageFilter(url.searchParams);
+      if (filter === undefined) return send(response, 400, { error: 'invalid_filter' });
+      // Recomputed only when the question, the usage or the conversations changed, or the minute moved on.
       const stats = history.stats();
-      const key = `${history.usageStamp()}|${stats.conversations}|${Math.floor(Date.now() / 60_000)}`;
-      if (usageCache?.key !== key) usageCache = { key, value: history.usageReport() };
-      return send(response, 200, usageCache.value);
+      const key = `${url.search}|${history.usageStamp()}|${stats.conversations}|${stats.turns}|${Math.floor(Date.now() / 60_000)}`;
+      if (usageCache?.key !== key) usageCache = { key, value: history.usageReport(filter) };
+      usageCache.value.then((report) => send(response, 200, report), () => {
+        // The history was closed or deleted meanwhile.
+        usageCache = undefined;
+        send(response, 503, { error: 'personal_history_off' });
+      });
+      return;
     }
     const ask: Omit<WorkspaceRequest, 'body'> = { method: request.method ?? '', path: url.pathname, params: url.searchParams };
     if (WORKSPACE.has(resource ?? '')) {

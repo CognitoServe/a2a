@@ -848,6 +848,23 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-090 — One page for token usage, with estimated cost and cache savings (2026-12-28)
+- **Decision:** the viewer's *Token usage* page has one set of filters (period, agent, model, project) for everything on it: totals, one graph,
+  the breakdowns and the sessions, which open the conversation. It replaces the fixed day, week and 30-day panels. *Today* shows today's sums.
+- **Cost:** D-061 and D-079 refused price tables. The owner now asks for estimates for all three agents. Claude Code's own estimate is kept as it is.
+  For Codex and Antigravity the reported tokens are multiplied by the providers' standard list prices, in one small dated file (`api-prices.ts`). An unknown
+  model or a missing number gives no estimate. The page calls it an estimate, not a subscription charge.
+- **Unknown is not zero:** "–" when nobody reported a number, "+" when some requests did not. Per agent the page says how many sessions of the
+  period reported usage.
+- **Where the summary is:** *Overview* is a page of the team dashboard, which the server fills. Token usage is personal and does not go to the server, so the
+  summary is on *Today*, the first page of the personal history in the desktop app.
+- **Not holding up the agents:** the reporter that answers the page also takes the agents' events. The old report blocked it in one piece, about 6 s
+  with the most requests that are kept (100,000). The new one reads 1,000 at a time and lets events through in between.
+- **Rejected:** fetching prices from the internet (a connection for no personal gain, and a new way in); storing the cost with each request (it would keep old prices).
+- **Limits:** prices go out of date until `api-prices.ts` is updated, and old requests are shown at the prices of the list. That `gemini-4-helium` is Google's
+  `gemini-helium` is an assumption. Budgets in money still count Claude Code only.
+- **Status:** Implemented (EXP-4.74). Not pushed.
+
 ## D-089 — Antigravity's token usage comes from its own export (2026-12-28)
 - **Context:** Antigravity's hooks carry no token counts. Its transcripts do, but A2A does not read transcripts (D-053). Since 2.39.0
   Antigravity can export usage itself; that was tried live in the desktop app and the CLI (EXP-4.72).

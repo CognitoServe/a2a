@@ -1,6 +1,6 @@
 # Token usage (Level 2 Block 4, D-061)
 
-Token usage in the personal viewer (**Usage** button). It is local only, kept in the personal history, and deleted with
+Token usage in the personal viewer (**Token usage** button; today's sums are also on **Today**). It is local only, kept in the personal history, and deleted with
 each conversation. It is collected only while personal history is
 recording.
 
@@ -25,7 +25,7 @@ host name, other events, and any prompt or tool field.
 | Model | reported (`model`) | reported (`model`) |
 | Session | `session.id` (= hook `session_id`) | `conversation.id` (= hook `session_id`) |
 | Request ID (deduplication) | `request_id` | none; A2A uses a hash of session, time and counts |
-| Cost | `cost_usd`: Claude Code's own estimate at API list prices (*provider estimate*) | not reported; no verified price, so none is shown |
+| Cost | `cost_usd`: Claude Code's own estimate at API list prices (*provider estimate*) | not reported; A2A estimates it from the price list (D-090) |
 | Plan limits (5-hour, weekly) | not in telemetry; only in the status line JSON (`rate_limits`) | not in telemetry |
 | Turn placement | by time, within the turn's prompt-to-next-prompt span | same |
 
@@ -38,10 +38,22 @@ Verification:
 
 - Provider-reported: input, output and cache numbers for Claude Code; output, cache and reasoning numbers for Codex.
 - Locally calculated: Codex input without cache; all totals and averages.
-- Estimate: Claude Code's `cost_usd`, shown as an "API-equivalent estimate". It is not a Pro, Max or ChatGPT
-  subscription bill.
+- Estimate: Claude Code's `cost_usd`; for Codex and Antigravity the reported tokens times the providers' standard list prices
+  (`reporter/src/api-prices.ts`, read on 2026-12-28). It is not what a Claude, ChatGPT or Google subscription charges.
 
-A missing or malformed number is stored as unknown, never zero. Each sum shows how many requests lacked a number.
+A missing or malformed number is stored as unknown, never zero. On the page "–" means no request reported it and "+" that some did not.
+
+## How the page counts (D-090)
+
+- Input = new input + cached input + cache creation. Total = input + output. Reasoning is part of output and is not added again.
+- Cache hit = cached input ÷ input.
+- Cache savings = the same tokens at the full input price, minus the estimated cost. Writing the cache costs extra, so it can be negative. For Claude
+  Code it is given only where its own estimate fits the list price (not in fast mode, for example).
+- A model without a known price has no estimate. Gemini has none from 2027-01-12: Google then charges for cache writes, which Antigravity does not report.
+  Antigravity's `gemini-4-helium` is **assumed** to be the `gemini-helium` of Google's price page. A request over 272,000 input tokens (GPT) or
+  100,000 (Haiku 5.5) has the higher price of that page.
+- **Updating prices:** change `api-prices.ts` and its date `PRICES_READ` together. Old requests are then shown at the new prices, too.
+- "Partial" names the sessions of the period that sent no usage, per agent.
 
 ## Turning it on
 

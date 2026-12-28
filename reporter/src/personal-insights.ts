@@ -208,7 +208,7 @@ export function saveBudgets(history: PersonalStore, value: unknown): string | un
     if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0 || limit > 1e12) return 'The budget must be a number above zero.';
     if (provider !== null && !isProvider(provider)) return 'Unknown agent.';
     if (project !== null && (typeof project !== 'string' || project === '' || project.length > 60)) return 'Unknown project.';
-    if ((provider === 'codex' || provider === 'antigravity') && measure === 'cost') return `${PROVIDER_NAME[provider]} reports no cost, and A2A does not guess one. Use tokens or prompts.`;
+    if ((provider === 'codex' || provider === 'antigravity') && measure === 'cost') return `${PROVIDER_NAME[provider]} reports no cost of its own, so a cost budget cannot count it. Use tokens or prompts.`;
     budgets.push({ id: typeof v['id'] === 'string' && /^[0-9a-f-]{36}$/.test(v['id']) ? v['id'] : randomUUID(), measure, period, limit, provider, project });
   }
   history.vault.set(VAULT_NAME, budgets.length === 0 ? null : JSON.stringify(budgets));

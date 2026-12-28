@@ -2280,3 +2280,30 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Desktop app (2.42.0, the owner's own short message):** one request, 27,742 input, 0 cached, 158 output, 143 thinking, program *desktop app*, in the conversation its hooks
   reported (start, prompt and stop within 5 s). The app's own figure was not compared.
 - **Not tested:** the IDE.
+
+## EXP-4.74 — The token usage page against the agents' own numbers (2026-12-28)
+- **Question:** does the new page (D-090) show exactly what the three agents reported, and does it keep the reporter free for their events?
+- **Turned on:** with the owner's approval, after a preview and a copy of both files, `usage enable --claude --codex --yes` (0.2.8) added five variables to Claude Code's settings
+  and one marked block to Codex's. Nothing else in them changed; the hooks are as before. Undo: `a2a usage disable --yes`.
+- **Real runs, invented prompts:** Claude Code 2.1.358 (two turns), Codex 0.179.0 (two turns), Antigravity's CLI and app (one each).
+
+  | | Requests | New input | Cached | Cache creation | Output | Reasoning | Est. API cost |
+  |---|---|---|---|---|---|---|---|
+  | Claude Code, `claude-haiku-5-5` | 2 | 4 | 43,865 | 41,438 | 76 | not reported | $0.008765 |
+  | Codex, `gpt-6.2-sol` | 2 | 4,065 | 30,660 | 0 | 16 | 0 | $0.011356 |
+  | Antigravity, `gemini-4-helium` | 2 | 53,299 | 0 | not reported | 197 | 176 | $0.081426 |
+
+  Tokens equal what Claude Code, Codex and `agy` printed, and Claude Code's cost equals its own. The owner's message in the Antigravity app has no figure of its own to compare with.
+  The report was run read-only on the owner's history, on usage numbers only; a separate SQL sum gives the same 173,620 tokens in 6 requests with 6 different keys.
+- **Claude Code sends no reasoning tokens** in this event (field names listed, values of other fields not shown), so they are "not reported".
+- **Speed with 100,000 invented requests** (the most A2A keeps), longest time the reporter was held up: before 5.7 s (0.2.8), now 0.05 s. The whole report takes 1.2 s.
+- **Tests:** 9 new ones. Sums made straight from 400 invented records equal the page's for eight filters and in every breakdown; the same after a restart; the same telemetry
+  again adds nothing. Two mistakes found by them and fixed: a model called `constructor` got past the price list, and prices were given to SQLite the wrong way.
+- **Full reporter suite:** 791 tests, 789 passed, 1 skipped (real registry), 1 failed: a speed limit of the search test (1.5 s) while other programs used the whole
+  computer. It passed when run again on its own. An earlier run was stopped for the same reason: every Windows permission check ran into its time limit.
+- **In the desktop app's own window:** the separate test build (own identity, data folder and agent settings) with an invented history: *Today*, the page, its filters, and a click on a
+  session, which opened that conversation. Same totals after A2A was restarted. Pictures: `docs/testing/usage-dashboard/`. **Not yet installed** in the owner's app.
+- **Security review of the change (own review, not independent):** no new data is collected or sent; the page's question is checked (dates, agent, lengths) and used only as SQL
+  parameters or compared in memory; without the viewer's token the answer is 401; names are shown as text only; no new dependency. No finding.
+- **GitHub's checks of `d00b523`:** 5 of 7 jobs passed. The secret scan stopped at an invented marker in a test (now listed in `.gitleaksignore`). One reporter test, 60 requests at once
+  within 5 s, timed out on GitHub's slower computer; it passes here and passed there for `c2bc794`. It is not changed.

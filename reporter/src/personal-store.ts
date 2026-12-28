@@ -20,6 +20,7 @@ import { isToolRun, type Provider } from './event.js';
 import { createGithubCache, type GithubCache } from './personal-github.js';
 import { createLibrary, type Library } from './personal-library.js';
 import type { UsageSurface } from './personal-usage.js';
+import { reportUsage, usageSince, type UsageFilter, type UsageReport, type UsageTotals } from './usage-report.js';
 
 export type ResponseStatus = 'final' | 'none' | 'missing' | 'failed' | 'unavailable';
 
@@ -110,20 +111,6 @@ export interface UsageSums {
   readonly missing_cache: number;
 }
 
-export interface UsageReport {
-  readonly generated_at: string;
-  readonly last_usage_at: string | null;
-  readonly providers: readonly (UsageSums & { readonly provider: Provider })[];
-  /** Antigravity's usage by the program that sent it (D-089). */
-  readonly surfaces: readonly (UsageSums & { readonly surface: UsageSurface | null })[];
-  readonly periods: { readonly today: UsageSums; readonly yesterday: UsageSums; readonly last_7_days: UsageSums; readonly last_30_days: UsageSums };
-  readonly daily: readonly (UsageSums & { readonly day: string })[];
-  readonly weekly: readonly (UsageSums & { readonly week: string })[];
-  readonly models: readonly (UsageSums & { readonly provider: Provider; readonly model: string | null })[];
-  readonly projects: readonly (UsageSums & { readonly project: string | null; readonly sessions: number })[];
-  readonly sessions: readonly (UsageSums & { readonly session_ref: string; readonly provider: Provider; readonly title: string | null; readonly project: string | null; readonly turns: number; readonly first_at: string; readonly last_at: string })[];
-}
-
 export interface ConversationPage {
   readonly conversation: Conversation;
   /** Turns in order; with paging, the latest `limit` turns before `before`. */
@@ -192,8 +179,9 @@ export interface PersonalStore {
   addUsage(...input: { provider: Provider; sessionRef: string; at: string; requestKey: string; model: string | null; promptId: string | null; input: number | null; inputCalculated: boolean; cacheRead: number | null; cacheWrite: number | null; output: number | null; reasoning: number | null; costUsd: number | null; surface?: UsageSurface }[]): ('stored' | 'duplicate' | 'refused')[];
   /** Changes whenever usage is added or deleted: for caching reports. */
   usageStamp(): string;
-  /** Usage totals by period, day, week, provider, model, project and session; local dates. */
-  usageReport(now?: Date): UsageReport;
+  /** Usage totals over time and by provider, model, project and session; local dates. */
+  usageReport(filter?: UsageFilter): Promise<UsageReport>;
+  usageSince(from: string): Promise<UsageTotals>;
   /** Usage sums per local day, session and model in [since, until): the base of project and comparison views. */
   usageRows(since: string, until?: string): readonly (UsageSums & { readonly day: string; readonly session_ref: string; readonly provider: Provider; readonly model: string | null; readonly project: string | null })[];
   /** Models named for turns by the agent's hooks (Antigravity) since `since`, for agents that export no usage. */
@@ -886,53 +874,8 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       return `${Number(r['n'])}:${Number(r['m'] ?? 0)}`;
     },
 
-    usageReport(now = new Date()) {
-      const local = (offsetDays: number) => {
-        const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - offsetDays);
-        return d.toISOString();
-      };
-      const sums = (where: string, ...params: (string | number)[]) => toSums(q(`SELECT ${SUM_COLUMNS} FROM usage u ${where}`).get(...params) as Row);
-      const providers = (q(`SELECT u.provider, ${SUM_COLUMNS} FROM usage u GROUP BY u.provider ORDER BY u.provider`).all() as Row[]).map((r) => ({ provider: r['provider'] as Provider, ...toSums(r) }));
-      const surfaces = (q(`SELECT u.surface, ${SUM_COLUMNS} FROM usage u WHERE u.provider = 'antigravity' GROUP BY u.surface ORDER BY total DESC`).all() as Row[]).map((r) => ({ surface: (r['surface'] as UsageSurface | null) ?? null, ...toSums(r) }));
-      const daily = (q(`SELECT date(u.at, 'localtime') AS day, ${SUM_COLUMNS} FROM usage u WHERE u.at >= ? GROUP BY day ORDER BY day`).all(local(29)) as Row[]).map((r) => ({ day: r['day'] as string, ...toSums(r) }));
-      // Weeks start on Monday (local).
-      const weekly = (
-        q(`SELECT date(u.at, 'localtime', 'weekday 0', '-6 days') AS week, ${SUM_COLUMNS} FROM usage u WHERE u.at >= ? GROUP BY week ORDER BY week`).all(local(7 * 12)) as Row[]
-      ).map((r) => ({ week: r['week'] as string, ...toSums(r) }));
-      const models = (q(`SELECT u.provider, u.model, ${SUM_COLUMNS} FROM usage u GROUP BY u.provider, u.model ORDER BY total DESC`).all() as Row[]).map((r) => ({
-        provider: r['provider'] as Provider,
-        model: (r['model'] as string | null) ?? null,
-        ...toSums(r),
-      }));
-      const projects = (
-        q(
-          `SELECT COALESCE(c.custom_project, c.project) AS label, count(DISTINCT u.session_ref) AS sessions, ${SUM_COLUMNS} FROM usage u JOIN conversations c USING (session_ref) GROUP BY label ORDER BY total DESC`,
-        ).all() as Row[]
-      ).map((r) => ({ project: (r['label'] as string | null) ?? null, sessions: Number(r['sessions']), ...toSums(r) }));
-      const sessionRows = q(`SELECT u.session_ref, ${SUM_COLUMNS} FROM usage u GROUP BY u.session_ref ORDER BY total DESC LIMIT 200`).all() as Row[];
-      const sessions = sessionRows.flatMap((r) => {
-        const c = store.conversationInfo(r['session_ref'] as string);
-        return c === undefined ? [] : [{ session_ref: c.session_ref, provider: c.provider, title: c.title, project: c.project, turns: c.turns, first_at: c.first_at, last_at: c.last_at, ...toSums(r) }];
-      });
-      const last = q('SELECT max(at) AS at FROM usage').get() as Row;
-      return {
-        generated_at: now.toISOString(),
-        last_usage_at: (last['at'] as string | null) ?? null,
-        providers,
-        surfaces,
-        periods: {
-          today: sums('WHERE u.at >= ?', local(0)),
-          yesterday: sums('WHERE u.at >= ? AND u.at < ?', local(1), local(0)),
-          last_7_days: sums('WHERE u.at >= ?', local(6)),
-          last_30_days: sums('WHERE u.at >= ?', local(29)),
-        },
-        daily,
-        weekly,
-        models,
-        projects,
-        sessions,
-      };
-    },
+    usageReport: (filter = {}) => reportUsage(q, (ref) => store.conversationInfo(ref), filter),
+    usageSince: (from) => usageSince(q, from),
 
     usageRows(since, until = '\uffff') {
       return (

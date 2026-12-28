@@ -66,18 +66,8 @@ export const span = (ms) => { const s = Math.round(ms / 1000); return s < 60 ? s
 export const fmt = (n) => n >= 1e9 ? (n / 1e9).toFixed(2) + 'B' : n >= 1e6 ? (n / 1e6).toFixed(2) + 'M' : n >= 1e4 ? (n / 1e3).toFixed(1) + 'k' : String(n);
 export const usd = (v) => v === null || v === undefined ? 'not reported' : '$' + v.toFixed(v < 1 ? 4 : 2);
 export const tokText = (t) => !t ? 'no usage exported' : fmt(t.total) + ' tokens (input ' + fmt(t.input) + ' · cache read ' + fmt(t.cache_read) + ' · cache write ' + fmt(t.cache_write) + ' · output ' + fmt(t.output) + ')' + (t.incomplete ? ' · ' + t.incomplete + ' with missing numbers' : '');
-export const PARTS: [string, string, string][] = [['input', 'Input', 'var(--c1)'], ['cache_read', 'Cache read', 'var(--c2)'], ['cache_write', 'Cache write', 'var(--c3)'], ['output', 'Output', 'var(--c4)']];
 export const SVG = 'http://www.w3.org/2000/svg';
 export const svgEl = (tag: string, attrs: Record<string, unknown>): any => { const e = document.createElementNS(SVG, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
-export function split(s) {
-  const box = el('div', 'split'); const bar = el('div', 'splitbar'); const legend = el('div', 'legend small');
-  for (const [k, label, color] of PARTS) {
-    const share = s.total ? s[k] / s.total : 0;
-    const seg = el('span'); seg.style.width = (share * 100).toFixed(2) + '%'; seg.style.background = color; seg.title = label + ': ' + fmt(s[k]); bar.append(seg);
-    const item = el('span', null, label + ' ' + fmt(s[k]) + ' (' + Math.round(share * 100) + '%)'); item.style.setProperty('--c', color); legend.append(item);
-  }
-  box.append(bar, legend); return box;
-}
 // The drawing is as wide as the panel, so wide screens are filled instead of a small centred chart (BUG-03).
 export const chartWidth = () => Math.max(320, Math.min(1800, ($('detail').clientWidth || 680) - 70));
 // Bars stay slim and centred in their slot, however few there are; a few slots are all labelled, many only at the ends.
@@ -87,20 +77,6 @@ export function axis(svg, rows, labelOf, w, h) {
   if (rows.length <= 7) rows.forEach((r, i) => text(labelOf(r), (i + 0.5) * w / rows.length, 'middle'));
   else { text(labelOf(rows[0]), 0, 'start'); text(labelOf(rows[rows.length - 1]), w, 'end'); }
 }
-export function bars(rows, keyName, labelOf) {
-  const max = Math.max(1, ...rows.map((r) => r.total)); const w = chartWidth(), h = 140; const [bw, x] = slots(rows.length, w);
-  const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': 'Tokens per ' + keyName });
-  rows.forEach((r, i) => {
-    let y = h;
-    for (const [k, label, color] of PARTS) {
-      const bh = (r[k] / max) * h; if (bh <= 0) continue; y -= bh;
-      const rect = svgEl('rect', { x: x(i), y, width: bw, height: bh, rx: 2 }); rect.style.fill = color;
-      const tip = svgEl('title', {}); tip.textContent = labelOf(r) + ': ' + fmt(r.total) + ' tokens (' + label + ' ' + fmt(r[k]) + ')'; rect.append(tip); svg.append(rect);
-    }
-  });
-  axis(svg, rows, labelOf, w, h);
-  return svg;
-}
 export function table(headers, rows, extra = '') {
   const t = el('table', 'utable ' + extra); const head = el('tr'); for (const h of headers) head.append(el('th', null, h)); t.append(head);
   for (const r of rows) { const tr = el('tr'); for (const c of r.cells) { const td = el('td'); // In a row that opens something, the first cell is a button, so the keyboard reaches it; its click is the row's.
@@ -108,10 +84,6 @@ export function table(headers, rows, extra = '') {
     into.append(c); tr.append(td); } if (r.onclick) { tr.className = 'click'; tr.onclick = r.onclick; } t.append(tr); }
   return t;
 }
-/** Requests were made, but none reported its tokens (they failed): unknown, not zero (D-089). */
-export const nothingReported = (s) => s.requests > 0 && s.missing_input === s.requests && s.missing_output === s.requests;
-export const sumCells = (s) => [...(nothingReported(s) ? ['not reported', '–', '–', '–', '–'] : [fmt(s.total), fmt(s.input), fmt(s.cache_read), fmt(s.cache_write), fmt(s.output)]), String(s.requests)];
-export const SUM_HEAD = ['Total', 'Input', 'Cache read', 'Cache write', 'Output', 'Requests'];
 export const dur = (msv) => { const m = Math.round(msv / 60000); return m < 60 ? m + ' min' : (m / 60).toFixed(1) + ' h'; };
 export function simpleBars(rows, valueOf, labelOf, tipOf) {
   const max = Math.max(1, ...rows.map(valueOf)); const w = chartWidth(), h = 120; const [bw, x] = slots(rows.length, w);
@@ -182,12 +154,12 @@ export const checkbox = (label: string, checked = false) => { const l = el('labe
 
 /** Each agent keeps its chart colour everywhere, whichever others are shown. */
 export const AGENT_COLOR: Record<string, string> = { 'claude-code': 'var(--c1)', codex: 'var(--c2)', antigravity: 'var(--c3)' };
-/** Bars per day, stacked by agent; the legend names the agents that appear. */
-export function agentBars(days: { day: string }[], valuesOf: (day) => Record<string, number>, unit: string, format: (n: number) => string = String) {
+/** Bars per day (or `each`), stacked by agent; the legend names the agents that appear. */
+export function agentBars(days: { day: string }[], valuesOf: (day) => Record<string, number>, unit: string, format: (n: number) => string = String, each = 'day', none = 'none') {
   const agents = Object.keys(NAME).filter((a) => days.some((d) => valuesOf(d)[a]));
   const total = (d) => agents.reduce((sum, a) => sum + (valuesOf(d)[a] || 0), 0);
   const max = Math.max(1, ...days.map(total)); const w = chartWidth(), h = 120; const [bw, x] = slots(days.length, w);
-  const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': unit + ' per day, by agent' });
+  const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': unit + ' per ' + each + ', by agent' });
   days.forEach((d, i) => {
     let y = h; const v = valuesOf(d);
     for (const a of agents) {
@@ -196,11 +168,11 @@ export function agentBars(days: { day: string }[], valuesOf: (day) => Record<str
     }
     // The whole slot answers to the pointer, so a short bar is as easy to read as a tall one.
     const hit = svgEl('rect', { x: (i * w) / days.length, y: 0, width: w / days.length, height: h, class: 'hit' });
-    const tip = svgEl('title', {}); tip.textContent = d.day + ': ' + (agents.filter((a) => v[a]).map((a) => NAME[a] + ' ' + format(v[a])).join(', ') || 'none'); hit.append(tip); svg.append(hit);
+    const tip = svgEl('title', {}); tip.textContent = d.day + ': ' + (agents.filter((a) => v[a]).map((a) => NAME[a] + ' ' + format(v[a])).join(', ') || none); hit.append(tip); svg.append(hit);
   });
   axis(svg, days, (d) => d.day, w, h);
   const legend = el('div', 'legend tight'); for (const a of agents) { const s = el('span', null, NAME[a]); s.style.setProperty('--c', AGENT_COLOR[a]); legend.append(s); }
-  const top = days.reduce((a, d) => (total(d) > total(a) ? d : a), days[0]); if (top && total(top)) legend.append(el('em', 'muted', 'Highest: ' + format(total(top)) + ' on ' + top.day));
+  const top = days.reduce((a, d) => (total(d) > total(a) ? d : a), days[0]); if (top && total(top)) legend.append(el('em', 'muted', 'Highest: ' + format(total(top)) + ', ' + top.day));
   const box = el('div'); box.append(legend, svg); return box;
 }
 
