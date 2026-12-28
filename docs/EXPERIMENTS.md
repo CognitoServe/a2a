@@ -2277,4 +2277,6 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **On the owner's computer (0.2.8, with approval):** `usage enable --antigravity --yes` added the six variables; every other user variable is the same (hash compared). A
   program started from Explorer had them at once, without signing out. One `agy` request: 25,557 input, 0 cached, 39 output, 33 thinking, in `agy` and in A2A.
   A request to the receiver without the secret gets 401.
-- **Not tested:** the desktop app with the finished adapter (its export and its hooks were tried apart, EXP-4.72), the IDE.
+- **Desktop app (2.42.0, the owner's own short message):** one request, 27,742 input, 0 cached, 158 output, 143 thinking, program *desktop app*, in the conversation its hooks
+  reported (start, prompt and stop within 5 s). The app's own figure was not compared.
+- **Not tested:** the IDE.
