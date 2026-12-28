@@ -865,7 +865,7 @@ Proposed technology choices are never recorded as Accepted.
 - **Limits:** Windows only. Every program this user starts can read the variables, and so could send false numbers (as in D-083). Usage from while
   A2A is not running is lost. Google does not document the names; if they change, no usage arrives and A2A says so. The IDE was not
   tried: its usage would be kept without a program. If a subagent's hook fails, its usage is dropped. Antigravity must be closed and opened again.
-- **Status:** Implemented (EXP-4.73). Not installed on the owner's computer, and not turned on.
+- **Status:** Implemented (EXP-4.73). Installed on the owner's computer (0.2.8) and turned on with the owner's approval on 2026-12-28.
 
 ## D-088 — Licence: Apache 2.0 (2026-12-28)
 - **Decision (owner):** the repository is under the Apache License 2.0 (`LICENSE`).

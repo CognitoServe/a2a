@@ -753,7 +753,10 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **Antigravity usage, Block 2 on 2026-12-28 (EXP-4.72):** live check of that export, PASS for the desktop app and the CLI; no product code. The production adapter
   followed the same day (`docs/testing/antigravity-usage/block-2/README.md`).
 - **Antigravity usage, the adapter on 2026-12-28 (D-089, EXP-4.73):** built and tried live with `agy`; reporter tests 781 of 782 pass, the other one (registry) passes on its own.
-  `a2a remove` now also takes back the agents' usage settings. Not in the installed app, not turned on, not pushed: each needs the owner's approval.
+  `a2a remove` now also takes back the agents' usage settings. Not pushed.
+- **0.2.8 on 2026-12-28 (EXP-4.73):** installed on the owner's computer after an encrypted backup; history upgraded to schema 8 with every row kept, hooks and
+  settings unchanged. With the owner's approval Antigravity's usage is turned on: six user variables, nothing else changed. One real CLI request arrived with
+  `agy`'s own numbers. Open: a message from the desktop app; the server still runs the 0.2.7 dashboard, whose Connections page says Antigravity has no token counts.
 
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.

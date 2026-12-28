@@ -7,7 +7,7 @@ the receiver A2A already has for Claude Code and Codex (D-061). **Recommended: u
 **Update (Block 2, same day):** the live check passed for the desktop app and the CLI, see `docs/testing/antigravity-usage/block-2/README.md`. It settles risks 1, 4 and 5
 of section 7. The rest of this document is unchanged.
 
-**Update (Block 3, same day):** the adapter is built (D-089, EXP-4.73). It is not installed on the owner's computer and not turned on.
+**Update (Block 3, same day):** the adapter is built (D-089, EXP-4.73). It is installed on the owner's computer (0.2.8) and turned on, with the owner's approval.
 
 Each statement is marked where it matters: **[V]** verified here, **[R]** reported by others (source given), **[A]** assumption.
 

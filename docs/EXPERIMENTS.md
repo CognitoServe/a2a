@@ -2274,4 +2274,7 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Tests:** 17 new ones, on invented events: other fields filled with a marker that is then nowhere in the data folder, malformed counts, failed requests, repeats across a restart, the
   upgrade of a schema 7 history, and turning on, off and removing on a file in place of the registry. One writes real registry values under a key of its own; it runs with
   `A2A_TEST_REGISTRY=1` or on GitHub, and passed here.
-- **Not tested:** the six real variables of a Windows account with the finished adapter, the desktop app with it (its export and its hooks were tried apart, EXP-4.72), the IDE.
+- **On the owner's computer (0.2.8, with approval):** `usage enable --antigravity --yes` added the six variables; every other user variable is the same (hash compared). A
+  program started from Explorer had them at once, without signing out. One `agy` request: 25,557 input, 0 cached, 39 output, 33 thinking, in `agy` and in A2A.
+  A request to the receiver without the secret gets 401.
+- **Not tested:** the desktop app with the finished adapter (its export and its hooks were tried apart, EXP-4.72), the IDE.

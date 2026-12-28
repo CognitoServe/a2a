@@ -8,7 +8,7 @@ Teams can run their own server to see who is working on what, as far as each per
 
 A2A only watches. It cannot start, stop, instruct or approve anything for an agent.
 
-> **Status: preview, version 0.2.7.** Windows only. There is no ready-made download yet: you build it yourself, and the
+> **Status: preview, version 0.2.8.** Windows only. There is no ready-made download yet: you build it yourself, and the
 > result is not code-signed. Security was tested by the developer, not by an independent auditor.
 >
 > A2A is not related to the Agent2Agent (A2A) protocol, and not affiliated with Anthropic, OpenAI or Google.
