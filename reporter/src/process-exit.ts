@@ -8,7 +8,10 @@
  * a session that reported through this reporter was seen in the registry with a live `claude.exe` process, and a later
  * scan no longer finds that process.
  *
- * Only `pid` and `sessionId` are read from each file (bounded: 256 files of at most 64 KiB); nothing else in it (folder,
+ * The same registry shows sessions that were already open when monitoring started, whose start no hook reported
+ * (`openUnreported`, D-087).
+ *
+ * Only `pid`, `sessionId` and `startedAt` are read from each file (bounded: 256 files of at most 64 KiB); nothing else in it (folder,
  * names, status) is read into memory beyond the JSON parse, kept or sent. Session IDs and process IDs stay in this
  * process; the event carries the usual pseudonymous session reference. If the registry's format changes, files that do
  * not match are ignored and no exit is reported: the session then behaves as before.
@@ -25,6 +28,8 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export interface RegistryEntry {
   readonly pid: number;
   readonly sessionId: string;
+  /** When the session's process started, if the file says so. */
+  readonly startedAt?: number;
 }
 
 /** Reads `<dir>/<pid>.json` entries whose `pid` matches the file name. Never throws. */
@@ -49,7 +54,8 @@ export function readClaudeRegistry(dir: string = join(homedir(), '.claude', 'ses
       const pid = (parsed as Record<string, unknown>)['pid'];
       const sessionId = (parsed as Record<string, unknown>)['sessionId'];
       if (typeof pid === 'number' && Number.isSafeInteger(pid) && pid > 0 && `${pid}.json` === name && typeof sessionId === 'string' && UUID.test(sessionId)) {
-        entries.push({ pid, sessionId: sessionId.toLowerCase() });
+        const startedAt = (parsed as Record<string, unknown>)['startedAt'];
+        entries.push({ pid, sessionId: sessionId.toLowerCase(), ...(typeof startedAt === 'number' && Number.isSafeInteger(startedAt) && startedAt > 0 ? { startedAt } : {}) });
       }
     } catch {
       // unreadable or not JSON: ignored
@@ -58,6 +64,15 @@ export function readClaudeRegistry(dir: string = join(homedir(), '.claude', 'ses
     }
   }
   return entries;
+}
+
+/** A session younger than this is left to its own hook, which may still be on its way. */
+const SETTLE_MS = 60_000;
+
+/** Sessions with a live `claude.exe` that A2A has no event of (`isKnown`), with the time they really started. */
+export function openUnreported(registry: readonly RegistryEntry[], livePids: ReadonlySet<number> | undefined, isKnown: (sessionId: string) => boolean, now: number): { readonly sessionId: string; readonly startedAt: number }[] {
+  if (livePids === undefined) return [];
+  return registry.flatMap(({ pid, sessionId, startedAt }) => (startedAt !== undefined && now - startedAt >= SETTLE_MS && livePids.has(pid) && !isKnown(sessionId) ? [{ sessionId, startedAt }] : []));
 }
 
 /**

@@ -42,6 +42,11 @@ export const DEFAULT_REQUEST_TIMEOUT_MS = 10_000;
 export const DEFAULT_POLL_INTERVAL_MS = 5_000;
 export const DEFAULT_BASE_DELAY_MS = 1_000;
 export const DEFAULT_MAX_DELAY_MS = 60_000;
+/** A server on this computer is tried again sooner: it was just started, and trying costs next to nothing. */
+export const LOCAL_MAX_DELAY_MS = 5_000;
+
+/** The longest wait between attempts for a server at `address`. */
+export const longestDelay = (address: string | undefined, maxMs: number): number => (['localhost', '127.0.0.1', '::1', '[::1]'].includes(address ?? '') ? Math.min(maxMs, LOCAL_MAX_DELAY_MS) : maxMs);
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 const HEARTBEAT_PATH = '/v1/heartbeat';
 const REPORTER_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
@@ -567,7 +572,7 @@ export function createSender(options: SenderOptions): Sender {
       .then((outcome) => {
         running = undefined;
         if (outcome === 'failed') {
-          const delay = backoffDelay(counts.consecutive_failures, baseDelayMs, maxDelayMs, random);
+          const delay = backoffDelay(counts.consecutive_failures, baseDelayMs, longestDelay(connect()?.target.address, maxDelayMs), random);
           backoffUntil = Date.now() + delay;
           clearTimeout(timer);
           timer = undefined;

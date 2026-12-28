@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "A2A local reporter: observes AI coding agents and normalizes their lifecycle events.",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=24"

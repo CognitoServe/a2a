@@ -72,8 +72,8 @@ import {
   type Credential,
 } from './credential.js';
 import { scanAgents, startDiscovery } from './discovery.js';
-import { createClosedAppTracker, createExitTracker, readClaudeRegistry } from './process-exit.js';
-import { createIntegrationWatch } from './integrations.js';
+import { createClosedAppTracker, createExitTracker, openUnreported, readClaudeRegistry } from './process-exit.js';
+import { createIntegrationWatch, hookStates } from './integrations.js';
 import { createLive, LIVE_FILE_NAME } from './live.js';
 import { createNotifier, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, type HistoryEntry, type Notifier } from './notify.js';
 import { VIEWER_PORT } from './personal-viewer.js';
@@ -168,6 +168,9 @@ export interface TeamDeliveryOptions {
 export type CredentialState = 'not_enrolled' | 'enrolled' | 'refused';
 
 export const DELIVERY_FILE_NAME = 'delivery.json';
+/** References of the Claude Code sessions A2A has events of, so that an open one without any is noticed (D-087). */
+export const KNOWN_SESSIONS_FILE_NAME = 'known-sessions.json';
+const MAX_KNOWN_SESSIONS = 1_000;
 /** Random installation UUID sent with heartbeats and batches (D-033); created once, kept across restarts. */
 export const REPORTER_ID_FILE_NAME = 'reporter-id';
 const DELIVERY_VERSION = 1;
@@ -271,6 +274,18 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     let sender: Sender | undefined;
     // Sessions whose agent process exits without reporting an end (D-051); with discovery only.
     const exits = options.discoverAgents === true ? createExitTracker() : undefined;
+    const known = readKnownSessions(directory);
+    let knownChanged = false;
+    const know = (sessionRef: string) => {
+      if (known.has(sessionRef)) return;
+      known.add(sessionRef);
+      if (known.size > MAX_KNOWN_SESSIONS) known.delete(known.values().next().value as string);
+      knownChanged = true;
+    };
+    const saveKnown = () => {
+      if (knownChanged) knownChanged = !writeAtomically(directory, KNOWN_SESSIONS_FILE_NAME, `${JSON.stringify([...known])}\n`);
+    };
+    const localOnly = localOnlyReader(directory);
     const antigravityOpen = createClosedAppTracker();
     // Desktop notifications (D-062): off until the person turns them on; settings re-read at each notification.
     const notifier = createNotifier({
@@ -358,7 +373,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       },
       key: keyResult.key,
       queue: queueResult.queue,
-      localOnly: localOnlyReader(directory),
+      localOnly,
       secret,
       maxConnections,
       requestTimeoutMs,
@@ -374,6 +389,9 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
         if (now - (lastEvents[provider] ?? 0) < 60_000) return;
         lastEvents[provider] = now;
         writeAtomically(directory, LAST_EVENTS_FILE_NAME, `${JSON.stringify(Object.fromEntries(Object.entries(lastEvents).map(([k, v]) => [k, new Date(v).toISOString()])))}\n`);
+      },
+      onStored: (provider, sessionRef) => {
+        if (exits !== undefined && provider === 'claude-code') know(sessionRef);
       },
       onSessionEvent: (provider, sessionId, eventType) => {
         if (provider === 'antigravity') antigravityOpen.saw(sessionId);
@@ -425,6 +443,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     let drainTimer: NodeJS.Timeout | undefined;
     const ready = service;
     let ended = false;
+    let drained = false;
     const drain = () => {
       if (ended) return;
       const items = keptEvents(directory, DRAIN_SLICE);
@@ -434,6 +453,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
         if (retry) break; // no room for it now: it stays where it is
         removeKept(path);
       }
+      drained ||= items.length === 0;
       // In small slices, so that live hooks are answered in between.
       drainTimer = setTimeout(drain, items.length === DRAIN_SLICE && !retry ? 20 : DRAIN_POLL_MS);
       drainTimer.unref();
@@ -459,6 +479,23 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
               const event = validateEvent({ schema_version: 1, event_id: randomUUID(), provider, session_ref: ref.sessionRef, event_type: 'agent_exit', observed_at: new Date().toISOString() });
               if (event.ok && queueResult.queue.enqueue(event.event).ok) sender?.notify();
             }
+            // Claude Code sessions that were open before A2A could see them (D-087): their start, at the time it happened. Not
+            // before the events the hooks kept are in, and only while A2A's hooks are installed for every session of this user.
+            const refOf = (sessionId: string) => {
+              const ref = deriveSessionRef(keyResult.key, 'claude-code', sessionId);
+              return ref.ok ? ref.sessionRef : undefined;
+            };
+            const open = drained && !localOnly() ? openUnreported(readClaudeRegistry(), pids, (id) => known.has(refOf(id) ?? ''), Date.now()) : [];
+            if (open.length > 0 && hookStates(root).claude_code === 'installed') {
+              for (const { sessionId, startedAt } of open) {
+                const event = validateEvent({ schema_version: 1, event_id: randomUUID(), provider: 'claude-code', session_ref: refOf(sessionId), event_type: 'session_start', observed_at: new Date(startedAt).toISOString() });
+                if (!event.ok || !queueResult.queue.enqueue(event.event).ok) continue;
+                know(event.event.session_ref);
+                exits?.saw(sessionId);
+                sender?.notify();
+              }
+            }
+            saveKnown();
           })
         : undefined;
     // Which agents are connected, for the dashboard's Settings (D-056); with discovery only (the long-running reporter).
@@ -524,6 +561,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
         clearInterval(budgetTimer);
         ended = true;
         clearTimeout(drainTimer);
+        saveKnown();
         health.stop();
         live.stop();
         removeFile(join(directory, LIVE_FILE_NAME));
@@ -544,6 +582,16 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
   } catch {
     await service?.close();
     return fail('internal_error');
+  }
+}
+
+/** Never throws: without the file every open session counts as new, which only repeats its start. */
+function readKnownSessions(directory: string): Set<string> {
+  try {
+    const value: unknown = JSON.parse(readFileSync(join(directory, KNOWN_SESSIONS_FILE_NAME), 'utf8'));
+    return new Set(Array.isArray(value) ? value.filter((ref) => typeof ref === 'string').slice(-MAX_KNOWN_SESSIONS) : []);
+  } catch {
+    return new Set();
   }
 }
 
@@ -644,6 +692,8 @@ interface ServiceOptions {
   readonly onProviderEvent?: (provider: Provider) => void;
   /** A hook event of this session was stored (exit tracking, D-051). The session ID never leaves this process. */
   readonly onSessionEvent?: (provider: Provider, sessionId: string, eventType: string) => void;
+  /** An event of this session is stored, also one that was kept for later. */
+  readonly onStored?: (provider: Provider, sessionRef: string) => void;
   /** A client that holds the run's secret asked this process to stop; without it such requests are refused. */
   readonly onStop?: (() => void) | undefined;
   /** Personal history (Level 2); content requests are refused while it is not open. */
@@ -752,6 +802,7 @@ function createService(options: ServiceOptions) {
     increment(stored.duplicate ? 'duplicate' : 'accepted');
     if (provider === 'antigravity') turns.saw(sessionId, hookEvent as string);
     const { session_ref: sessionRef, event_type: type, observed_at: observed, repository: project, branch: onBranch } = event.event;
+    options.onStored?.(provider, sessionRef);
     if (!late) {
       options.onProviderEvent?.(provider);
       options.onSessionEvent?.(provider, sessionId, type);

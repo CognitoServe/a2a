@@ -848,6 +848,20 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-088 — Licence: Apache 2.0 (2026-12-28)
+- **Decision (owner):** the repository is under the Apache License 2.0 (`LICENSE`).
+
+## D-087 — One click, and sessions that were already open (2026-12-28)
+- **Decision:** *Start monitoring* goes on to the team dashboard once the server answers (personal history without a team).
+- **Open sessions:** a Claude Code session with a live process, in Claude Code's local list of sessions, of which A2A has no event is
+  reported with a `session_start` at the time it really started. From the list: process ID, session ID and, new, the start time. Nothing
+  else is kept or sent. Only while A2A's hooks are installed for every session of the user, and not in local-only use. Found within
+  about a minute of starting. The references of sessions already known are in `reporter\known-sessions.json`, so nothing is repeated.
+- **Rejected: sending a short message to each chat** (offered by the owner). A2A observes only (D-050): a message would cost usage,
+  change the conversation and could interrupt an agent at work; it is not needed for this.
+- **Limit:** Codex and Antigravity offer no such list, so a conversation there appears with its next activity.
+- **Text:** "Waiting for your instruction" instead of "... first instruction": earlier turns may not have been seen.
+
 ## D-086 — A2A starts the server that runs on the same computer (2026-12-28)
 - **Problem:** *Start monitoring* started only the reporter. With the server in Docker on the same computer and Docker off, the dashboard
   button opened a page that could not answer (reported by the owner).
@@ -857,6 +871,8 @@ Proposed technology choices are never recorded as Accepted.
   Compose project. Nothing is created, changed or stopped: *Stop monitoring* leaves the server on, since others may use it. Docker is
   run from Program Files, never from the PATH. A server elsewhere is not contacted from here.
 - **Monitoring does not wait for it:** the reporter starts on its own and keeps events until the server answers.
+- **Private copies (EXP-4.67):** when A2A was started by a program that gives it a private copy of `%LOCALAPPDATA%`, or Docker ends with
+  an error while it starts, Docker Desktop is started once by Windows Explorer, as from the Start menu.
 - **Rejected:** Docker's own start at sign-in (the person's setting), and starting the server again whenever it stops (it may be on purpose).
 
 ## D-085 — Events are kept while the reporter is away, and gaps are shown (2026-12-25)

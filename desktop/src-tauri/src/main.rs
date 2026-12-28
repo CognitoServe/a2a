@@ -475,6 +475,11 @@ fn main() {
                                 } else {
                                     start_local_server_behind(&app);
                                     let _ = cli(&rt, &["start"]);
+                                    // The dashboard too, as with the button in the window; without a team server there is none.
+                                    let team = status_json(&rt).is_ok_and(|s| s["mode"] == "team");
+                                    if team && tauri::async_runtime::block_on(open_dashboard(app.clone())).is_err() {
+                                        show_main(&app);
+                                    }
                                 }
                             }
                         });

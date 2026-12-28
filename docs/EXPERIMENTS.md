@@ -2197,3 +2197,22 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   minutes. Both fixed.
 - **Test mistakes:** started from inside the Claude app, Docker Desktop fails on a file in `AppData` (that app gives its programs a private view);
   from an ordinary terminal it works. Some early failures came from clicking before the page was ready.
+
+## EXP-4.67 — Docker Desktop's "engine.sock ... cannot be accessed by the system" (2026-12-28)
+- **Question:** why does Docker Desktop 4.69 often fail to start on the owner's computer?
+- **Observation:** its logs hold five times with this error window (21, 22, 23 and 28 December, twice on some days). Each came right after a Claude
+  Code session in the Claude desktop app had started Docker. Starts from an ordinary terminal worked.
+- **Cause (verified for the private copy):** a file made in `%LOCALAPPDATA%` by a program started from that app really lands in
+  `%LOCALAPPDATA%\Packages\<app>\LocalCache\Local`; from a terminal it does not. That private copy holds a dead `engine.sock`.
+- **Reproduced:** started from there: "backend crashed", not up after 137 s. Then started through Explorer: up in 32 s.
+- **Not verified:** others report the same message without such an app (docker/desktop-feedback issue 625); that was not seen here.
+
+## EXP-4.68 — One click, and an open session (2026-12-28)
+- **Method:** the test app with its own folders and server copy, real clicks (12 checks); a made-up session ID with a live `claude.exe`.
+- **Result:** 12 of 12. *Start monitoring* stays busy until the server answers, then opens the dashboard. The open session is stored after
+  47 s with its real start time, not without A2A's hooks, not again after a restart, and without its folder or title.
+- **On the owner's computer (0.2.7):** monitoring and Docker off, one click on *Start monitoring*: the dashboard answered after 41 s and opened in the
+  browser; no Docker crash; four open Claude Code sessions, four on the dashboard. Two things found: events waited up to a minute more, because
+  the reporter's retries had grown apart (now at most 5 s for a server on this computer); and the browser shows its privacy warning
+  first, because the server's own certificate is not trusted by Windows. That is the owner's decision.
+- **Test mistakes:** suites run at the same time hit time limits (two dashboard tests, one reporter test); alone they pass.

@@ -27,7 +27,7 @@ const make = (over: Partial<SessionView>): SessionView => ({ ...base, last_event
 
 describe('activity wording', () => {
   it('says only what the status, event type and category show', () => {
-    expect(describeActivity({ status: 'idle', last_event_type: 'session_start', last_activity: null })).toBe('Waiting for your first instruction');
+    expect(describeActivity({ status: 'idle', last_event_type: 'session_start', last_activity: null })).toBe('Waiting for your instruction');
     expect(describeActivity({ status: 'working', last_event_type: 'tool_use_start', last_activity: 'edit' })).toBe('Editing files');
     expect(describeActivity({ status: 'working', last_event_type: 'tool_use_start', last_activity: 'command' })).toBe('Running a terminal command');
     expect(describeActivity({ status: 'working', last_event_type: 'tool_use_end', last_activity: 'read' })).toBe('Working; last: reading files');
@@ -195,7 +195,7 @@ describe('views', () => {
   it('groups live agents, shows the idle and codex sessions, and the unmonitored count', async () => {
     show({ view: 'live' });
     const waiting = await screen.findByRole('region', { name: 'Idle or awaiting input' });
-    expect(within(waiting).getAllByText('Waiting for your first instruction').length).toBe(1);
+    expect(within(waiting).getAllByText('Waiting for your instruction').length).toBe(1);
     const working = screen.getByRole('region', { name: 'Working now' });
     expect(within(working).getAllByText('Codex').length).toBeGreaterThan(0);
     const unmonitoredRegion = screen.getByRole('region', { name: 'Detected but unmonitored' });

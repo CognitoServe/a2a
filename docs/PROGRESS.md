@@ -740,6 +740,11 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **0.2.6 on 2026-12-28 (D-086, EXP-4.66):** opening A2A, *Start monitoring* and *Open team dashboard* start Docker and the server when the
   server is on this computer. Installed on the owner's computer after an encrypted backup; data, hooks and enrolment kept.
 
+- **0.2.7 on 2026-12-28 (D-086 to D-088, EXP-4.67, 4.68):** one click starts everything and opens the dashboard; A2A gets past Docker's
+  `engine.sock` error; Claude Code sessions that were already open are connected; Apache 2.0 licence. App and server updated on the owner's
+  computer after an encrypted backup. Reporter tests 759 of 763 with another project loading the computer; the other four pass alone.
+  Open: whether Windows should trust the server's own certificate (the browser warns until then).
+
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing, and pushing.
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on pushing and releasing.

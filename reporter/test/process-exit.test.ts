@@ -7,15 +7,15 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, describe, it } from 'node:test';
 
-import { createExitTracker, readClaudeRegistry } from '../src/process-exit.js';
+import { createExitTracker, openUnreported, readClaudeRegistry } from '../src/process-exit.js';
 
 const dir = mkdtempSync(join(tmpdir(), 'a2a-registry-'));
 after(() => rmSync(dir, { recursive: true, force: true }));
 
 describe('Claude Code session registry', () => {
-  it('reads only pid and sessionId of well-formed files whose name is the pid', () => {
+  it('reads only pid, sessionId and startedAt of well-formed files whose name is the pid', () => {
     const a = randomUUID();
-    writeFileSync(join(dir, '100.json'), JSON.stringify({ pid: 100, sessionId: a.toUpperCase(), cwd: 'C:\\private', name: 'secret title' }));
+    writeFileSync(join(dir, '100.json'), JSON.stringify({ pid: 100, sessionId: a.toUpperCase(), startedAt: 1_700_000_000_000, cwd: 'C:\\private', name: 'secret title' }));
     writeFileSync(join(dir, '101.json'), JSON.stringify({ pid: 999, sessionId: randomUUID() })); // name and pid differ
     writeFileSync(join(dir, '102.json'), JSON.stringify({ pid: 102, sessionId: 'not-a-uuid' }));
     writeFileSync(join(dir, '103.json'), 'not json');
@@ -23,12 +23,32 @@ describe('Claude Code session registry', () => {
     writeFileSync(join(dir, '105.key'), 'ignored');
     mkdirSync(join(dir, '106.json'));
     const entries = readClaudeRegistry(dir);
-    assert.deepEqual(entries, [{ pid: 100, sessionId: a }]);
-    assert.deepEqual(Object.keys(entries[0] ?? {}).sort(), ['pid', 'sessionId']);
+    assert.deepEqual(entries, [{ pid: 100, sessionId: a, startedAt: 1_700_000_000_000 }]);
+    assert.deepEqual(Object.keys(entries[0] ?? {}).sort(), ['pid', 'sessionId', 'startedAt']);
   });
 
   it('returns nothing for a missing folder', () => {
     assert.deepEqual(readClaudeRegistry(join(dir, 'missing')), []);
+  });
+});
+
+describe('sessions that were open before A2A could see them (D-087)', () => {
+  const now = 1_800_000_000_000;
+  const entry = (pid: number, startedAt?: number) => ({ pid, sessionId: randomUUID(), ...(startedAt === undefined ? {} : { startedAt }) });
+
+  it('reports an open one A2A has no event of, with the time it really started', () => {
+    const open = entry(1, now - 3_600_000);
+    assert.deepEqual(openUnreported([open], new Set([1]), () => false, now), [{ sessionId: open.sessionId, startedAt: open.startedAt }]);
+  });
+
+  it('leaves out known ones, ended ones, one without a start time and one that has only just started', () => {
+    const known = entry(1, now - 3_600_000);
+    const entries = [known, entry(2, now - 3_600_000), entry(3), entry(4, now - 5_000)];
+    assert.deepEqual(openUnreported(entries, new Set([1, 3, 4]), (id) => id === known.sessionId, now), []);
+  });
+
+  it('concludes nothing without a process list', () => {
+    assert.deepEqual(openUnreported([entry(1, now - 3_600_000)], undefined, () => false, now), []);
   });
 });
 

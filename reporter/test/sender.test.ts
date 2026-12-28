@@ -9,7 +9,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { describe, it } from 'node:test';
 
 import type { NormalizedEvent } from '../src/event.js';
-import { backoffDelay, createSender, isValidToken, parseServerUrl, validateIngestionResponse } from '../src/sender.js';
+import { backoffDelay, createSender, isValidToken, longestDelay, parseServerUrl, validateIngestionResponse } from '../src/sender.js';
 
 function event(): NormalizedEvent {
   return {
@@ -76,6 +76,12 @@ describe('isValidToken', () => {
 });
 
 describe('backoffDelay: exponential with equal jitter', () => {
+  it('tries a server on this computer again within seconds, any other within a minute', () => {
+    for (const here of ['localhost', '127.0.0.1', '::1']) assert.equal(longestDelay(here, 60_000), 5_000);
+    for (const elsewhere of ['a2a.example.com', '192.168.1.4', 'localhost.example.com', undefined]) assert.equal(longestDelay(elsewhere, 60_000), 60_000);
+    assert.equal(longestDelay('localhost', 100), 100, 'never longer than asked for');
+  });
+
   it('doubles per failure between half and all of the exponential delay, capped at the maximum', () => {
     assert.equal(backoffDelay(1, 1000, 60_000, () => 0), 500);
     assert.equal(backoffDelay(1, 1000, 60_000, () => 0.999999), 1000);

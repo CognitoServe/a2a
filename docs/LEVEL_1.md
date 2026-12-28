@@ -9,7 +9,7 @@ dashboard to Level 0 (`docs/PERSONAL_V1.md`). Decisions D-045 to D-050; evidence
 | Block | What | Where |
 |---|---|---|
 | A Discovery | Claude Code and Codex agent processes counted per device every 60 s (counts only); shown as "Detected but unmonitored" when more run than report | `reporter/src/discovery.ts`, heartbeat `processes`, `GET /v1/devices` (D-048) |
-| B States | **Idle** ("Waiting for your first instruction") after a start with no turn; lifecycle, activity, connectivity, coverage and availability shown separately | `server/src/state.ts` (D-046) |
+| B States | **Idle** ("Waiting for your instruction") after a start with no turn; lifecycle, activity, connectivity, coverage and availability shown separately | `server/src/state.ts` (D-046) |
 | C Activity | Category per tool and permission event: read, search, edit, create, command, web, delegate, other; timeline rows such as "Started editing files" | `reporter/src/providers/activity.ts`, `events.activity` (D-045) |
 | D Identity | Owner-given session names (up to 60 characters); titles fall back to folder label, then provider and short reference; filters by provider, status, project, device and person | `POST /v1/sessions/:ref/name`, `session_names` (D-047) |
 | E Dashboard | Overview, Live agents, Activity history, Devices and connections, Settings; grouped live view; defined counters; system health in the sidebar | `dashboard/src/components/Views.tsx`, `views.ts` (D-049) |
@@ -51,7 +51,7 @@ for Level 0, not re-run for Level 1.
 1. Build: `npm run build` in `reporter/`, `server/` and `dashboard/`.
 2. Start a throwaway stack: `node server/dist/server/scripts/dev-stack.js`, then open the printed dashboard address.
 3. Start `claude --settings <printed settings file>` and leave it without a prompt: Live agents → "Idle or awaiting
-   input" shows it as Idle, "Waiting for your first instruction".
+   input" shows it as Idle, "Waiting for your instruction".
 4. Ask it to read a file, then to edit one: the card says "Reading files" / "Editing files" while each tool runs;
    the timeline shows "Started reading files", "Finished editing files" and so on.
 5. Open the session's details, choose **Name it**, enter a name: the card title changes; teammates never see it.

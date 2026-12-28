@@ -242,7 +242,13 @@ $('agents-next').onclick = () => {
 $('agents-skip').onclick = () => run('Saving', async () => { await invoke('set_autostart', { on: $('autostart-first').checked }); save({ skipped: true, done: true }); forced = undefined; });
 $('check-done').onclick = () => { save({ done: true }); forced = undefined; render(); };
 $('dashboard').onclick = () => run(state.server_here ? 'Opening the dashboard. If your server is off, it is started first; that can take a few minutes' : 'Opening the dashboard in your browser', () => invoke('open_dashboard'));
-$('toggle').onclick = () => run($('toggle').textContent, async () => { await invoke('action', { name: state.status.running ? 'stop' : 'start' }); });
+// One click: monitoring, the server if it is on this computer, and then the page that shows it.
+$('toggle').onclick = () => run($('toggle').textContent, async () => {
+  if (state.status.running) { await invoke('action', { name: 'stop' }); return; }
+  await invoke('action', { name: 'start' });
+  if (state.status.mode === 'team') await invoke('open_dashboard');
+  else if (state.status.personal) await invoke('open_history');
+});
 $('history').onclick = () => state.status.personal
   ? run('Opening personal history', () => invoke('open_history'))
   : run('Turning on personal history. It stays on this computer', async () => { await invoke('action', { name: 'personal_on' }); return 'Personal history is on. New conversations are kept on this computer only.'; });
@@ -255,7 +261,8 @@ refresh();
 let waited = 0;
 setInterval(() => {
   waited += 4;
-  const checking = !$('s-check').hidden;
+  // Soon again while waiting for an agent, or for the server to be reached.
+  const checking = !$('s-check').hidden || state?.status.delivery_failures >= 3;
   if (busy || document.hidden || linking || (!checking && waited < 30)) return;
   waited = 0;
   refresh();

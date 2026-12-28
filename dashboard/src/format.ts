@@ -17,7 +17,7 @@ export const STATUS_ORDER: readonly SessionStatus[] = ['needs_approval', 'failed
 
 /** Meanings from docs/PRODUCT.md. */
 export const STATUS_DESCRIPTION: Readonly<Record<SessionStatus, string>> = {
-  idle: 'Open and waiting for its first instruction. No turn has been observed yet.',
+  idle: 'Open and waiting for an instruction. No turn has been observed yet.',
   working: 'Currently performing work.',
   needs_approval: 'Waiting for a permission decision.',
   your_turn: 'Finished responding. This does not mean the task succeeded.',
@@ -130,7 +130,7 @@ export function describeActivity(session: Pick<SessionView, 'status' | 'last_eve
   const activity = session.last_activity === null ? undefined : ACTIVITY_TEXT[session.last_activity];
   switch (session.status) {
     case 'idle':
-      return 'Waiting for your first instruction';
+      return 'Waiting for your instruction';
     case 'needs_approval':
       return activity === undefined ? 'Waiting for your permission' : `Waiting for permission: ${activity.noun}`;
     case 'your_turn':

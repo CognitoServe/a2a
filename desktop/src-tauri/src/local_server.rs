@@ -16,6 +16,8 @@ use crate::NO_WINDOW;
 pub type Step = &'static str;
 
 const DOCKER_WAIT: Duration = Duration::from_secs(240);
+/// Docker reports no status while it begins to start.
+const DOCKER_GRACE: Duration = Duration::from_secs(45);
 const SERVER_WAIT: Duration = Duration::from_secs(120);
 
 /// One start at a time; whoever comes second waits and then finds it running.
@@ -80,6 +82,34 @@ fn wait_until(limit: Duration, mut test: impl FnMut() -> bool) -> bool {
     }
 }
 
+/// Some programs start others with a private copy of `%LOCALAPPDATA%` (the Claude desktop app does). Docker Desktop cannot
+/// start there: it finds a dead socket file it can neither use nor delete, and shows an error (EXP-4.67).
+fn private_view() -> bool {
+    let Some(folder) = std::env::var_os("LOCALAPPDATA") else { return false };
+    let probe = Path::new(&folder).join(format!("a2a-{}.tmp", std::process::id()));
+    if std::fs::write(&probe, "").is_err() {
+        return false;
+    }
+    let real = std::fs::canonicalize(&probe);
+    let _ = std::fs::remove_file(&probe);
+    real.is_ok_and(|path| is_private(&path.to_string_lossy()))
+}
+
+fn is_private(path: &str) -> bool {
+    path.to_ascii_lowercase().contains("\\localcache\\")
+}
+
+/// Starts Docker Desktop. `plainly`: by Windows Explorer, as from the Start menu, so outside any private copy.
+fn start_docker(folder: &Path, plainly: bool) -> bool {
+    let program = folder.join("Docker Desktop.exe");
+    if plainly {
+        let Some(windows) = std::env::var_os("SystemRoot") else { return false };
+        return Command::new(Path::new(&windows).join("explorer.exe")).arg(program).spawn().is_ok();
+    }
+    // Docker's own command starts it in the background; older versions do not have it.
+    docker(folder, 60, &["desktop", "start", "--detach"]).is_some() || Command::new(program).spawn().is_ok()
+}
+
 fn engine_runs(folder: &Path) -> bool {
     docker(folder, 10, &["version", "--format", "{{.Server.Version}}"]).is_some_and(|v| !v.trim().is_empty())
 }
@@ -128,11 +158,22 @@ pub fn start(port: u16, say: impl Fn(Step)) -> Result<(), Step> {
     let folder = folder.ok_or("docker_missing")?;
     if !engine_runs(&folder) {
         say("docker");
-        // Docker's own command starts it in the background; older versions do not have it.
-        if docker(&folder, 60, &["desktop", "start", "--detach"]).is_none() {
-            Command::new(folder.join("Docker Desktop.exe")).spawn().map_err(|_| "docker_failed")?;
+        if !start_docker(&folder, private_view()) {
+            return Err("docker_failed");
         }
-        if !wait_until(DOCKER_WAIT, || engine_runs(&folder)) {
+        // Docker can end with an error while it starts; a second start, as a plain Windows program, gets past that.
+        let (since, mut again) = (Instant::now(), false);
+        let runs = wait_until(DOCKER_WAIT, || {
+            if engine_runs(&folder) {
+                return true;
+            }
+            if !again && since.elapsed() > DOCKER_GRACE && docker(&folder, 10, &["desktop", "status"]).is_none() {
+                again = true;
+                start_docker(&folder, true);
+            }
+            false
+        });
+        if !runs {
             return Err("docker_failed");
         }
     }
@@ -166,6 +207,12 @@ mod tests {
         for elsewhere in ["https://a2a.example.com:8443", "https://localhost.example.com", "https://192.168.1.4:8443", "nonsense", ""] {
             assert_eq!(local_port(elsewhere), None, "{elsewhere}");
         }
+    }
+
+    #[test]
+    fn a_private_copy_of_the_data_folder_is_recognised() {
+        assert!(is_private(r"\\?\C:\Users\x\AppData\Local\Packages\App_1\LocalCache\Local\a2a-1.tmp"));
+        assert!(!is_private(r"\\?\C:\Users\x\AppData\Local\a2a-1.tmp"));
     }
 
     #[test]

@@ -1,6 +1,7 @@
 [package]
 name = "a2a-desktop"
-version = "0.2.6"
+version = "0.2.7"
+license = "Apache-2.0"
 description = "A2A desktop client"
 edition = "2021"
 publish = false

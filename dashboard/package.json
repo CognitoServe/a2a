@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "description": "A2A dashboard: read-only session status views, served with a local proxy that holds the development token.",
   "private": true,
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "type": "module",
   "engines": {
     "node": ">=24"
