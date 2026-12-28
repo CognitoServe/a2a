@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-25
+Last updated: 2026-12-28
 
 | Item | State |
 |---|---|
@@ -736,6 +736,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   a crash and shows gaps. CI is written but has never run. **Applied on 2026-12-25 at 19:33** with the
   owner's approval, after an encrypted backup that was checked: server with migration 0015 (all rows kept, this computer only), then app
   0.2.5 (installed files equal the built ones, history intact, no event lost during the update).
+
+- **0.2.6 on 2026-12-28 (D-086, EXP-4.66):** opening A2A, *Start monitoring* and *Open team dashboard* start Docker and the server when the
+  server is on this computer. Installed on the owner's computer after an encrypted backup; data, hooks and enrolment kept.
 
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing, and pushing.

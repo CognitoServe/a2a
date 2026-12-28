@@ -34,6 +34,16 @@ const LINK_FAILED = {
   stopped: 'The connection was interrupted. Try again.',
 };
 
+// Starting the server on this computer (only when it is here): the steps, and what to do when it did not work.
+const SERVER_START = {
+  docker: 'Starting Docker, then your A2A server. This can take a few minutes. Agents are not affected.',
+  server: 'Starting your A2A server. Agents are not affected.',
+  docker_missing: 'Your A2A server runs in Docker Desktop, which was not found on this computer. Install it, then try again.',
+  docker_failed: 'Docker Desktop did not start. Open it yourself and see what it says, then try again.',
+  not_here: 'Docker is running, but your A2A server is not set up in it. Set it up again as its guide describes, then try again.',
+  server_failed: 'Docker is running, but your A2A server did not start. Docker Desktop shows why under Containers.',
+};
+
 async function run(label, fn) {
   if (busy) return;
   busy = true;
@@ -41,7 +51,7 @@ async function run(label, fn) {
   for (const b of document.querySelectorAll('button')) b.disabled = true;
   say(label + '…', true);
   try { const text = await fn(); say(text || '', true); }
-  catch (error) { say(String(error).split('\n').filter(Boolean).slice(-3).join('\n')); }
+  catch (error) { say((SERVER_START[error] || String(error)).split('\n').filter(Boolean).slice(-3).join('\n')); }
   finally { busy = false; document.body.classList.remove('busy'); for (const b of document.querySelectorAll('button')) b.disabled = false; await refresh(); }
 }
 
@@ -153,8 +163,11 @@ function render() {
   const notices = [];
   if (s.mode === 'team' && s.server.credential === 'refused') {
     notices.push(notice('Your team’s server no longer accepts this computer: it was removed there, or you left the workspace. Personal history keeps working.', 'Connect again', () => { $('server').value = s.server.url; choosing = true; forced = undefined; render(); }));
+  } else if (s.mode === 'team' && SERVER_START[state.server_start]) {
+    const starting = ['docker', 'server'].includes(state.server_start);
+    notices.push(notice(SERVER_START[state.server_start] + (s.waiting ? ' ' + s.waiting + ' events wait on this computer and are sent when it answers.' : ''), starting ? undefined : 'Try again', startServer));
   } else if (s.mode === 'team' && s.running && s.delivery_failures >= 3) {
-    notices.push(notice('Your team’s server cannot be reached right now. ' + (s.waiting ? s.waiting + ' events wait on this computer' : 'New events wait on this computer') + ' and are sent when it answers. Personal history keeps working.'));
+    notices.push(notice('Your team’s server cannot be reached right now. ' + (s.waiting ? s.waiting + ' events wait on this computer' : 'New events wait on this computer') + ' and are sent when it answers. Personal history keeps working.', state.server_here ? 'Start the server' : undefined, startServer));
   }
   // Nothing is hidden about times nobody was watching: the latest one of the last day, and events that got lost.
   const gap = (s.gaps || []).filter((g) => g.reason === 'not_running' && Date.now() - Date.parse(g.to) < 86400000).pop();
@@ -167,6 +180,10 @@ function render() {
     : ['Using A2A with a team? ', button('Join my team', () => { choosing = true; forced = undefined; render(); })]));
 }
 function button(text, action) { const b = element('button', 'link', text); b.onclick = action; return b; }
+
+const startServer = () => run('Starting your server', async () => { await invoke('action', { name: 'start_server' }); });
+// While a button is at work the steps go to its line; otherwise the notice shows them.
+listen('server', ({ payload: step }) => { if (!busy) refresh(); else if (SERVER_START[step]) say(SERVER_START[step], true); });
 
 async function refresh() {
   try { state = await invoke('state'); render(); }
@@ -224,7 +241,7 @@ $('agents-next').onclick = () => {
 };
 $('agents-skip').onclick = () => run('Saving', async () => { await invoke('set_autostart', { on: $('autostart-first').checked }); save({ skipped: true, done: true }); forced = undefined; });
 $('check-done').onclick = () => { save({ done: true }); forced = undefined; render(); };
-$('dashboard').onclick = () => run('Opening the dashboard in your browser', () => invoke('open_dashboard'));
+$('dashboard').onclick = () => run(state.server_here ? 'Opening the dashboard. If your server is off, it is started first; that can take a few minutes' : 'Opening the dashboard in your browser', () => invoke('open_dashboard'));
 $('toggle').onclick = () => run($('toggle').textContent, async () => { await invoke('action', { name: state.status.running ? 'stop' : 'start' }); });
 $('history').onclick = () => state.status.personal
   ? run('Opening personal history', () => invoke('open_history'))

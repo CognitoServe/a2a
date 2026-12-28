@@ -42,6 +42,8 @@ Electron's real advantage is one language and one bundled Node.js. It lost on ha
 - First run: *Just this computer* or *With a team* (approved in the browser, D-070), then which agents to connect, then a
   check. Hooks and private history are separate choices; history is off unless ticked. It is recording before hooks are
   added, so the first turn is not missed. An interrupted setup resumes where it stopped.
+- **A server on this computer** (address `localhost`) is started with monitoring: Docker Desktop if it is off, then the server (D-086).
+  A2A never stops it. Docker Desktop must be installed and the server set up once (`docs/DEPLOYMENT.md`).
 - *Set up* means A2A's hooks are in the agent's settings. *Reporting* appears only after a real event from that agent.
 - **Upgrade:** closes A2A, stops the reporter, replaces files, starts A2A again. Data, settings and hooks stay.
 - **Interrupted upgrade:** data and hooks stay, but monitoring is off and the hooks may point to an incomplete program

@@ -8,7 +8,7 @@ Teams can run their own server to see who is working on what, as far as each per
 
 A2A only watches. It cannot start, stop, instruct or approve anything for an agent.
 
-> **Status: preview, version 0.2.5.** Windows only. There is no ready-made download yet: you build it yourself, and the
+> **Status: preview, version 0.2.6.** Windows only. There is no ready-made download yet: you build it yourself, and the
 > result is not code-signed. Security was tested by the developer, not by an independent auditor.
 >
 > A2A is not related to the Agent2Agent (A2A) protocol, and not affiliated with Anthropic, OpenAI or Google.
@@ -94,6 +94,8 @@ The server runs in Docker with its own PostgreSQL database. With a certificate i
 ```powershell
 docker compose up -d --build --wait
 ```
+
+If the server runs on your own computer, A2A starts Docker and the server for you from then on.
 
 By default only the same computer can reach it. Certificate, first account, backups and updates:
 [deployment guide](docs/DEPLOYMENT.md). For a server on the internet: [hosting guide](docs/HOSTING.md), not yet tried on a real host.

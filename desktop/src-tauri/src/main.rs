@@ -3,9 +3,12 @@
 //! The reporter is the same Node.js program as before, shipped with its own `node.exe` under `runtime\`. This shell never
 //! reads conversation content: it runs fixed `a2a.js` commands (status, start, stop, local-only, link, unlink, connect, personal)
 //! and opens the local personal-history viewer in a second window. Closing a window does not stop monitoring; the
-//! tray stays until "Exit A2A", which also stops the reporter.
+//! tray stays until "Exit A2A", which also stops the reporter. A team server on this computer is started with monitoring
+//! (`local_server.rs`), and never stopped from here.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod local_server;
 
 use std::io::{BufRead, BufReader};
 use std::os::windows::process::CommandExt;
@@ -184,7 +187,36 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> 
 struct State {
     version: String,
     autostart: bool,
+    /// How starting the server on this computer goes (`local_server::Step`).
+    server_start: local_server::Step,
+    /// The server is on this computer, so A2A can start it.
+    server_here: bool,
     status: serde_json::Value,
+}
+
+#[derive(Default)]
+struct ServerStart(Mutex<local_server::Step>);
+
+fn server_step(app: &AppHandle, step: local_server::Step) {
+    if let Ok(mut now) = app.state::<ServerStart>().0.lock() {
+        *now = step;
+    }
+    let _ = app.emit_to("main", "server", step);
+}
+
+/// Starts the server this computer reports to, if it is on this computer and not running, and waits for it.
+fn start_local_server(app: &AppHandle) -> Result<(), local_server::Step> {
+    let port = runtime(app).ok().and_then(|rt| status_json(&rt).ok()).and_then(|s| s["server"]["url"].as_str().and_then(local_server::local_port));
+    let Some(port) = port else { return Ok(()) };
+    let result = local_server::start(port, |step| server_step(app, step));
+    server_step(app, result.err().unwrap_or_default());
+    result
+}
+
+/// The same without waiting: monitoring does not depend on it, and events are kept until the server answers.
+fn start_local_server_behind(app: &AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || start_local_server(&app));
 }
 
 fn status_json(rt: &Runtime) -> Result<serde_json::Value, String> {
@@ -197,7 +229,14 @@ async fn state(app: AppHandle) -> Result<State, String> {
     let rt = runtime(&app)?;
     let autostart = app.autolaunch().is_enabled().unwrap_or(false);
     let version = app.package_info().version.to_string();
-    blocking(move || status_json(&rt).map(|status| State { version, autostart, status })).await?
+    let server_start = app.state::<ServerStart>().0.lock().map(|step| *step).unwrap_or_default();
+    blocking(move || {
+        status_json(&rt).map(|status| {
+            let server_here = status["server"]["url"].as_str().and_then(local_server::local_port).is_some();
+            State { version, autostart, server_start, server_here, status }
+        })
+    })
+    .await?
 }
 
 /// The full text status, for "Details".
@@ -210,6 +249,10 @@ async fn details(app: AppHandle) -> Result<String, String> {
 /// The fixed actions the window may ask for; nothing else reaches the command line.
 #[tauri::command]
 async fn action(app: AppHandle, name: String) -> Result<String, String> {
+    if name == "start_server" {
+        start_local_server_behind(&app);
+        return Ok(String::new());
+    }
     let rt = runtime(&app)?;
     let steps: Vec<Vec<&'static str>> = match name.as_str() {
         "start" => vec![vec!["start"]],
@@ -227,6 +270,10 @@ async fn action(app: AppHandle, name: String) -> Result<String, String> {
     blocking(move || {
         let mut said = Vec::new();
         for step in steps {
+            // On its own: a reporter that is slow to start does not hold the server up.
+            if step == ["start"] {
+                start_local_server_behind(&app);
+            }
             let (code, text) = cli(&rt, &step)?;
             said.push(text);
             if code != 0 {
@@ -318,10 +365,13 @@ fn cancel_link(app: AppHandle) {
     stop_linking(&app);
 }
 
-/// Opens the dashboard of the server this computer is connected to, in the person's browser.
+/// Opens the dashboard of the server this computer is connected to, in the person's browser. A server on this computer is
+/// started first, so that the browser never opens a page that cannot answer.
 #[tauri::command]
 async fn open_dashboard(app: AppHandle) -> Result<(), String> {
     let rt = runtime(&app)?;
+    let starter = app.clone();
+    blocking(move || start_local_server(&starter)).await?.map_err(str::to_string)?;
     let status = blocking(move || status_json(&rt)).await??;
     let Some(origin) = status["server"]["url"].as_str().and_then(https_origin) else { return Err("not connected to a server".into()) };
     open_in_browser(&app, &origin)
@@ -395,6 +445,7 @@ fn main() {
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_opener::init())
         .manage(Linking::default())
+        .manage(ServerStart::default())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_ARG])))
         .invoke_handler(tauri::generate_handler![state, details, action, link, cancel_link, open_dashboard, set_autostart, open_history, exit_app])
         .setup(|app| {
@@ -419,7 +470,12 @@ fn main() {
                         let app = app.clone();
                         std::thread::spawn(move || {
                             if let Ok(rt) = runtime(&app) {
-                                let _ = cli(&rt, &[if reporter_running(&rt) { "stop" } else { "start" }]);
+                                if reporter_running(&rt) {
+                                    let _ = cli(&rt, &["stop"]);
+                                } else {
+                                    start_local_server_behind(&app);
+                                    let _ = cli(&rt, &["start"]);
+                                }
                             }
                         });
                     }
@@ -437,6 +493,7 @@ fn main() {
             // every 9 s. The menu is only replaced when something changed, so an open menu is left alone.
             std::thread::spawn(move || {
                 let Ok(rt) = runtime(&handle) else { return };
+                start_local_server_behind(&handle);
                 if configured(&rt) && !reporter_running(&rt) {
                     let _ = cli(&rt, &["start"]);
                 }

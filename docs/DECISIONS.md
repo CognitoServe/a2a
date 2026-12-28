@@ -848,6 +848,17 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-086 — A2A starts the server that runs on the same computer (2026-12-28)
+- **Problem:** *Start monitoring* started only the reporter. With the server in Docker on the same computer and Docker off, the dashboard
+  button opened a page that could not answer (reported by the owner).
+- **Decision:** when the server's address is this computer, opening A2A, *Start monitoring*, *Open team dashboard* and *Start the server*
+  start Docker Desktop if needed, then the server's two existing containers. The dashboard opens only when the server is healthy.
+- **Limits, on purpose:** only a container of the image `a2a-server` published on the port of the address, and the database of the same
+  Compose project. Nothing is created, changed or stopped: *Stop monitoring* leaves the server on, since others may use it. Docker is
+  run from Program Files, never from the PATH. A server elsewhere is not contacted from here.
+- **Monitoring does not wait for it:** the reporter starts on its own and keeps events until the server answers.
+- **Rejected:** Docker's own start at sign-in (the person's setting), and starting the server again whenever it stops (it may be on purpose).
+
 ## D-085 — Events are kept while the reporter is away, and gaps are shown (2026-12-25)
 - **Context:** status counted 134 lost events: 122 because no reporter ran, 10 without an answer in time, 2 at the hook's own time
   limit. 107 of the 122 fall into ten minutes of 2026-12-24 (00:30 local), while a new build was put in and the reporter

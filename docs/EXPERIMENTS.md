@@ -2186,3 +2186,14 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Checked:** after `ANALYZE` the same, unchanged query took 0.23 to 0.54 s instead of 4.2 to 4.6 s.
 - **Meaning:** PostgreSQL collects statistics itself, normally within about a minute, so this concerns a new or just restored database for a
   short time (assumption for the owner's server: not measured there). The test now runs `ANALYZE` first; the product is unchanged.
+
+## EXP-4.66 — Starting Docker and the server from the app (2026-12-28)
+- **Question:** does A2A bring everything up by itself, and only its own server?
+- **Method:** the test identity of the app with its own folders, a second copy of the server (own project, port 18444), and clicks on
+  the real buttons. Two unit tests for the address and for choosing the container.
+- **Result:** Docker Desktop fully off: server ready 75 s after opening the app. Docker on, server off: ready in 11 to 19 s after opening
+  the app, 15 to 17 s after *Start monitoring*, 13 to 14 s after *Open team dashboard*. The real server and other projects were not touched.
+- **Found on the way:** steps were not shown while a button was at work; and a server stopped during the wait was waited for for two
+  minutes. Both fixed.
+- **Test mistakes:** started from inside the Claude app, Docker Desktop fails on a file in `AppData` (that app gives its programs a private view);
+  from an ordinary terminal it works. Some early failures came from clicking before the page was ready.
