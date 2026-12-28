@@ -2317,3 +2317,6 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Upgrade** from 0.2.8, a crash while writing, and back again: every row kept, nothing twice.
 - **Suites:** reporter 790 of 791 (1 skipped), server 445, dashboard 108. **Changed:** one test's waiting time (5 to 20 s, for GitHub's slower computer) and `docs/USAGE.md`. No product code.
 - **A mistake of mine:** four of the runs had `--tools ""` without `--strict-mcp-config`; Claude Code then sent every connector's tool descriptions, 500,000 tokens each. The script now leaves connectors out.
+- **On the owner's computer (0.2.9, 2026-12-29, with approval):** installed after an encrypted, verified backup with the server's database. Installed files equal the tested build. Schema 8 as before; no row
+  gone; only the two conversations active at that time had changed; hooks, agent settings and keys are the same. Six filters of the installed page equal the database (6 to 85 ms), and one live
+  Claude Code request arrived with equal numbers. The page was asked through its own interface, not photographed, because it holds private titles.

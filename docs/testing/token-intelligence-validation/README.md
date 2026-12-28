@@ -1,5 +1,7 @@
 # Block 5: token usage, validated (2026-12-28/29)
 
+**Afterwards:** installed as 0.2.9 on 2026-12-29 (end of EXP-4.75). The text below is from before that.
+
 **Verdict: PASS**, with one limit no change in A2A can remove (Claude Code's last report can be lost). Marks: **[V]** verified here, **[A]** assumption.
 Tested: the build with the new page (`a63f70a`). **The owner's installed A2A is still 0.2.8 with the older page** [V], so the page itself was tested in
 separate folders with invented data, and its calculation read-only on the installed history. This is a self-test, not an independent audit.

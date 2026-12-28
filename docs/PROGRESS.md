@@ -761,7 +761,7 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   summary on *Today*. Usage is turned on for all three agents on the owner's computer, with approval; their real numbers match exactly. Committed locally, not pushed and not
   installed. Still open: the running server shows the 0.2.7 dashboard with the old Antigravity text until it is updated.
 - **Token usage validated on 2026-12-29 (EXP-4.75):** accuracy, security, speed at 1,000 to 100,000 records, upgrade and all suites passed. Known limit: Claude Code's last report is lost when
-  A2A cannot answer within about 2 s of its exit. The page is still not installed (the owner's app is 0.2.8), nothing pushed, no server deployed.
+  A2A cannot answer within about 2 s of its exit. Installed as 0.2.9 the same day, after a backup; every row kept. Nothing pushed, no server deployed.
 
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.
