@@ -9,7 +9,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 import { after, before, describe, it } from 'node:test';
 
 import type { FastifyInstance } from 'fastify';
@@ -33,7 +33,10 @@ const BASE = mkdtempSync(join(tmpdir(), 'a2a-device-test-'));
 const root = join(BASE, 'data folder', 'app');
 const claude = join(BASE, 'claude');
 const codex = join(BASE, 'codex');
-const env = { ...process.env, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, APPDATA: join(BASE, 'appdata'), LOCALAPPDATA: join(BASE, 'localappdata'), A2A_ANTIGRAVITY_DIR: join(BASE, 'gemini'), A2A_DEV_TOKEN: 'x'.repeat(43) };
+/** Without Antigravity's own CLI, which A2A would find there: these tests expect a computer that does not have it. */
+const PATH = (process.env['PATH'] ?? '').split(delimiter).filter((dir) => dir !== '' && !existsSync(join(dir, 'agy.exe'))).join(delimiter);
+const { Path: _path, ...inherited } = process.env;
+const env = { ...inherited, PATH, CLAUDE_CONFIG_DIR: claude, CODEX_HOME: codex, APPDATA: join(BASE, 'appdata'), LOCALAPPDATA: join(BASE, 'localappdata'), A2A_ANTIGRAVITY_DIR: join(BASE, 'gemini'), A2A_DEV_TOKEN: 'x'.repeat(43) };
 /** The person's own agent settings: no test may ever touch them (WE-02: one did, before Antigravity's folder was redirected here). */
 const OWN = [join(homedir(), '.claude', 'settings.json'), join(homedir(), '.codex', 'hooks.json'), join(homedir(), '.gemini', 'config', 'hooks.json')];
 const testHooks = () => OWN.map((file) => existsSync(file) && readFileSync(file, 'utf8').includes('a2a-device-test-'));

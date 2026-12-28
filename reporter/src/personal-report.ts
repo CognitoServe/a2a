@@ -287,9 +287,12 @@ export interface TokenTotals {
   readonly incomplete: boolean;
 }
 
-/** Token sums; null without a single request. */
+/** Requests were made, but none said how many tokens it used (they failed): that is unknown, not zero (D-089). */
+export const nothingReported = (s: UsageSums): boolean => s.requests > 0 && s.missing_input === s.requests && s.missing_output === s.requests;
+
+/** Token sums; null without a single request that reported any. */
 export function sumOf(rows: readonly UsageSums[]): TokenTotals | null {
-  if (rows.length === 0) return null;
+  if (rows.every(nothingReported)) return null;
   const costed = rows.filter((r) => r.cost_usd !== null);
   return {
     total: rows.reduce((a, r) => a + r.total, 0),

@@ -108,7 +108,9 @@ export function table(headers, rows, extra = '') {
     into.append(c); tr.append(td); } if (r.onclick) { tr.className = 'click'; tr.onclick = r.onclick; } t.append(tr); }
   return t;
 }
-export const sumCells = (s) => [fmt(s.total), fmt(s.input), fmt(s.cache_read), fmt(s.cache_write), fmt(s.output), String(s.requests)];
+/** Requests were made, but none reported its tokens (they failed): unknown, not zero (D-089). */
+export const nothingReported = (s) => s.requests > 0 && s.missing_input === s.requests && s.missing_output === s.requests;
+export const sumCells = (s) => [...(nothingReported(s) ? ['not reported', '–', '–', '–', '–'] : [fmt(s.total), fmt(s.input), fmt(s.cache_read), fmt(s.cache_write), fmt(s.output)]), String(s.requests)];
 export const SUM_HEAD = ['Total', 'Input', 'Cache read', 'Cache write', 'Output', 'Requests'];
 export const dur = (msv) => { const m = Math.round(msv / 60000); return m < 60 ? m + ' min' : (m / 60).toFixed(1) + ' h'; };
 export function simpleBars(rows, valueOf, labelOf, tipOf) {

@@ -80,7 +80,7 @@ import { VIEWER_PORT } from './personal-viewer.js';
 import { deriveSessionRef } from './session-ref.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 import { ACTIVITY_EVENT_TYPES, PROVIDERS, type Provider } from './event.js';
-import { createTurnTracker, INVOCATION, isModelName } from './providers/antigravity.js';
+import { createSubagentLinks, createTurnTracker, INVOCATION, isModelName, SUBAGENT } from './providers/antigravity.js';
 import { isOtherProvider } from './reporter-client.js';
 import { changeLabel, LABELS_FILE_NAME, readLabels, serializeLabels } from './labels.js';
 import { localOnlyReader } from './local-only.js';
@@ -202,7 +202,7 @@ const STATUS_KEYS = ['v', 'type', 'proof'] as const;
 const CONTENT_KEYS = ['v', 'type', 'proof', 'hook_event_name', 'session_id', 'at', 'text_b64', 'truncated'] as const;
 const PERSONAL_KEYS = ['v', 'type', 'proof', 'action'] as const;
 /** An event may also name its provider (Codex, checkpoint 6) and carry labels (D-040). */
-const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch', 'activity', 'model', 'event_id', 'turn', 'at', 'text_b64', 'truncated', 'action'] as const;
+const REQUEST_KEYS = [...EVENT_KEYS, 'provider', 'repository', 'branch', 'activity', 'model', 'event_id', 'child_id', 'turn', 'at', 'text_b64', 'truncated', 'action'] as const;
 /** An event a hook kept for later (`spool.ts`). */
 const KEPT_KEYS = ['v', 'event_id', 'at', 'hook_event_name', 'session_id', 'provider', 'repository', 'branch', 'activity', 'model'] as const;
 const DRAIN_SLICE = 20;
@@ -287,6 +287,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     };
     const localOnly = localOnlyReader(directory);
     const antigravityOpen = createClosedAppTracker();
+    const subagents = createSubagentLinks();
     // Desktop notifications (D-062): off until the person turns them on; settings re-read at each notification.
     const notifier = createNotifier({
       settings: () => readNotifySettings(root),
@@ -347,7 +348,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       },
       // Usage telemetry names provider session IDs; the same key as the hooks gives the same conversation (D-061).
       sessionRef: (provider, sessionId) => {
-        const derived = deriveSessionRef(keyResult.key, provider, sessionId);
+        const derived = deriveSessionRef(keyResult.key, provider, provider === 'antigravity' ? subagents.rootOf(sessionId) : sessionId);
         return derived.ok ? derived.sessionRef : undefined;
       },
       ...(options.personalUsagePort === undefined ? {} : { usagePort: options.personalUsagePort }),
@@ -364,6 +365,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     });
     service = createService({
       personal,
+      subagents,
       notifier: {
         ...notifier,
         event: (input) => {
@@ -694,6 +696,8 @@ interface ServiceOptions {
   readonly onSessionEvent?: (provider: Provider, sessionId: string, eventType: string) => void;
   /** An event of this session is stored, also one that was kept for later. */
   readonly onStored?: (provider: Provider, sessionRef: string) => void;
+  /** Antigravity's subagents and their main conversations (D-089). */
+  readonly subagents?: ReturnType<typeof createSubagentLinks>;
   /** A client that holds the run's secret asked this process to stop; without it such requests are refused. */
   readonly onStop?: (() => void) | undefined;
   /** Personal history (Level 2); content requests are refused while it is not open. */
@@ -758,8 +762,13 @@ function createService(options: ServiceOptions) {
    * history at its own time, and changes nothing that is about now.
    */
   function accept(request: Readonly<Record<string, unknown>>, at: Date, late: boolean): RejectionReason | { readonly duplicate: boolean; readonly after?: () => void } {
-    const { repository, branch, activity, model, event_id: eventId } = request;
+    const { repository, branch, activity, model, event_id: eventId, child_id: childId } = request;
     const provider = providerOf(request);
+    if (childId !== undefined || request['hook_event_name'] === SUBAGENT) {
+      // Not an event: only which conversation a subagent's token usage belongs to (D-089).
+      const linked = provider === 'antigravity' && request['hook_event_name'] === SUBAGENT && options.subagents?.link(childId, request['session_id']) === true;
+      return linked ? { duplicate: true } : 'invalid_metadata';
+    }
     const sessionId = typeof request['session_id'] === 'string' ? request['session_id'].toLowerCase() : '';
     if (
       (model !== undefined && (provider !== 'antigravity' || !isModelName(model))) ||
@@ -929,7 +938,7 @@ function createService(options: ServiceOptions) {
             ? PERSONAL_KEYS
             : request?.['type'] === 'event'
           ? (request['provider'] === undefined || isOtherProvider(request['provider'])) && (request['branch'] === undefined || request['repository'] !== undefined)
-            ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch', 'activity', 'model', 'event_id'] as const).filter((key) => request[key] !== undefined)]
+            ? [...EVENT_KEYS, ...(['provider', 'repository', 'branch', 'activity', 'model', 'event_id', 'child_id'] as const).filter((key) => request[key] !== undefined)]
             : undefined
           : request?.['type'] === 'status' || (request?.['type'] === 'stop' && options.onStop !== undefined)
             ? STATUS_KEYS

@@ -848,6 +848,25 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-089 — Antigravity's token usage comes from its own export (2026-12-28)
+- **Context:** Antigravity's hooks carry no token counts. Its transcripts do, but A2A does not read transcripts (D-053). Since 2.39.0
+  Antigravity can export usage itself; that was tried live in the desktop app and the CLI (EXP-4.72).
+- **Decision:** the receiver of D-061 and D-083 also takes one Antigravity event, `antigravity.gen_ai.usage`.
+  1. Kept: model, time, counts, the program (desktop app or CLI), the conversation as `session_ref`, and the request ID only as a hash with this
+     computer's key, to recognise repeats. All else is dropped, also the tool names in Antigravity's other events.
+  2. Cached input is apart from input; thinking is part of output and never added. A failed request reports zeros: stored as unknown.
+     If nothing but failed requests is there, A2A says "not reported", not 0. Cache creation other than 0 was never seen and is not taken.
+  3. A subagent's usage names only the subagent. Its own hooks name its main conversation too, so they now tell the reporter which belongs to
+     which. That is no event, is kept in memory only, and is sent only while usage is turned on.
+  4. `a2a usage enable --antigravity --yes` sets six environment variables of the Windows user, the only place Antigravity reads them from. The
+     preview lists them. A2A refuses if any `ANTIGRAVITY_OTEL_` variable is there already, for the user or for the computer. `disable` deletes only its own.
+  5. `a2a remove`, and so uninstalling, now also takes back the usage settings of all three agents. Before, those of Claude Code and Codex stayed.
+- **Not chosen:** reading transcripts; running, porting or copying the upstream tracker (`docs/ANTIGRAVITY_USAGE_INTEGRATION_AUDIT.md`).
+- **Limits:** Windows only. Every program this user starts can read the variables, and so could send false numbers (as in D-083). Usage from while
+  A2A is not running is lost. Google does not document the names; if they change, no usage arrives and A2A says so. The IDE was not
+  tried: its usage would be kept without a program. If a subagent's hook fails, its usage is dropped. Antigravity must be closed and opened again.
+- **Status:** Implemented (EXP-4.73). Not installed on the owner's computer, and not turned on.
+
 ## D-088 — Licence: Apache 2.0 (2026-12-28)
 - **Decision (owner):** the repository is under the Apache License 2.0 (`LICENSE`).
 

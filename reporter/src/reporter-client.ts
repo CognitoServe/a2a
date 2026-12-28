@@ -65,6 +65,8 @@ export interface EventMetadata {
   readonly activity?: string;
   /** The model's display name (Antigravity only, D-073): personal history on this computer, never the server. */
   readonly model?: string;
+  /** With the event name `Subagent` only (D-089): the subagent whose main conversation `sessionId` is. */
+  readonly childId?: string;
   /** A UUID the hook made, so that a repeat of the same event is recognised (D-085). */
   readonly eventId?: string;
 }
@@ -93,6 +95,7 @@ async function sendEventUnchecked(
     (metadata.provider !== undefined && !isOtherProvider(metadata.provider)) ||
     (metadata.model !== undefined && !isModelName(metadata.model)) ||
     (metadata.eventId !== undefined && !isEventId(metadata.eventId)) ||
+    (metadata.childId !== undefined && typeof metadata.childId !== 'string') ||
     (metadata.repository !== undefined && !isRepositoryLabel(metadata.repository)) ||
     (metadata.branch !== undefined && (metadata.repository === undefined || !isBranchName(metadata.branch))) ||
     (metadata.activity !== undefined && !isActivity(metadata.activity))
@@ -109,6 +112,7 @@ async function sendEventUnchecked(
     ...(metadata.activity === undefined ? {} : { activity: metadata.activity }),
     ...(metadata.model === undefined ? {} : { model: metadata.model }),
     ...(metadata.eventId === undefined ? {} : { event_id: metadata.eventId }),
+    ...(metadata.childId === undefined ? {} : { child_id: metadata.childId }),
   });
   if (!response.ok) {
     return response;

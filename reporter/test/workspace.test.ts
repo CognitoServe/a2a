@@ -298,7 +298,7 @@ describe('comparisons, failures and budgets', () => {
   it('budgets: near, reached and unknown; one alert per level and period; never a budget nobody can measure', async () => {
     const s = await filled();
     assert.equal(budgetAlerts(s, NOON).length, 0);
-    for (const wrong of [{ measure: 'tokens', period: 'day', limit: 0 }, { measure: 'score', period: 'day', limit: 5 }, { measure: 'tokens', period: 'day', limit: 5, provider: 'antigravity' }, { measure: 'cost', period: 'day', limit: 5, provider: 'codex' }]) assert.equal(typeof saveBudgets(s, [wrong]), 'string');
+    for (const wrong of [{ measure: 'tokens', period: 'day', limit: 0 }, { measure: 'score', period: 'day', limit: 5 }, { measure: 'cost', period: 'day', limit: 5, provider: 'antigravity' }, { measure: 'cost', period: 'day', limit: 5, provider: 'codex' }]) assert.equal(typeof saveBudgets(s, [wrong]), 'string');
     assert.equal(saveBudgets(s, [{ measure: 'tokens', period: 'day', limit: 2400 }, { measure: 'prompts', period: 'week', limit: 4 }, { measure: 'cost', period: 'month', limit: 10 }]), undefined);
     const states = budgetStates(s, NOON);
     assert.deepEqual(states.map((b) => [b.used, b.state, b.not_counted]), [[2000, 'near', ['antigravity']], [4, 'over', []], [1, 'ok', ['antigravity']]]);

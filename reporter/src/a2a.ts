@@ -24,8 +24,8 @@
  */
 
 import { KINDS, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, showToast, toastXml, type HistoryEntry, type Kind, type NotifySettings } from './notify.js';
-import { claudeUsage, codexUsage } from './usage-config.js';
-import { readUsageToken, USAGE_TOKEN_FILE_NAME } from './personal-usage.js';
+import { antigravityEnv, USAGE_AGENTS, type UsageAgent, type UsageConfigReport } from './usage-config.js';
+import { readUsageToken } from './personal-usage.js';
 import { spawn } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -61,6 +61,7 @@ import {
   serializeSettings,
   SETTINGS_FILE_NAME,
   VIEWER_FILE_NAME,
+  USAGE_TOKEN_FILE_NAME,
 } from './personal-settings.js';
 
 const HOOK = fileURLToPath(new URL('./hook.js', import.meta.url));
@@ -75,7 +76,7 @@ const USAGE = `usage:
     (setup without naming agents connects every agent found here, for this user)
   a2a.js connect [--claude] [--codex] [--antigravity] [--no-autostart] [--yes]   (enrolled, or local-only: connect the agents found here, or only those named)
   a2a.js notify [status | on | off | test | history | set <setting> <value>]   (desktop notifications; settings: quiet HH:MM-HH:MM|none, cooldown <minutes>, stall <minutes>, approval|finished|failure|stalled|server on|off, claude|codex|antigravity on|off)
-  a2a.js usage [status | enable | disable] [--claude] [--codex] [--yes]   (token usage from the agents' own telemetry, kept in personal history)
+  a2a.js usage [status | enable | disable] [--claude] [--codex] [--antigravity] [--yes]   (token usage from the agents' own telemetry, kept in personal history)
   a2a.js hooks <install|uninstall> [--claude] [--codex] [--antigravity] (--user | --project <folder>) [--yes]
   a2a.js hooks <install|uninstall> --codex --managed [--yes]   (administrator; every user of this computer, no /hooks review)
   a2a.js link <https://server> [--label <name>] [--ca <PEM file>] [--progress]   (connect this computer by approving it in the browser)
@@ -116,7 +117,7 @@ const ALLOWED: Readonly<Record<string, readonly string[]>> = {
   remove: ['--project', '--delete-data', '--yes'],
   connect: ['--yes', '--no-autostart', '--claude', '--codex', '--antigravity'],
   personal: ['--retention-days', '--max-mb', '--all', '--library', '--yes', '--print'],
-  usage: ['--claude', '--codex', '--yes'],
+  usage: ['--claude', '--codex', '--antigravity', '--yes'],
   notify: [],
   'local-only': [],
 };
@@ -236,7 +237,7 @@ function sayHooks(io: Io, provider: Provider, action: 'install' | 'uninstall', t
         io.say('    Codex app: Settings > Hooks, trust the A2A entries, then start a new thread.');
         io.say('  (An administrator can skip this step for everyone: a2a.js hooks install --codex --managed --yes)');
       } else if (provider === 'antigravity') {
-        io.say('  A2A only listens: its hooks give Antigravity no answer. Antigravity does not give A2A its replies, token counts, permission requests or the end of a session.');
+        io.say('  A2A only listens: its hooks give Antigravity no answer. Antigravity does not give A2A its replies, permission requests or the end of a session. Token counts: "a2a usage enable".');
       }
     }
   }
@@ -634,6 +635,13 @@ async function remove(io: Io, root: string, flags: Flags): Promise<number> {
       }
     }
   }
+  // Telemetry settings would keep sending to an address where nothing listens any more.
+  try {
+    if (changeUsage(io, root, 'disable', write, PROVIDERS).some((r) => r.state === 'unreadable')) failed = true;
+  } catch (error) {
+    failed = true;
+    io.say(`Token usage settings: ${error instanceof Error ? error.message : 'failed'}`);
+  }
   const file = autostartFile(io.env);
   if (file !== undefined && existsSync(file)) {
     if (readFileSync(file, 'utf8').includes(`--root "${root}"`)) {
@@ -768,12 +776,17 @@ async function notify(io: Io, root: string, words: readonly string[]): Promise<n
   return 0;
 }
 
-/** `usage`: shows, or with --yes changes, where Claude Code and Codex send their token usage (D-061). */
-async function usage(io: Io, root: string, words: readonly string[], flags: Flags): Promise<number> {
-  const action = words[0] ?? 'status';
-  if (words.length > 1 || (action !== 'status' && action !== 'enable' && action !== 'disable')) throw new UsageError(USAGE);
-  const apply = action !== 'status' && flags.has('--yes');
-  const only = flags.has('--claude') || flags.has('--codex');
+const USAGE_STATE: Readonly<Record<UsageConfigReport['state'], string>> = {
+  enabled: 'sends token usage to A2A',
+  disabled: 'does not send token usage to A2A',
+  outdated: 'set up for an older A2A, so nothing arrives; run "usage enable --yes" again',
+  conflict: 'left alone',
+  unreadable: 'cannot be read',
+  unsupported: 'not available here',
+};
+
+/** Changes (or shows) the agents' telemetry settings. The secret goes once no agent uses it; the reporter then stops listening. */
+function changeUsage(io: Io, root: string, action: 'status' | 'enable' | 'disable', apply: boolean, agents: readonly UsageAgent[]): UsageConfigReport[] {
   const directory = join(root, PERSONAL_DIRECTORY_NAME);
   let token = readUsageToken(directory);
   if (action === 'enable' && apply && token === undefined) {
@@ -783,28 +796,38 @@ async function usage(io: Io, root: string, words: readonly string[], flags: Flag
       throw new Error('the secret for the usage address could not be saved for this user only');
     }
   }
-  const reports = [
-    ...(!only || flags.has('--claude') ? [['Claude Code', claudeUsage(action, apply, token, io.env)] as const] : []),
-    ...(!only || flags.has('--codex') ? [['Codex', codexUsage(action, apply, token, io.env)] as const] : []),
-  ];
-  for (const [name, r] of reports) {
-    const state = r.state === 'enabled' ? 'sends token usage to A2A' : r.state === 'disabled' ? 'does not send token usage to A2A' : r.state === 'outdated' ? 'set up for an older A2A, so nothing arrives; run "usage enable --yes" again' : r.state === 'conflict' ? `left alone: ${r.detail}` : `cannot read the file (${r.detail})`;
-    io.say(`${name}: ${state} (${r.file})`);
-  }
-  if (apply) {
-    // The secret goes once no agent uses it; the reporter then stops listening.
-    const inUse = [claudeUsage('status', false, token, io.env), codexUsage('status', false, token, io.env)].some((r) => r.state === 'enabled');
-    if (!inUse) rmSync(join(directory, USAGE_TOKEN_FILE_NAME), { force: true });
-    if (!(await requestPersonal('reload', { root, timeoutMs: 5_000 })).ok) io.say('Reporter: not running. The change applies when it starts.');
-  }
-  if (action !== 'status' && !apply) {
-    io.say(action === 'enable'
-      ? 'Nothing changed. With --yes, A2A adds to these files: for Claude Code an "env" block (CLAUDE_CODE_ENABLE_TELEMETRY=1, logs over http/json to 127.0.0.1:8797 with a secret in the address, metrics off); for Codex an [otel] table (logs to 127.0.0.1:8797, log_user_prompt = false). Only token numbers, model and session are kept; prompts and tool details stay off. New sessions pick it up; restart open ones.'
-      : 'Nothing changed. With --yes, A2A removes exactly what "usage enable" added.');
-  }
-  io.say('Antigravity: gives its hooks no token counts, so A2A has none.');
+  const reports = agents.map((agent) => {
+    const r = USAGE_AGENTS[agent](action, apply, token, io.env);
+    io.say(`${PROVIDER_NAME[agent]}: ${USAGE_STATE[r.state]}${r.detail === undefined ? '' : ` (${r.detail})`} (${r.file})`);
+    return r;
+  });
+  if (apply && !Object.values(USAGE_AGENTS).some((report) => report('status', false, token, io.env).state === 'enabled')) rmSync(join(directory, USAGE_TOKEN_FILE_NAME), { force: true });
+  return reports;
+}
+
+/** `usage`: shows, or with --yes changes, where the agents send their token usage (D-061, D-089). */
+async function usage(io: Io, root: string, words: readonly string[], flags: Flags): Promise<number> {
+  const action = words[0] ?? 'status';
+  if (words.length > 1 || (action !== 'status' && action !== 'enable' && action !== 'disable')) throw new UsageError(USAGE);
+  const apply = action !== 'status' && flags.has('--yes');
+  const named = PROVIDERS.filter((provider) => flags.has(PROVIDER_FLAG[provider]));
+  // Antigravity's settings are variables of the whole Windows account: without its name they are set only where it is installed.
+  const agents = named.length > 0 ? named : PROVIDERS.filter((provider) => provider !== 'antigravity' || action !== 'enable' || Object.keys(antigravityPrograms(io.env)).length > 0);
+  const reports = changeUsage(io, root, action, apply, agents);
+  if (apply && !(await requestPersonal('reload', { root, timeoutMs: 5_000 })).ok) io.say('Reporter: not running. The change applies when it starts.');
+  if (action === 'enable') {
+    if (!apply) io.say('Nothing changed. With --yes, A2A makes these changes, each with a secret in the address (not shown here):');
+    if (!apply && agents.includes('claude-code')) io.say('  Claude Code: an "env" block in its settings (CLAUDE_CODE_ENABLE_TELEMETRY=1, logs over http/json to 127.0.0.1:8797, metrics off).');
+    if (!apply && agents.includes('codex')) io.say('  Codex: an [otel] table in its settings (logs to 127.0.0.1:8797, log_user_prompt = false).');
+    if (!apply && agents.includes('antigravity')) {
+      io.say('  Antigravity: these environment variables of your Windows account, which every program you start can read:');
+      for (const [name, value] of Object.entries(antigravityEnv('<secret>'))) io.say(`    ${name}=${value}`);
+    }
+    io.say('Only token numbers, model, time and session are kept, and for Antigravity whether the app or the CLI was used. Prompts and tool details are not.');
+    io.say(`New sessions pick it up; restart open ones.${agents.includes('antigravity') ? ' Close Antigravity completely and open it again, and open a new terminal for agy.' : ''}`);
+  } else if (action === 'disable' && !apply) io.say('Nothing changed. With --yes, A2A removes exactly what "usage enable" added.');
   io.say('Usage is kept only while personal history is recording, on this computer, and is deleted with its conversation.');
-  return reports.some(([, r]) => r.state === 'unreadable') ? 1 : 0;
+  return reports.some((r) => r.state === 'unreadable') ? 1 : 0;
 }
 
 async function personal(io: Io, root: string, words: readonly string[], flags: Flags): Promise<number> {

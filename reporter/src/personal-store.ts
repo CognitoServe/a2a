@@ -19,6 +19,7 @@ import type { DatabaseSync, StatementSync } from 'node:sqlite';
 import { isToolRun, type Provider } from './event.js';
 import { createGithubCache, type GithubCache } from './personal-github.js';
 import { createLibrary, type Library } from './personal-library.js';
+import type { UsageSurface } from './personal-usage.js';
 
 export type ResponseStatus = 'final' | 'none' | 'missing' | 'failed' | 'unavailable';
 
@@ -88,6 +89,8 @@ export interface UsageRow {
   readonly output: number | null;
   readonly reasoning: number | null;
   readonly cost_usd: number | null;
+  /** Which of Antigravity's programs sent it; null for the other agents and where A2A does not know. */
+  readonly surface: UsageSurface | null;
 }
 
 /** Token sums over a set of requests; `missing_*` count requests where the provider did not report that number. */
@@ -111,6 +114,8 @@ export interface UsageReport {
   readonly generated_at: string;
   readonly last_usage_at: string | null;
   readonly providers: readonly (UsageSums & { readonly provider: Provider })[];
+  /** Antigravity's usage by the program that sent it (D-089). */
+  readonly surfaces: readonly (UsageSums & { readonly surface: UsageSurface | null })[];
   readonly periods: { readonly today: UsageSums; readonly yesterday: UsageSums; readonly last_7_days: UsageSums; readonly last_30_days: UsageSums };
   readonly daily: readonly (UsageSums & { readonly day: string })[];
   readonly weekly: readonly (UsageSums & { readonly week: string })[];
@@ -184,7 +189,7 @@ export interface PersonalStore {
    * so a local process must not be able to create conversations or push real history out (acceptance test SEC-USAGE).
    */
   /** One or more requests, in one transaction. Usage never creates, moves or pushes out a conversation. */
-  addUsage(...input: { provider: Provider; sessionRef: string; at: string; requestKey: string; model: string | null; promptId: string | null; input: number | null; inputCalculated: boolean; cacheRead: number | null; cacheWrite: number | null; output: number | null; reasoning: number | null; costUsd: number | null }[]): ('stored' | 'duplicate' | 'refused')[];
+  addUsage(...input: { provider: Provider; sessionRef: string; at: string; requestKey: string; model: string | null; promptId: string | null; input: number | null; inputCalculated: boolean; cacheRead: number | null; cacheWrite: number | null; output: number | null; reasoning: number | null; costUsd: number | null; surface?: UsageSurface }[]): ('stored' | 'duplicate' | 'refused')[];
   /** Changes whenever usage is added or deleted: for caching reports. */
   usageStamp(): string;
   /** Usage totals by period, day, week, provider, model, project and session; local dates. */
@@ -244,7 +249,7 @@ export interface StoreLimits {
   readonly maxBytes: number;
 }
 
-const SCHEMA_VERSION = '7';
+const SCHEMA_VERSION = '8';
 /** Per-conversation columns for lists: turn count, last turn status, last observed event, observed end. */
 const LIST_COLUMNS = `(SELECT count(*) FROM turns t WHERE t.session_ref = c.session_ref) AS turns,
   (SELECT response_status FROM turns t WHERE t.session_ref = c.session_ref ORDER BY seq DESC LIMIT 1) AS last_turn_status,
@@ -363,6 +368,7 @@ const MIGRATIONS: readonly (readonly [string, (db: DatabaseSync, key: Buffer) =>
   ['4', migrateToV5],
   ['5', migrateToV6],
   ['6', migrateToV7],
+  ['7', migrateToV8],
 ];
 
 /**
@@ -391,6 +397,19 @@ function migrateToV7(db: DatabaseSync): void {
         ref TEXT NOT NULL, verdict TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (session_ref, repo, kind, ref));
     `);
     db.prepare("UPDATE meta SET v = CAST('7' AS BLOB) WHERE k = 'schema'").run();
+    db.exec('COMMIT');
+  } catch (error) {
+    db.exec('ROLLBACK');
+    throw error;
+  }
+}
+
+/** Schema 7 → 8 (D-089): which of Antigravity's programs sent a request's usage. */
+function migrateToV8(db: DatabaseSync): void {
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    db.exec('ALTER TABLE usage ADD COLUMN surface TEXT;');
+    db.prepare("UPDATE meta SET v = CAST('8' AS BLOB) WHERE k = 'schema'").run();
     db.exec('COMMIT');
   } catch (error) {
     db.exec('ROLLBACK');
@@ -849,8 +868,8 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
           if (session.count >= USAGE_PER_SESSION) return 'refused' as const;
           session.count += 1;
           q(
-            'INSERT INTO usage (session_ref, provider, at, request_key, model, prompt_id, input, input_calculated, cache_read, cache_write, output, reasoning, cost_usd) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          ).run(u.sessionRef, u.provider, u.at, u.requestKey, u.model, u.promptId, u.input, u.inputCalculated ? 1 : 0, u.cacheRead, u.cacheWrite, u.output, u.reasoning, u.costUsd);
+            'INSERT INTO usage (session_ref, provider, at, request_key, model, prompt_id, input, input_calculated, cache_read, cache_write, output, reasoning, cost_usd, surface) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          ).run(u.sessionRef, u.provider, u.at, u.requestKey, u.model, u.promptId, u.input, u.inputCalculated ? 1 : 0, u.cacheRead, u.cacheWrite, u.output, u.reasoning, u.costUsd, u.surface ?? null);
           return 'stored' as const;
         }),
       );
@@ -874,6 +893,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
       };
       const sums = (where: string, ...params: (string | number)[]) => toSums(q(`SELECT ${SUM_COLUMNS} FROM usage u ${where}`).get(...params) as Row);
       const providers = (q(`SELECT u.provider, ${SUM_COLUMNS} FROM usage u GROUP BY u.provider ORDER BY u.provider`).all() as Row[]).map((r) => ({ provider: r['provider'] as Provider, ...toSums(r) }));
+      const surfaces = (q(`SELECT u.surface, ${SUM_COLUMNS} FROM usage u WHERE u.provider = 'antigravity' GROUP BY u.surface ORDER BY total DESC`).all() as Row[]).map((r) => ({ surface: (r['surface'] as UsageSurface | null) ?? null, ...toSums(r) }));
       const daily = (q(`SELECT date(u.at, 'localtime') AS day, ${SUM_COLUMNS} FROM usage u WHERE u.at >= ? GROUP BY day ORDER BY day`).all(local(29)) as Row[]).map((r) => ({ day: r['day'] as string, ...toSums(r) }));
       // Weeks start on Monday (local).
       const weekly = (
@@ -899,6 +919,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
         generated_at: now.toISOString(),
         last_usage_at: (last['at'] as string | null) ?? null,
         providers,
+        surfaces,
         periods: {
           today: sums('WHERE u.at >= ?', local(0)),
           yesterday: sums('WHERE u.at >= ? AND u.at < ?', local(1), local(0)),
@@ -1109,6 +1130,7 @@ function toUsageRow(r: Record<string, unknown>): UsageRow {
     output: v('output'),
     reasoning: v('reasoning'),
     cost_usd: v('cost_usd'),
+    surface: (r['surface'] as UsageSurface | null) ?? null,
   };
 }
 

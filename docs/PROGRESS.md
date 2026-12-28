@@ -751,7 +751,9 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **Antigravity usage, Block 1 on 2026-12-28 (EXP-4.71):** audit only, no product code. Proposal: Antigravity's own OpenTelemetry export instead of
   reading transcripts (`docs/ANTIGRAVITY_USAGE_INTEGRATION_AUDIT.md`). Block 2 followed the same day.
 - **Antigravity usage, Block 2 on 2026-12-28 (EXP-4.72):** live check of that export, PASS for the desktop app and the CLI; no product code. The production adapter
-  awaits the owner's approval (`docs/testing/antigravity-usage/block-2/README.md`).
+  followed the same day (`docs/testing/antigravity-usage/block-2/README.md`).
+- **Antigravity usage, the adapter on 2026-12-28 (D-089, EXP-4.73):** built and tried live with `agy`; reporter tests 781 of 782 pass, the other one (registry) passes on its own.
+  `a2a remove` now also takes back the agents' usage settings. Not in the installed app, not turned on, not pushed: each needs the owner's approval.
 
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.

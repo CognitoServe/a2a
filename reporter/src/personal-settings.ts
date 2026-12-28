@@ -14,6 +14,8 @@ export const SETTINGS_FILE_NAME = 'settings.json';
 export const PERSONAL_KEY_FILE_NAME = 'key.dpapi';
 export const HISTORY_FILE_NAME = 'history.db';
 export const VIEWER_FILE_NAME = 'viewer.json';
+/** The secret of the address the agents send token usage to; there only while usage is turned on (D-083). */
+export const USAGE_TOKEN_FILE_NAME = 'usage-token';
 const MAX_SETTINGS_BYTES = 4_096;
 
 /** Longest text kept per prompt or response, in UTF-8 bytes; longer text is cut and marked. */

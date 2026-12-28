@@ -147,7 +147,7 @@ describe('personal store', () => {
     }
     const c = db.prepare('SELECT * FROM conversations').get() as Record<string, unknown>;
     db.prepare('UPDATE conversations SET title = ?, custom_title = ?').run(reseal(c['title'], `${REF_A}|title`), reseal(c['custom_title'], `${REF_A}|custom_title`));
-    db.exec("DROP TABLE session_branches; DROP TABLE github_links; DROP TABLE github_items; DROP TABLE library; DROP TABLE vault; DROP INDEX timeline_at; ALTER TABLE conversations DROP COLUMN session_id; ALTER TABLE turns DROP COLUMN model; UPDATE meta SET v = CAST('5' AS BLOB) WHERE k = 'schema';");
+    db.exec("DROP TABLE session_branches; DROP TABLE github_links; DROP TABLE github_items; DROP TABLE library; DROP TABLE vault; DROP INDEX timeline_at; ALTER TABLE conversations DROP COLUMN session_id; ALTER TABLE turns DROP COLUMN model; ALTER TABLE usage DROP COLUMN surface; UPDATE meta SET v = CAST('5' AS BLOB) WHERE k = 'schema';");
     db.close();
     assert.equal(opensWith(file, zero, 'prompt'), 'question 0');
 
@@ -429,7 +429,7 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     };
     assert.equal(await usagePort(), null, 'A2A does not listen before usage is enabled');
     // Agents' settings of this test only.
-    const env = { ...process.env, CLAUDE_CONFIG_DIR: join(root, 'cc'), CODEX_HOME: join(root, 'cx') };
+    const env = { ...process.env, CLAUDE_CONFIG_DIR: join(root, 'cc'), CODEX_HOME: join(root, 'cx'), A2A_ANTIGRAVITY_DIR: join(root, 'ag') };
     mkdirSync(env.CLAUDE_CONFIG_DIR);
     mkdirSync(env.CODEX_HOME);
     say.length = 0;

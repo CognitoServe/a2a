@@ -652,12 +652,15 @@ Startup instructions in `dashboard/README.md`.
 - **Receiver:** an HTTP server on 127.0.0.1:8797 (`/<secret>/v1/logs`, OTLP/JSON, at most 2 MB, no browsers). It starts and
   stops with the personal store, only when usage is enabled, and answers at once. Records are stored 100 at a time, with
   hooks served in between; too many requests or waiting records get 429 (D-083).
-- **Parser:** `parseOtlpLogs` keeps an allow-list of fields from two event types and drops everything else unread.
+- **Parser:** `parseOtlpLogs` keeps an allow-list of fields from three event types and drops everything else unread. A bad record costs only itself.
+- **Antigravity (D-089):** a subagent's usage is put with its main conversation, which the subagent's own hooks name (`Subagent` message,
+  memory only). Its request ID is stored as a keyed hash. The column `surface` (schema 8) says desktop app or CLI.
 - **Storage:** records go to the `usage` table (personal store schema 4, cascading with `conversations`), deduplicated
   by request key and only while recording.
 - **Reading:** reports (`usageReport`) run in SQL on request; the viewer caches them by a usage stamp and the minute.
   Per-turn sums come from `summarizeConversation`, using the turn's time span.
-- **Settings:** `reporter/src/usage-config.ts` writes the agents' telemetry settings, only on `a2a usage enable --yes`.
+- **Settings:** `reporter/src/usage-config.ts` writes the agents' telemetry settings, only on `a2a usage enable --yes`; for Antigravity
+  these are variables of the Windows user (`user-environment.ts`). `a2a remove` takes them all back.
 - **Failure isolation:** the agents export asynchronously; an unreachable receiver does not affect them (EXP-4.41).
 
 ## Failure isolation principles

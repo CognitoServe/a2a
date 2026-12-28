@@ -43,7 +43,7 @@ A2A only watches. It cannot start, stop, instruct or approve anything for an age
 | Final answers | Yes | Yes | No |
 | Shows when approval is needed | Yes | Yes | No |
 | Shows a failed turn | Yes | No | Not verified |
-| Token usage | Yes | Yes | No |
+| Token usage | Yes | Yes | Yes (Windows, 2.39.0 or newer) |
 
 "No" means the agent does not tell A2A. Codex asks you once to trust the hooks: enter `/hooks` in Codex.
 

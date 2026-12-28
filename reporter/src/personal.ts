@@ -11,8 +11,8 @@ import { join } from 'node:path';
 import { PROVIDERS, type Provider } from './event.js';
 import type { StorageProtection } from './key-store-windows.js';
 import { loadOrCreatePersonalKey, type KeyProtector } from './personal-key.js';
-import { readUsageToken, startUsageReceiver, USAGE_PORT, USAGE_TOKEN_FILE_NAME } from './personal-usage.js';
-import { HISTORY_FILE_NAME, isRecording, PERSONAL_DIRECTORY_NAME, PERSONAL_KEY_FILE_NAME, readPersonalSettings, serializeSettings, SETTINGS_FILE_NAME, VIEWER_FILE_NAME } from './personal-settings.js';
+import { readUsageToken, startUsageReceiver, USAGE_PORT } from './personal-usage.js';
+import { HISTORY_FILE_NAME, isRecording, PERSONAL_DIRECTORY_NAME, PERSONAL_KEY_FILE_NAME, readPersonalSettings, serializeSettings, SETTINGS_FILE_NAME, USAGE_TOKEN_FILE_NAME, VIEWER_FILE_NAME } from './personal-settings.js';
 import type { PersonalStore } from './personal-store.js';
 import type { Viewer } from './personal-viewer.js';
 import { createWebhooks, type Note, type Post } from './webhooks.js';
@@ -190,7 +190,9 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         store.addUsage(
           ...records.flatMap((record) => {
             const sessionRef = refOf(record.provider, record.sessionId);
-            return sessionRef === undefined ? [] : [{ ...record, sessionRef }];
+            // Antigravity's request ID is kept only as a hash with this computer's key (D-089).
+            const requestKey = record.provider === 'antigravity' ? refOf('antigravity', record.requestKey) : record.requestKey;
+            return sessionRef === undefined || requestKey === undefined ? [] : [{ ...record, sessionRef, requestKey }];
           }),
         );
       }, token, options.usagePort ?? USAGE_PORT);

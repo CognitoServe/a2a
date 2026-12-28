@@ -199,7 +199,7 @@ const PERSONAL_SUPPORT: readonly (readonly [string, string, string])[] = [
   ['Claude Code in the Claude desktop app', 'Same hooks as the terminal', 'Expected; not verified yet'],
   ['Codex (terminal)', 'Prompts and each turn\'s final reply, once you trust the A2A hooks in Codex (/hooks)', 'Verified in a test folder'],
   ['Codex desktop app', 'Uses Codex hooks; trust them in Settings > Hooks', 'Not verified'],
-  ['Antigravity (app and terminal)', 'Prompts and the model. Antigravity does not give A2A its replies or token counts', 'Tested with its documented messages; not yet with a real session'],
+  ['Antigravity (app and terminal)', 'Prompts and the model. Token counts once you turn its usage export on. Antigravity does not give A2A its replies', 'Verified with real sessions'],
 ];
 
 const PERSONAL_COMMANDS: readonly (readonly [string, string])[] = [

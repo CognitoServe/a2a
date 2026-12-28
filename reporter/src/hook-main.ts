@@ -22,7 +22,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import { closeSync, fstatSync, lstatSync, openSync, writeSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, lstatSync, openSync, writeSync } from 'node:fs';
 import { isAbsolute, join } from 'node:path';
 
 import { MAX_INPUT_BYTES, parseHookInput } from './input.js';
@@ -30,9 +30,9 @@ import { REPORTER_DIRECTORY_NAME } from './ipc.js';
 import { defaultKeyStoreRoot } from './key-store.js';
 import { labelsFor } from './labels.js';
 import { CLAUDE_CODE_ALLOWED_FIELDS, extractClaudeCodeMetadata } from './providers/claude-code-hook.js';
-import { isRecording, readPersonalSettings, truncateUtf8 } from './personal-settings.js';
+import { isRecording, PERSONAL_DIRECTORY_NAME, readPersonalSettings, truncateUtf8, USAGE_TOKEN_FILE_NAME } from './personal-settings.js';
 import type { Provider } from './event.js';
-import { ANTIGRAVITY_ALLOWED_FIELDS, extractAntigravityMetadata, INVOCATION } from './providers/antigravity.js';
+import { ANTIGRAVITY_ALLOWED_FIELDS, extractAntigravityMetadata, INVOCATION, SUBAGENT, subagentOf } from './providers/antigravity.js';
 import { isOtherProvider, sendContent, sendEvent, type ContentMetadata, type EventMetadata } from './reporter-client.js';
 import { isStopped, keepEvent } from './spool.js';
 import { SYNC } from './hook-sync.js';
@@ -140,7 +140,8 @@ async function deliverAntigravity(input: Buffer): Promise<void> {
   const parsed = parseHookInput(input, ANTIGRAVITY_ALLOWED_FIELDS);
   if (!parsed.ok) return finish(parsed.error.code === 'input_too_large' ? 'oversized_input' : 'invalid_input');
   const found = extractAntigravityMetadata(parsed.value);
-  if (typeof found === 'string') return finish(found === 'ignored' ? undefined : found === 'unsupported' ? 'unsupported_event' : 'invalid_input');
+  if (found === 'ignored') return linkSubagent(parsed.value);
+  if (typeof found === 'string') return finish(found === 'unsupported' ? 'unsupported_event' : 'invalid_input');
   const payload = parsed.value as Record<string, unknown>;
   const folders = payload['workspacePaths'];
   const labels = await labelsFor(root as string, { cwd: payload['cwd'] ?? (Array.isArray(folders) ? (folders[0] as unknown) : undefined) });
@@ -171,6 +172,18 @@ async function deliverAntigravity(input: Buffer): Promise<void> {
     }
   }
   finishWith(result);
+}
+
+/**
+ * A subagent's own start or model call is no event, but its token usage carries only its own ID (D-089). The reporter is told
+ * where it belongs, only while usage is turned on. Best effort: without an answer nothing is kept or reported as lost.
+ */
+async function linkSubagent(payload: object): Promise<void> {
+  const link = subagentOf(payload);
+  if (link !== undefined && existsSync(join(root as string, PERSONAL_DIRECTORY_NAME, USAGE_TOKEN_FILE_NAME))) {
+    await sendEvent({ hookEventName: SUBAGENT, sessionId: link.root, childId: link.child, provider: 'antigravity' }, { root: root as string, timeoutMs: 500 });
+  }
+  finish();
 }
 
 function finishWith(result: Awaited<ReturnType<typeof sendEvent>>): void {

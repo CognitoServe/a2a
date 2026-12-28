@@ -4,7 +4,8 @@
  * Claude Code: an `env` block in the user's `~/.claude/settings.json` (Claude Code ignores these variables in project
  * settings). Codex: an `[otel]` table in `~/.codex/config.toml`, between A2A's marker lines. Prompt and tool details
  * stay off (their defaults; Codex's `log_user_prompt = false` is written explicitly). Nothing is changed when the
- * person already exports telemetry elsewhere: A2A would otherwise take it over. The address holds the receiver's secret
+ * person already exports telemetry elsewhere: A2A would otherwise take it over. Antigravity (D-089): six variables of the
+ * Windows user, the only place it reads them from (`user-environment.ts`). The address holds the receiver's secret
  * (D-083), so reports never show it.
  */
 
@@ -13,6 +14,7 @@ import { join } from 'node:path';
 
 import { claudeConfigDir, codexConfigDir } from './hook-install.js';
 import { USAGE_PORT } from './personal-usage.js';
+import { userEnvironment } from './user-environment.js';
 
 const endpoint = (token: string) => `http://127.0.0.1:${USAGE_PORT}/${token}/v1/logs`;
 /** Any address `usage enable` ever wrote: with another secret, or none (before D-083). */
@@ -34,7 +36,7 @@ export const codexBlock = (token: string) => `${BEGIN}\n[otel]\nexporter = { otl
 export interface UsageConfigReport {
   readonly file: string;
   /** `outdated`: A2A's own settings, but not with the current secret; nothing arrives until they are enabled again. */
-  readonly state: 'enabled' | 'disabled' | 'outdated' | 'conflict' | 'unreadable';
+  readonly state: 'enabled' | 'disabled' | 'outdated' | 'conflict' | 'unreadable' | 'unsupported';
   readonly detail?: string;
 }
 
@@ -107,3 +109,51 @@ export function codexUsage(action: 'status' | 'enable' | 'disable', apply: boole
   }
   return { file, state: apply ? 'disabled' : now };
 }
+
+const PREFIX = 'ANTIGRAVITY_OTEL_';
+const ANTIGRAVITY_ENDPOINT_NAME = `${PREFIX}EXPORTER_OTLP_ENDPOINT`;
+const OUR_ANTIGRAVITY_ENDPOINT = new RegExp(`^http://127\\.0\\.0\\.1:${USAGE_PORT}/[0-9a-f]{64}$`);
+
+/** Antigravity's own names (not documented by Google; observed in 2.42.0 and 1.6.4, EXP-4.72). It adds `/v1/logs` itself. */
+export const antigravityEnv = (token: string): Readonly<Record<string, string>> => ({
+  [`${PREFIX}ENABLED`]: 'true',
+  [`${PREFIX}LOGS_EXPORTER`]: 'otlp',
+  [`${PREFIX}TRACES_EXPORTER`]: 'none',
+  [`${PREFIX}EXPORTER_OTLP_PROTOCOL`]: 'http/json',
+  [`${PREFIX}EXPORTER_OTLP_COMPRESSION`]: 'none',
+  [ANTIGRAVITY_ENDPOINT_NAME]: `http://127.0.0.1:${USAGE_PORT}/${token}`,
+});
+
+/** Antigravity's variables of the Windows user: state, and the change when `apply` is set. */
+export function antigravityUsage(action: 'status' | 'enable' | 'disable', apply: boolean, token = '', env: NodeJS.ProcessEnv = process.env): UsageConfigReport {
+  const environment = userEnvironment(env);
+  if (environment === undefined) return { file: 'user environment variables', state: 'unsupported', detail: 'A2A sets it up on Windows only' };
+  const file = environment.name;
+  let current: ReturnType<typeof environment.read>;
+  try {
+    current = environment.read(PREFIX);
+  } catch (error) {
+    return { file, state: 'unreadable', detail: error instanceof Error ? error.message : 'failed' };
+  }
+  const { user, machine } = current;
+  const wanted = antigravityEnv(token);
+  // Without A2A's own address, the other values are somebody else's, even where they are the same.
+  const present = OUR_ANTIGRAVITY_ENDPOINT.test(user[ANTIGRAVITY_ENDPOINT_NAME] ?? '');
+  const isOurs = (name: string) => present && (name === ANTIGRAVITY_ENDPOINT_NAME || user[name] === wanted[name]);
+  const complete = Object.keys(wanted).every(isOurs);
+  const now = !present ? 'disabled' : complete && user[ANTIGRAVITY_ENDPOINT_NAME] === wanted[ANTIGRAVITY_ENDPOINT_NAME] ? 'enabled' : 'outdated';
+  const foreign = [...Object.keys(user).filter((name) => !isOurs(name)), ...Object.keys(machine).map((name) => `${name} (for every user)`)];
+  if (action === 'status') return foreign.length > 0 ? { file, state: 'conflict', detail: `already sets ${foreign.join(', ')}` } : { file, state: now };
+  if (action === 'enable') {
+    if (foreign.length > 0) return { file, state: 'conflict', detail: `already sets ${foreign.join(', ')}; telemetry goes elsewhere, left unchanged` };
+    if (now !== 'enabled' && apply) environment.change(wanted, user);
+    return { file, state: apply ? 'enabled' : now };
+  }
+  const mine = Object.keys(wanted).filter((name) => user[name] !== undefined && isOurs(name));
+  if (mine.length > 0 && apply) environment.change(Object.fromEntries(mine.map((name) => [name, null])), user);
+  return { file, state: apply ? 'disabled' : now };
+}
+
+export type UsageAgent = 'claude-code' | 'codex' | 'antigravity';
+/** Each agent's telemetry settings, in the order they are shown. */
+export const USAGE_AGENTS: Readonly<Record<UsageAgent, typeof claudeUsage>> = { 'claude-code': claudeUsage, codex: codexUsage, antigravity: antigravityUsage };

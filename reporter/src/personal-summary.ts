@@ -45,7 +45,8 @@ export interface TokenUse {
 }
 
 export function sumUsage(rows: readonly UsageRow[]): TokenUse | null {
-  if (rows.length === 0) return null;
+  // Requests that failed report no numbers at all: unknown, not zero (D-089).
+  if (rows.every((r) => r.input === null && r.output === null)) return null;
   let input = 0, cacheRead = 0, cacheWrite = 0, output = 0, incomplete = 0, cost = 0, costed = 0;
   const models = new Set<string>();
   for (const r of rows) {

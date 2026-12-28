@@ -12,7 +12,7 @@ local page. It is separate from the team server: nothing here is sent to it. Com
 | Node.js | 24.x (tested 24.5) | Uses the built-in `node:sqlite`. |
 | Claude Code | CLI 2.x with hooks | Prompts, final messages, activity, approvals. Usage via its OpenTelemetry export. |
 | Codex | CLI with hooks (trusted in `/hooks`) | Prompts, final messages, activity. Usage via `[otel]`. The desktop app's hook trust is the owner's step. |
-| Antigravity | App 2.33.0 or CLI 1.5.22, or newer | Prompts, model and activity. It gives A2A no replies, token counts or permission requests. |
+| Antigravity | App 2.33.0 or CLI 1.5.22, or newer | Prompts, model and activity. Token counts with `usage enable` (app 2.39.0 or newer). It gives A2A no replies or permission requests. |
 | Browser | Any current Chromium, Firefox or Edge | The page is served on 127.0.0.1 only. |
 
 ## Install and quick start
@@ -27,7 +27,8 @@ local page. It is separate from the team server: nothing here is sent to it. Com
 Optional:
 - Notifications: `a2a notify on`, `a2a notify test`, settings in the page's Notifications view or `a2a notify set …`.
 - Token usage: `a2a usage status`, then `a2a usage enable` to see the change and `--yes` to apply it. This edits
-  the agents' own settings (exporter endpoint only) and is reversible with `a2a usage disable --yes`.
+  the agents' own settings (exporter endpoint only) and is reversible with `a2a usage disable --yes`. For Antigravity it sets
+  six environment variables of your Windows account; then close Antigravity completely and open it again.
 
 ## What the page offers
 
@@ -94,7 +95,7 @@ then `a2a remove --yes` for hooks and the reporter (see `docs/RELEASE.md`).
 |---|---|
 | Page says "locked" | Run `a2a personal open` again (new key per run). |
 | "Recording" but nothing appears | `a2a status`; the page's agent line shows when events last arrived; Codex hooks must be trusted in `/hooks`. |
-| No usage | `a2a usage status`; the agents send usage only after `usage enable --yes` and a restart of the agent. |
+| No usage | `a2a usage status`; the agents send usage only after `usage enable --yes` and a restart of the agent. Close Antigravity completely, and open a new terminal for `agy`. Usage from a time when A2A was not running is lost. |
 | No notification | `a2a notify status`, quiet hours, Windows Focus / notification settings for PowerShell. |
 | Search misses a word | Search matches whole words only (the index stores hashed words, not text). |
 

@@ -1,11 +1,13 @@
 /**
- * Token usage from the agents' own OpenTelemetry export (Level 2 Block 4, D-061).
+ * Token usage from the agents' own OpenTelemetry export (Level 2 Block 4, D-061; Antigravity D-089).
  *
- * Claude Code and Codex can export OTLP logs over HTTP/JSON. A2A listens on 127.0.0.1 only and keeps, from exactly two
+ * The agents can export OTLP logs over HTTP/JSON. A2A listens on 127.0.0.1 only and keeps, from exactly three
  * event types, only usage numbers, the model and the identifiers needed to place them:
  * - Claude Code `claude_code.api_request`: input (cache excluded), output, cache read, cache write, cost estimate.
  * - Codex `codex.sse_event` with `event.kind = response.completed`: input (cache included), output, cached, cache
  *   write, reasoning.
+ * - Antigravity `antigravity.gen_ai.usage`: input (cache excluded), output (thinking included), cached, thinking, and
+ *   whether the app or the CLI sent it. A failed request reports zeros: they are kept as unknown.
  * Everything else in the export (account, email, organization, host name, other events, any prompt or tool field) is
  * dropped unread and never stored. A missing or malformed number stays `null`; it never becomes zero.
  *
@@ -19,11 +21,10 @@ import { createServer, type Server } from 'node:http';
 import { join } from 'node:path';
 
 import type { Provider } from './event.js';
+import { USAGE_TOKEN_FILE_NAME } from './personal-settings.js';
 
 /** The port the agents' exporters are configured to send to (fixed: their configuration names it). */
 export const USAGE_PORT = 8797;
-/** The secret of the exporters' address, in the owner-only personal folder. */
-export const USAGE_TOKEN_FILE_NAME = 'usage-token';
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 /** Requests taken per window, and records waiting to be stored; beyond them exporters are asked to come back later. */
 const WINDOW_MS = 10_000;
@@ -38,7 +39,7 @@ const MODEL = /^[A-Za-z0-9._:/@-]{1,100}$/;
 
 export interface UsageRecord {
   readonly provider: Provider;
-  /** The provider's session ID (Claude Code `session.id`, Codex `conversation.id`), lowercased. */
+  /** The provider's session ID (Claude Code `session.id`, Codex and Antigravity their conversation ID), lowercased. */
   readonly sessionId: string;
   readonly at: string;
   readonly model: string | null;
@@ -52,11 +53,17 @@ export interface UsageRecord {
   readonly cacheRead: number | null;
   readonly cacheWrite: number | null;
   readonly output: number | null;
-  /** Reasoning tokens, part of output (Codex only). */
+  /** Reasoning tokens, part of output (Codex and Antigravity). */
   readonly reasoning: number | null;
   /** Claude Code's own estimate at API list prices; not a bill. */
   readonly costUsd: number | null;
+  /** Which of Antigravity's programs sent it; absent for the other agents and for a program A2A does not know. */
+  readonly surface?: UsageSurface;
 }
+
+/** Antigravity's desktop app and its CLI, the two whose export was observed (EXP-4.72). */
+export const USAGE_SURFACES = ['app', 'cli'] as const;
+export type UsageSurface = (typeof USAGE_SURFACES)[number];
 
 type Attributes = ReadonlyMap<string, unknown>;
 
@@ -143,28 +150,76 @@ function codex(a: Attributes, at: string): UsageRecord | undefined {
   };
 }
 
-/** Usage records in an OTLP/JSON logs body; everything else is ignored. Never throws. */
+const CONVERSATION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** The desktop app calls its surface `website` (EXP-4.72); it counts as the app only together with the app's own name. */
+function surfaceOf(resource: Attributes): UsageSurface | undefined {
+  const surface = resource.get('antigravity.surface');
+  return surface === 'cli' ? 'cli' : surface === 'website' && resource.get('antigravity.ide.name') === 'antigravity' ? 'app' : undefined;
+}
+
+function antigravity(a: Attributes, at: string, nanos: unknown, resource: Attributes): UsageRecord | undefined {
+  const sessionId = text(a.get('gen_ai.conversation.id'), CONVERSATION);
+  if (sessionId === null) return undefined;
+  const id = a.get('gen_ai.response.id');
+  const requestId = typeof id === 'string' && id !== '' && id.length <= 512 ? id : undefined;
+  // A request that failed reports zero tokens and has no ID. What it used is unknown, not nothing.
+  const failed = requestId === undefined || a.has('error.type');
+  const reported = (key: string) => (failed ? null : count(a.get(key)));
+  const output = reported('gen_ai.usage.output_tokens');
+  const thinking = reported('antigravity.usage.thinking_output_tokens');
+  const model = text(a.get('gen_ai.response.model'), MODEL);
+  const surface = surfaceOf(resource);
+  return {
+    provider: 'antigravity',
+    sessionId: sessionId.toLowerCase(),
+    at,
+    // Before an answer Antigravity names a placeholder, not a model.
+    model: model === null || model.startsWith('MODEL_PLACEHOLDER') ? null : model,
+    requestKey: `ag:${createHash('sha256').update(requestId ?? `${sessionId.toLowerCase()}|${String(nanos)}|${String(a.get('antigravity.generator.index'))}`).digest('hex')}`,
+    promptId: null,
+    input: reported('gen_ai.usage.input_tokens'),
+    inputCalculated: false,
+    cacheRead: reported('gen_ai.usage.cache_read.input_tokens'),
+    // Only 0 was ever seen, also when a cache was made. Another number might be part of input already, so it is not taken.
+    cacheWrite: reported('gen_ai.usage.cache_creation.input_tokens') === 0 ? 0 : null,
+    output,
+    reasoning: thinking !== null && output !== null && thinking <= output ? thinking : null,
+    costUsd: null,
+    ...(surface === undefined ? {} : { surface }),
+  };
+}
+
+const list = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
+
+function usageRecord(log: unknown, resource: Attributes): UsageRecord | undefined {
+  const record = log as { attributes?: unknown; body?: unknown; timeUnixNano?: unknown };
+  const a = attributes(record.attributes);
+  const name = a.get('event.name') ?? (record.body as { stringValue?: unknown } | undefined)?.stringValue;
+  const at = timestamp(a.get('event.timestamp'), record.timeUnixNano);
+  if (at === null) return undefined;
+  if (name === 'api_request' || name === 'claude_code.api_request') return claudeCode(a, at);
+  if (name === 'codex.sse_event') return codex(a, at);
+  return name === 'antigravity.gen_ai.usage' ? antigravity(a, at, record.timeUnixNano, resource) : undefined;
+}
+
+/** Usage records in an OTLP/JSON logs body; everything else is ignored, and a bad record costs only itself. Never throws. */
 export function parseOtlpLogs(body: unknown): UsageRecord[] {
   const out: UsageRecord[] = [];
-  try {
-    const resources = (body as { resourceLogs?: unknown }).resourceLogs;
-    if (!Array.isArray(resources)) return out;
-    for (const resource of resources) {
-      for (const scope of ((resource as { scopeLogs?: unknown }).scopeLogs as unknown[]) ?? []) {
-        for (const log of ((scope as { logRecords?: unknown }).logRecords as unknown[]) ?? []) {
-          if (out.length >= MAX_RECORDS_PER_REQUEST) return out;
-          const record = log as { attributes?: unknown; body?: unknown; timeUnixNano?: unknown };
-          const a = attributes(record.attributes);
-          const name = a.get('event.name') ?? (record.body as { stringValue?: unknown } | undefined)?.stringValue;
-          const at = timestamp(a.get('event.timestamp'), record.timeUnixNano);
-          if (at === null) continue;
-          const found = name === 'api_request' || name === 'claude_code.api_request' ? claudeCode(a, at) : name === 'codex.sse_event' ? codex(a, at) : undefined;
+  for (const resource of list((body as { resourceLogs?: unknown } | null)?.resourceLogs)) {
+    const { resource: about, scopeLogs } = (resource ?? {}) as { resource?: { attributes?: unknown } | null; scopeLogs?: unknown };
+    const common = attributes(about?.attributes);
+    for (const scope of list(scopeLogs)) {
+      for (const log of list((scope as { logRecords?: unknown } | null)?.logRecords)) {
+        if (out.length >= MAX_RECORDS_PER_REQUEST) return out;
+        try {
+          const found = usageRecord(log, common);
           if (found !== undefined) out.push(found);
+        } catch {
+          // This record is malformed; the others still count.
         }
       }
     }
-  } catch {
-    // A malformed export gives what was parsed before it.
   }
   return out;
 }

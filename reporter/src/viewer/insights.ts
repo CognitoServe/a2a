@@ -82,7 +82,7 @@ export async function compareView(chosen: string[] = []) {
 
   panel('Token efficiency, last 12 weeks', el('h2', null, 'Tokens per prompt'), weekLines(c.weeks, (e) => e.tokens_per_prompt, 'Tokens per prompt', (v) => fmt(Math.round(v))),
     el('h2', null, 'Input served from cache'), weekLines(c.weeks, (e) => e.cache_share, 'Input served from cache', (v) => percent(v)),
-    el('p', 'muted small', 'Calculated from what the agents report. A longer task uses more tokens per prompt, so a rise is not a fault. Antigravity reports no tokens.'));
+    el('p', 'muted small', 'Calculated from what the agents report. A longer task uses more tokens per prompt, so a rise is not a fault.'));
 
   // ---------- sessions
   const options: [string, string][] = [['', 'Choose a session'], ...list.conversations.map((s) => [s.session_ref, (s.title || 'Untitled').slice(0, 60) + ' · ' + NAME[s.provider]] as [string, string])];

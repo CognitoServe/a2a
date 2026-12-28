@@ -2262,3 +2262,16 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Speed (CLI, 8 runs each, median):** off 22.8 s, on 23.7 s, receiver not there 24.5 s; less than the variation between runs.
 - **Open:** cache creation is always 0 (meaning unknown); one run with telemetry on got stuck after a failed sign-in, cause unknown; desktop speed and the IDE not
   tested. Details: `docs/testing/antigravity-usage/block-2/README.md`.
+
+## EXP-4.73 — A2A's own Antigravity usage adapter, tried live (2026-12-28)
+- **Question:** does the finished adapter (D-089) show the same numbers as Antigravity, also with a subagent, and does Antigravity work without A2A?
+- **Method:** this build's reporter with its own data folder and real Windows encryption; hooks only in an empty test folder; `agy` 1.6.4 with the variables for the
+  started program only, pointing at the test reporter's port; one invented conversation of three turns. The owner's settings, variables and installed A2A were not used.
+- **Result:** turns one and two equal `agy`'s own figures in input, cached input, output and thinking (after two turns: 27,673 / 23,368 / 150 / 138). After the third turn, with a
+  subagent, A2A shows 8 requests in one conversation (57,842 / 126,542 / 810 / 515) and `agy` 35,172 / 94,642 / 494 / 379: **`agy` leaves the subagent out**. Exactly one split of
+  the 8 requests gives `agy`'s four numbers: 5 of the main conversation and 3 consecutive ones, starting without a cache, which are the subagent's.
+- **A2A stopped:** one run each, both answered normally: export on 25.3 s, off 35.3 s. That is too few runs for a speed statement; the comparison of 8 runs each is in EXP-4.72.
+- **Tests:** 17 new ones, on invented events: other fields filled with a marker that is then nowhere in the data folder, malformed counts, failed requests, repeats across a restart, the
+  upgrade of a schema 7 history, and turning on, off and removing on a file in place of the registry. One writes real registry values under a key of its own; it runs with
+  `A2A_TEST_REGISTRY=1` or on GitHub, and passed here.
+- **Not tested:** the six real variables of a Windows account with the finished adapter, the desktop app with it (its export and its hooks were tried apart, EXP-4.72), the IDE.

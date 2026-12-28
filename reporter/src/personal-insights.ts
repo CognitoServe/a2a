@@ -13,7 +13,7 @@ import { randomUUID } from 'node:crypto';
 
 import { isProvider, isToolRun, PROVIDER_NAME, PROVIDERS, type Provider } from './event.js';
 import { activityReport, type ActivityInput, type SessionActivity } from './personal-activity.js';
-import { dayStart, sumOf, totalsOf } from './personal-report.js';
+import { dayStart, nothingReported, sumOf, totalsOf } from './personal-report.js';
 import type { PersonalStore, UsageSums } from './personal-store.js';
 
 const IDLE = { idleMinutes: 5, quietMinutes: 15 };
@@ -58,11 +58,11 @@ export function compare(history: PersonalStore, days: number, now = Date.now()) 
     const { provider, model } = rows[0] as UsageDay;
     return { provider, model, sessions: new Set(rows.map((r) => r.session_ref)).size, tokens: sumOf(rows), tokens_per_request: ratio(add(rows, 'total'), add(rows, 'requests')), output_share: ratio(add(rows, 'output'), add(rows, 'total')) };
   });
-  // An agent that exports no usage may still name its model: listed with its sessions, tokens unknown.
-  const exported = new Set(usage.map((u) => u.provider));
+  // A session without exported usage may still have a model named by its hooks: listed, tokens unknown.
+  const exported = new Set(usage.map((u) => u.session_ref));
   const named = new Map<string, { provider: Provider; model: string; refs: Set<string> }>();
   for (const t of history.turnModels(since)) {
-    if (exported.has(t.provider)) continue;
+    if (exported.has(t.session_ref)) continue;
     const key = `${t.provider}|${t.model}`;
     const entry = named.get(key) ?? { provider: t.provider, model: t.model, refs: new Set() };
     named.set(key, entry);
@@ -208,8 +208,7 @@ export function saveBudgets(history: PersonalStore, value: unknown): string | un
     if (typeof limit !== 'number' || !Number.isFinite(limit) || limit <= 0 || limit > 1e12) return 'The budget must be a number above zero.';
     if (provider !== null && !isProvider(provider)) return 'Unknown agent.';
     if (project !== null && (typeof project !== 'string' || project === '' || project.length > 60)) return 'Unknown project.';
-    if (provider === 'antigravity' && measure !== 'prompts') return 'Antigravity gives A2A no token counts or costs. Use a budget of prompts.';
-    if (provider === 'codex' && measure === 'cost') return 'Codex reports no cost, and A2A does not guess one. Use tokens or prompts.';
+    if ((provider === 'codex' || provider === 'antigravity') && measure === 'cost') return `${PROVIDER_NAME[provider]} reports no cost, and A2A does not guess one. Use tokens or prompts.`;
     budgets.push({ id: typeof v['id'] === 'string' && /^[0-9a-f-]{36}$/.test(v['id']) ? v['id'] : randomUUID(), measure, period, limit, provider, project });
   }
   history.vault.set(VAULT_NAME, budgets.length === 0 ? null : JSON.stringify(budgets));
@@ -239,7 +238,7 @@ export function budgetStates(history: PersonalStore, now = Date.now()): BudgetSt
       used = active.reduce((n, i) => n + i.events.filter((e) => e.type === 'prompt_submit').length, 0);
       counted = new Set(active.map((i) => i.provider));
     } else {
-      const usable = b.measure === 'tokens' ? rows : rows.filter((r) => r.cost_usd !== null);
+      const usable = b.measure === 'tokens' ? rows.filter((r) => !nothingReported(r)) : rows.filter((r) => r.cost_usd !== null);
       used = usable.length === 0 ? (active.length === 0 ? 0 : null) : usable.reduce((n, r) => n + (b.measure === 'tokens' ? r.total : (r.cost_usd ?? 0)), 0);
       counted = new Set(usable.map((r) => r.provider));
     }
