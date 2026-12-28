@@ -83,8 +83,9 @@ jobs:
         working-directory: reporter
       - run: npm run typecheck
         working-directory: reporter
-      - run: npm test
-        working-directory: reporter
+      - name: Tests, as an ordinary Windows account
+        shell: pwsh
+        run: ./.github/run-as-ordinary-user.ps1 -Folder reporter -Command 'npm test' -Minutes 35
 
   server:
     name: Server, isolation and migration tests
@@ -108,8 +109,9 @@ jobs:
         working-directory: server
       - run: npm run typecheck
         working-directory: server
-      - run: npm test
-        working-directory: server
+      - name: Tests, as an ordinary Windows account
+        shell: pwsh
+        run: ./.github/run-as-ordinary-user.ps1 -Folder server -Command 'npm test' -Minutes 45
 
   dashboard:
     name: Dashboard tests and build

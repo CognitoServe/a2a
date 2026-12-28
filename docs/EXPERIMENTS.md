@@ -2231,4 +2231,10 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   `Get-AuthenticodeSignature` in modules it cannot load. A2A refuses to start without the folder protection (it fails closed).
 - **Not only a test matter:** `a2a.js start` from PowerShell 7 on a person's computer fails the same way. Reproduced with a stand-in module.
 - **Fix:** every Windows PowerShell that A2A starts gets the environment without `PSModulePath`. The new test fails without it.
-- **Not verified yet:** that this was the only cause on GitHub; the next run there tells.
+- **Second run (commit bdaced2):** the desktop job passes, with installing and uninstalling on GitHub's empty machine. The same 175 reporter tests fail:
+  there was a second cause.
+- **Second cause (assumption, half of it verified):** GitHub runs steps as an administrator. Windows writes its built-in Administrator as `LA`
+  instead of the account's ID (verified here, in memory), and what an administrator creates can belong to the group. A2A accepts neither.
+- **Decision:** the check stays strict; on GitHub the reporter and server tests run as an ordinary account made there
+  (`.github/run-as-ordinary-user.ps1`). Not verified yet: it can only run there.
+- **Limit for people (expected, not tried):** A2A does not start from a terminal opened "as administrator", or in the built-in Administrator account.
