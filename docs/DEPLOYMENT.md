@@ -28,6 +28,16 @@ by default, and trusting that one would let anyone holding `server.key` create c
 website (EXP-4.32). Certificates made before 2026-12-22 with the older command are `CA:TRUE`: replace them before
 trusting them. Never copy `server.key` anywhere. A machine whose clock is behind may report it as "not yet valid".
 
+**So that the browser on this Windows computer shows no warning** (only a certificate made with `CA:FALSE`; for your account only, Windows
+asks you to confirm; run it in an ordinary terminal):
+```powershell
+certutil -user -addstore Root deploy\tls\server.crt
+```
+To take it back, with the certificate's SHA-1 (`certutil -user -store Root` lists it):
+```powershell
+certutil -user -delstore Root <sha1>
+```
+
 ## 2. Start
 ```powershell
 docker compose up -d --build --wait

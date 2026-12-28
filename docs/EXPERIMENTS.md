@@ -2216,3 +2216,10 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   the reporter's retries had grown apart (now at most 5 s for a server on this computer); and the browser shows its privacy warning
   first, because the server's own certificate is not trusted by Windows. That is the owner's decision.
 - **Test mistakes:** suites run at the same time hit time limits (two dashboard tests, one reporter test); alone they pass.
+
+## EXP-4.69 — The server's own certificate, trusted by Windows (2026-12-28)
+- **Done with the owner's consent:** the live certificate (`CN=localhost`, `CA:FALSE`, server authentication only, until 2027-12-25) is in the
+  trusted root store of the owner's Windows account; the owner confirmed Windows' own question.
+- **Result:** Windows' own check accepts it, and fresh profiles of Brave, Edge and Chrome open the dashboard without a warning.
+- **Side effect checked:** the server sends `Strict-Transport-Security`, which browsers ignore while a certificate is not trusted. Now that it is,
+  plain `http://localhost` pages on other ports still open in all three.

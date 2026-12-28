@@ -743,7 +743,7 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **0.2.7 on 2026-12-28 (D-086 to D-088, EXP-4.67, 4.68):** one click starts everything and opens the dashboard; A2A gets past Docker's
   `engine.sock` error; Claude Code sessions that were already open are connected; Apache 2.0 licence. App and server updated on the owner's
   computer after an encrypted backup. Reporter tests 759 of 763 with another project loading the computer; the other four pass alone.
-  Open: whether Windows should trust the server's own certificate (the browser warns until then).
+  With the owner's consent Windows trusts the server's own certificate for this account (EXP-4.69); it runs out on 2027-12-25.
 
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing, and pushing.
