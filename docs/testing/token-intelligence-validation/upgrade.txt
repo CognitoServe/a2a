@@ -1,0 +1,15 @@
+made by 0.2.8: conversations 3, meta 2, timeline 9, turns 3, usage 4; schema 8
+PASS  an event while nothing runs is kept for later, and the hook stays silent
+PASS  new build: every earlier row is still there, byte for byte (conversations)
+PASS  conversations and turns: none missing (3 and 3)
+PASS  same schema, database sound
+PASS  same usage totals (4 requests, 403 tokens)
+PASS  telemetry sent again after the update adds nothing
+PASS  killed while writing: database sound, nothing earlier lost (204 requests now)
+PASS  and no request twice
+PASS  going back to 0.2.8 opens the same history with the same totals
+PASS  the agent’s settings file was not touched
+PASS  no other database or readable copy was left
+PASS  invented text is not readable on disk
+
+12 passed, 0 failed

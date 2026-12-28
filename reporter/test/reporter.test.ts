@@ -705,7 +705,8 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
     it('accepts 60 simultaneous in-process requests (below the default limit of 64)', async () => {
       const root = freshRoot();
       const reporter = await start(root);
-      const results = await Promise.all(Array.from({ length: 60 }, () => sendEvent(event(), { root, timeoutMs: 5_000 })));
+      // The clients are patient: this is about being accepted, not about how fast a busy computer is (5 s was too short on GitHub's).
+      const results = await Promise.all(Array.from({ length: 60 }, () => sendEvent(event(), { root, timeoutMs: 20_000 })));
       assert.deepEqual([...new Set(results.map((r) => (r.ok ? `ok:${r.duplicate}` : r.code)))], ['ok:false']);
       assert.equal(reporter.counters().accepted, 60);
       assert.deepEqual(rejected(reporter.counters()), {});

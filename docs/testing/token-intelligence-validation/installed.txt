@@ -1,0 +1,11 @@
+/ 200 44 ms without the usage secret
+/api/status 200 5 ms without the usage secret
+/api/conversations 200 16 ms without the usage secret
+/api/usage 200 10 ms without the usage secret
+/api/activity 200 149 ms without the usage secret
+/api/today 200 130 ms without the usage secret
+without the viewer’s token: 401 | with the usage secret instead: 401
+fields of the usage report: generated_at last_usage_at providers surfaces periods daily weekly models projects sessions
+requests in the report and in the database are equal: true; repeated 0; usage without a conversation 0; another agent than its conversation 0
+reasoning above output 0; Antigravity models without a price in the new build: gemini-4-hydrogen-tiered-high
+database ok

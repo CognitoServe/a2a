@@ -1,0 +1,67 @@
+computer load 53 %
+
+installed 0.2.8, 1,000 records
+  page's report: median 66, highest 74 ms; from its cache 7 ms; longest pause of the reporter 70 ms; CPU 78 ms each; memory 68 MB before, 69 MB highest
+  hook: idle median 509, highest 729 ms; while reports are made without a break (57) median 631, highest 1001 ms
+  reporter answers meanwhile: median 86, highest 283 ms, longest pause 231 ms, highest memory 69 MB
+  three agents at once meanwhile, 40 records each: antigravity 40, claude-code 40, codex 40 stored; answers 200
+
+new build, 1,000 records
+  page's report (30 days): median 100, highest 162 ms; from its cache 14 ms; longest pause of the reporter 72 ms; CPU 125 ms each; memory 67 MB before, 71 MB highest
+  filters, median ms: all time 52, today 23, one agent 30, one model 23, one project 25, custom, 10 days 25; longest pause 34 ms
+  hook: idle median 374, highest 519 ms; while reports are made without a break (41) median 439, highest 487 ms
+  reporter answers meanwhile: median 34, highest 104 ms, longest pause 58 ms, highest memory 84 MB
+  three agents at once meanwhile, 40 records each: antigravity 40, claude-code 40, codex 40 stored; answers 200
+computer load 51 %
+
+installed 0.2.8, 10,000 records
+  page's report: median 130, highest 221 ms; from its cache 4 ms; longest pause of the reporter 217 ms; CPU 156 ms each; memory 72 MB before, 72 MB highest
+  hook: idle median 358, highest 553 ms; while reports are made without a break (32) median 732, highest 828 ms
+  reporter answers meanwhile: median 213, highest 254 ms, longest pause 221 ms, highest memory 73 MB
+  three agents at once meanwhile, 40 records each: antigravity 40, claude-code 40, codex 40 stored; answers 200
+
+new build, 10,000 records
+  page's report (30 days): median 165, highest 273 ms; from its cache 7 ms; longest pause of the reporter 78 ms; CPU 234 ms each; memory 72 MB before, 91 MB highest
+  filters, median ms: all time 98, today 41, one agent 69, one model 47, one project 67, custom, 10 days 39; longest pause 37 ms
+  hook: idle median 153, highest 190 ms; while reports are made without a break (17) median 198, highest 316 ms
+  reporter answers meanwhile: median 30, highest 97 ms, longest pause 66 ms, highest memory 108 MB
+  three agents at once meanwhile, 40 records each: antigravity 40, claude-code 40, codex 40 stored; answers 200
+computer load 54 %
+
+installed 0.2.8, 100,000 records
+  page's report: median 2207, highest 2753 ms; from its cache 12 ms; longest pause of the reporter 2751 ms; CPU 2219 ms each; memory 60 MB before, 63 MB highest
+  hook: idle median 162, highest 223 ms; while reports are made without a break (10) median 3497, highest 3664 ms
+  reporter answers meanwhile: median 4637, highest 6529 ms, longest pause 5654 ms, highest memory 64 MB
+  three agents at once meanwhile, 40 records each: antigravity 40, claude-code 40, codex 40 stored; answers 200
+
+new build, 100,000 records
+  page's report (30 days): median 1131, highest 1894 ms; from its cache 20 ms; longest pause of the reporter 96 ms; CPU 1212 ms each; memory 63 MB before, 101 MB highest
+  filters, median ms: all time 1038, today 515, one agent 760, one model 472, one project 560, custom, 10 days 482; longest pause 66 ms
+  hook: idle median 219, highest 433 ms; while reports are made without a break (4) median 317, highest 417 ms
+  reporter answers meanwhile: median 57, highest 121 ms, longest pause 53 ms, highest memory 108 MB
+  three agents at once meanwhile, 40 records each: antigravity 40, claude-code 40, codex 40 stored; answers 200
+computer load 18 %
+
+Second run at a load of 19 to 31 %:
+
+new build, 100,000 records
+  page's report (30 days): median 775, highest 1156 ms; from its cache 17 ms; longest pause of the reporter 82 ms; CPU 1000 ms each; memory 67 MB before, 107 MB highest
+  filters, median ms: all time 760, today 286, one agent 373, one model 388, one project 391, custom, 10 days 316; longest pause 54 ms
+  hook: idle median 157, highest 226 ms; while reports are made without a break (4) median 183, highest 292 ms
+  reporter answers meanwhile: median 32, highest 86 ms, longest pause 37 ms, highest memory 112 MB
+  three agents at once meanwhile, 40 records each: antigravity 40, claude-code 40, codex 40 stored; answers 200
+
+First run with 10,000, load 23 to 30 %:
+
+installed 0.2.8, 10,000 records
+  page's report: median 64, highest 91 ms; from its cache 4 ms; longest pause of the reporter 89 ms; CPU 62 ms each; memory 65 MB before, 66 MB highest
+  hook: idle median 221, highest 296 ms; while reports are made without a break (28) median 362, highest 524 ms
+  reporter answers meanwhile: median 102, highest 164 ms, longest pause 150 ms, highest memory 66 MB
+  three agents at once meanwhile, 40 records each: antigravity 40, claude-code 40, codex 40 stored; answers 200
+
+new build, 10,000 records
+  page's report (30 days): median 73, highest 108 ms; from its cache 3 ms; longest pause of the reporter 36 ms; CPU 125 ms each; memory 67 MB before, 85 MB highest
+  filters, median ms: all time 56, today 32, one agent 39, one model 24, one project 32, custom, 10 days 26; longest pause 21 ms
+  hook: idle median 158, highest 206 ms; while reports are made without a break (18) median 201, highest 353 ms
+  reporter answers meanwhile: median 30, highest 111 ms, longest pause 53 ms, highest memory 111 MB
+  three agents at once meanwhile, 40 records each: antigravity 40, claude-code 40, codex 40 stored; answers 200

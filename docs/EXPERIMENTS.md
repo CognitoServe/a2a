@@ -2307,3 +2307,13 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   parameters or compared in memory; without the viewer's token the answer is 401; names are shown as text only; no new dependency. No finding.
 - **GitHub's checks of `d00b523`:** 5 of 7 jobs passed. The secret scan stopped at an invented marker in a test (now listed in `.gitleaksignore`). One reporter test, 60 requests at once
   within 5 s, timed out on GitHub's slower computer; it passes here and passed there for `c2bc794`. It is not changed.
+
+## EXP-4.75 — Token usage validated: accuracy, security, speed, upgrade (2026-12-28/29)
+- **Method, scripts, outputs and pictures:** `docs/testing/token-intelligence-validation/README.md`. Invented prompts and records; the owner's history was read only, and only for whether numbers agree.
+- **Accuracy:** ten runs of the three agents at once, then twelve of Claude Code. Every stored number equals the agent's own. One Claude Code request of the first eight never arrived.
+- **Why it can be missing:** Claude Code waits about 2 s for its last export when it exits. Receiver held up 0 or 1 s: arrives; 3 or 6 s: lost. Not repaired, because a longer wait would delay the agent.
+- **Security:** 52 of 52 attacks and leak checks as they should be; the team server gets no usage; the transcript named in the hooks is never opened.
+- **Speed with 100,000 records:** longest pause of the reporter 0.1 s (0.2.8: 2.8 to 5.7 s); hook during reports 183 to 317 ms (0.2.8: 3.5 s).
+- **Upgrade** from 0.2.8, a crash while writing, and back again: every row kept, nothing twice.
+- **Suites:** reporter 790 of 791 (1 skipped), server 445, dashboard 108. **Changed:** one test's waiting time (5 to 20 s, for GitHub's slower computer) and `docs/USAGE.md`. No product code.
+- **A mistake of mine:** four of the runs had `--tools ""` without `--strict-mcp-config`; Claude Code then sent every connector's tool descriptions, 500,000 tokens each. The script now leaves connectors out.

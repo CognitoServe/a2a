@@ -1,0 +1,12 @@
+opening Token usage: 397 ms
+30 days: 17 ms | Total 2.04B Input 1.95B Output 86.65M Est. API cost $696.96 Est. cache savings $1475.02+
+All time: 386 ms | Total 2.09B Input 2.00B Output 88.88M Est. API cost $721.25 Est. cache savings $1539.91+
+7 days: 245 ms | Total 626.45M Input 599.81M Output 26.64M Est. API cost $209.69 Est. cache savings $441.21+
+30 days: 393 ms | Total 2.04B Input 1.95B Output 86.65M Est. API cost $696.96 Est. cache savings $1475.02+
+filter Codex: 286 ms | Total 657.03M Input 628.14M Output 28.89M Est. API cost $237.34 Est. cache savings $630.35
+filter gpt-6.2-sol: 201 ms | Total 353.81M Input 338.26M Output 15.55M Est. API cost $226.27 Est. cache savings $605.76
+filter Mail: 213 ms | Total 151.61M Input 144.96M Output 6.65M Est. API cost $96.84 Est. cache savings $259.62
+nothing matches: No project / No agent reported usage for this choice.
+back to the same numbers: true
+session: Invented 82 -> Invented 82
+page errors: 0

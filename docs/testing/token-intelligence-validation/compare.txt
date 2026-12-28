@@ -1,0 +1,32 @@
+
+claude-code: third turn, other model (3 runs), 3 requests
+  claude-haiku-5-5, new 6 =, cached 128249 =, creation 45855 =, output 170 =, cost 0.010539090000000001 =, reasoning: agent printed 66, stored not reported
+  claude-sonnet-5-6, new 0 DIFFERS FROM 2, cached 0 DIFFERS FROM 15415, creation 0 DIFFERS FROM 46157, output 0 DIFFERS FROM 4, cost 0 DIFFERS FROM 0.18621349999999998, reasoning: agent printed 0, stored not reported
+  session cost on the page 0.010539 DIFFERS FROM 0.196753
+  total 174280 =, distinct requests 3 =, cache hit 73.7%, est. cost $0.010539, est. savings $0.006957 (known for 3 of 3)
+
+claude-code: with a subagent (1 run), 4 requests
+  claude-haiku-5-5, new 8 =, cached 72128 =, creation 49391 =, output 472 =, cost 0.010380055000000003 =, reasoning: agent printed 176, stored not reported
+  session cost on the page 0.01038 =
+  total 121999 =, distinct requests 4 =, cache hit 59.4%, est. cost $0.010380, est. savings $0.002009 (known for 4 of 4)
+
+antigravity: second turn (2 runs), 3 requests
+  new 29890 =, cached 46268 =, output 332 =, reasoning 266 =
+  total 76490 =, distinct requests 3 =, cache hit 60.8%, est. cost $0.050795, est. savings $0.065932 (known for 3 of 3)
+
+codex: second turn (2 runs), 4 requests
+  input 69922 =, cached 65650 =, creation 0 =, output 110 =, reasoning 23 =
+  total 70032 =, distinct requests 4 =, cache hit 93.9%, est. cost $0.016209, est. savings $0.124735 (known for 4 of 4)
+
+codex: other model (1 run), 1 requests
+  input 15648 =, cached 11520 =, creation 0 =, output 5 =, reasoning 0 =
+  total 15653 =, distinct requests 1 =, cache hit 73.6%, est. cost $0.000531, est. savings $0.001037 (known for 1 of 1)
+
+antigravity: high effort (1 run), 1 requests
+  new 25152 =, cached 0 =, output 825 =, reasoning 823 =
+  total 25977 =, distinct requests 1 =, cache hit 0.0%, est. cost $0.043916, est. savings $0 (known for 1 of 1)
+
+whole history against SQL: requests equal, distinct requests equal, tokens equal, sum of providers equal, sum of models equal, sum of series equal, sum of sessions equal, sum of projects equal
+periods, agents and local days compared with SQL: 38, different: 0
+
+6 DIFFERENCES

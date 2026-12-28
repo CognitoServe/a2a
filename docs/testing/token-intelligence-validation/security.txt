@@ -1,0 +1,62 @@
+1. A good record
+PASS  is accepted
+PASS  and counted once
+PASS  two conversations are there
+2. Without permission
+PASS  no secret is refused (401)
+PASS  a wrong secret is refused (401)
+PASS  a shortened secret is refused (401)
+PASS  the secret in capitals is refused (401)
+PASS  the secret as a header is refused (401)
+PASS  from a web page is refused (403)
+PASS  GET is refused (403)
+PASS  another content type is refused (415)
+PASS  another host name (DNS rebinding) is refused
+PASS  after all of these: statistics unchanged
+3. Malformed
+PASS  not JSON: answered, not crashed (200)
+PASS  empty: answered, not crashed (200)
+PASS  null: answered, not crashed (200)
+PASS  a number: answered, not crashed (200)
+PASS  wrong shapes: answered, not crashed (200)
+PASS  null entries: answered, not crashed (200)
+PASS  deep nesting: answered, not crashed (200)
+PASS  prototype names: answered, not crashed (200)
+PASS  3 MB is refused (closed)
+PASS  after all of these: statistics unchanged
+4. Forged records
+PASS  unknown or missing session, far future, before the session, a repeated ID with other numbers, SQL as an ID: statistics unchanged
+PASS  impossible numbers count as unknown, never as numbers (11 requests, 10 unknown)
+PASS  a model name with markup is not kept
+5. A flood
+PASS  is slowed down with 429 ({"200":77,"429":53})
+PASS  a hook still works during it, says nothing, exits 0 (171 ms)
+PASS  one conversation cannot store without limit (15412 kept)
+PASS  no conversation was deleted, added or renamed
+6. What reaches the team server
+PASS  events and heartbeats arrived (18 requests)
+PASS  no token counts
+PASS  no cached counts
+PASS  no output counts
+PASS  no cost
+PASS  no request IDs
+PASS  no prompts
+PASS  no the usage secret
+PASS  no session IDs
+PASS  no the word tokens
+PASS  no a field "usage"
+PASS  no transcript text
+      field names sent: event_id event_type events observed_at provider reporter_id schema_version session_ref
+7. The secret
+PASS  is not printed by enable
+PASS  nor by status
+PASS  nor given to the viewer page
+PASS  the viewer refuses the usage secret
+PASS  the same totals after a restart
+PASS  turning usage off leaves the settings file as it was
+PASS  no transcript text in A2A’s folder
+PASS  files opened by hooks and reporter were recorded (142 different paths)
+PASS  the transcript named in every hook was never opened (only this script wrote it)
+PASS  no other .jsonl or projects/sessions folder either
+
+52 passed, 0 failed
