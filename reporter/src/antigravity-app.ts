@@ -13,6 +13,7 @@ import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 
+import { windowsPowerShellEnv } from './key-store-windows.js';
 import { ANTIGRAVITY_HOOK_EVENTS, ANTIGRAVITY_MIN } from './providers/antigravity.js';
 
 type Json = Record<string, unknown>;
@@ -54,7 +55,7 @@ const POWERSHELL = (env: NodeJS.ProcessEnv) => join(env['SystemRoot'] ?? 'C:\\Wi
 function versionCommand(program: AntigravityProgram, path: string, env: NodeJS.ProcessEnv): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
   return program === 'cli'
     ? { file: path, args: ['--version'], env }
-    : { file: POWERSHELL(env), args: ['-NoProfile', '-NonInteractive', '-Command', '[Console]::Out.Write((Get-Item -LiteralPath $env:A2A_PROGRAM).VersionInfo.ProductVersion)'], env: { ...env, A2A_PROGRAM: path } };
+    : { file: POWERSHELL(env), args: ['-NoProfile', '-NonInteractive', '-Command', '[Console]::Out.Write((Get-Item -LiteralPath $env:A2A_PROGRAM).VersionInfo.ProductVersion)'], env: { ...windowsPowerShellEnv(env), A2A_PROGRAM: path } };
 }
 
 /** Versions of the installed programs; `null` when a program is there but does not say. */

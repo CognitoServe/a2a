@@ -27,7 +27,7 @@ import {
   proofFor,
   type Counters,
 } from '../src/ipc.js';
-import { isOwnerOnlySddl, isRestrictedPipeSddl } from '../src/key-store-windows.js';
+import { isOwnerOnlySddl, isRestrictedPipeSddl, windowsPowerShellEnv } from '../src/key-store-windows.js';
 import { loadOrCreateSessionKey } from '../src/key-store.js';
 import { sendEvent, requestStatus, requestStop } from '../src/reporter-client.js';
 import { REJECTION_REASONS, loadCounters, startReporter, type Reporter, type ReporterOptions } from '../src/reporter.js';
@@ -68,7 +68,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function powershell(script: string, env: Record<string, string> = {}): string {
   const result = spawnSync(POWERSHELL, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, ...env },
+    env: { ...windowsPowerShellEnv(), ...env },
     encoding: 'utf8',
     windowsHide: true,
   });

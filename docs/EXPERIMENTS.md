@@ -2223,3 +2223,12 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Result:** Windows' own check accepts it, and fresh profiles of Brave, Edge and Chrome open the dashboard without a warning.
 - **Side effect checked:** the server sends `Strict-Transport-Security`, which browsers ignore while a certificate is not trusted. Now that it is,
   plain `http://localhost` pages on other ports still open in all three.
+
+## EXP-4.70 — First run of the checks on GitHub, and PowerShell 7 (2026-12-28)
+- **Result of the first run (commit fd2fc1a):** private files, known vulnerabilities, compose file and dashboard passed. The desktop build failed, and
+  175 of 765 reporter tests. The server job ran out of time: its database and isolation tests passed, those that start the real reporter failed.
+- **Cause:** GitHub starts steps from PowerShell 7, whose `PSModulePath` is inherited. Windows PowerShell then finds `Get-Acl`, `Set-Acl` and
+  `Get-AuthenticodeSignature` in modules it cannot load. A2A refuses to start without the folder protection (it fails closed).
+- **Not only a test matter:** `a2a.js start` from PowerShell 7 on a person's computer fails the same way. Reproduced with a stand-in module.
+- **Fix:** every Windows PowerShell that A2A starts gets the environment without `PSModulePath`. The new test fails without it.
+- **Not verified yet:** that this was the only cause on GitHub; the next run there tells.

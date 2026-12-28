@@ -10,6 +10,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PROVIDER_NAME, PROVIDERS, type Provider } from './event.js';
+import { windowsPowerShellEnv } from './key-store-windows.js';
 import type { Note } from './webhooks.js';
 
 export const NOTIFY_FILE = 'notifications.json';
@@ -137,7 +138,7 @@ export function showToast(xmlText: string): Promise<boolean> {
   return new Promise((resolve) => {
     try {
       const child = spawn(exe, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-        env: { ...process.env, A2A_TOAST_XML: xmlText },
+        env: { ...windowsPowerShellEnv(), A2A_TOAST_XML: xmlText },
         stdio: 'ignore',
         windowsHide: true,
       });

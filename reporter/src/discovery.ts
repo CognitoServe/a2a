@@ -20,6 +20,8 @@
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 
+import { windowsPowerShellEnv } from './key-store-windows.js';
+
 export interface AgentCounts {
   readonly claude_code: number;
   readonly codex: number;
@@ -62,7 +64,7 @@ export function scanAgents(env: NodeJS.ProcessEnv = process.env): Promise<AgentS
     let child;
     try {
       const shell = join(env['SystemRoot'] ?? 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-      child = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+      child = spawn(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', SCRIPT], { env: windowsPowerShellEnv(env), windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
     } catch {
       resolve(undefined);
       return;

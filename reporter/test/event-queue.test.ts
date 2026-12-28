@@ -27,7 +27,7 @@ import {
   type EventQueue,
   type EventQueueOptions,
 } from '../src/event-queue.js';
-import { isOwnerOnlySddl } from '../src/key-store-windows.js';
+import { isOwnerOnlySddl, windowsPowerShellEnv } from '../src/key-store-windows.js';
 import { loadOrCreateSessionKey } from '../src/key-store.js';
 import { normalizeClaudeCodeHookInput } from '../src/providers/claude-code-hook.js';
 import { validateEvent } from '../src/validate.js';
@@ -63,7 +63,7 @@ const tmpDir = (root: string) => join(root, 'queue', 'tmp');
 
 function powershell(script: string, env: Record<string, string> = {}): string {
   const result = spawnSync(POWERSHELL, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, ...env },
+    env: { ...windowsPowerShellEnv(), ...env },
     encoding: 'utf8',
     windowsHide: true,
   });

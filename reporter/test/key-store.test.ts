@@ -29,7 +29,7 @@ import {
   loadOrCreateSessionKey,
   type KeyStoreResult,
 } from '../src/key-store.js';
-import { isOwnerOnlySddl } from '../src/key-store-windows.js';
+import { isOwnerOnlySddl, windowsPowerShellEnv } from '../src/key-store-windows.js';
 import { deriveSessionRef } from '../src/session-ref.js';
 import { CHILD_SESSION_ID } from './key-store-child.js';
 import { TEST_KEY_MATERIAL, assertExcludes, assertNoOutput } from './helpers.js';
@@ -62,7 +62,7 @@ const keyFileOf = (root: string) => join(root, KEY_DIRECTORY_NAME, KEY_FILE_NAME
 
 function powershell(script: string, env: Record<string, string> = {}): string {
   const result = spawnSync(POWERSHELL, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-    env: { ...process.env, ...env },
+    env: { ...windowsPowerShellEnv(), ...env },
     encoding: 'utf8',
     windowsHide: true,
   });
@@ -220,6 +220,22 @@ describe('loadOrCreateSessionKey: location and platform', () => {
 });
 
 describe('loadOrCreateSessionKey on Windows', { skip: !WINDOWS }, () => {
+  it('works from PowerShell 7, whose modules Windows PowerShell finds but cannot load (EXP-4.70)', () => {
+    const base = mkdtempSync(join(tmpdir(), 'a2a-ps7-'));
+    const before = process.env['PSModulePath'];
+    try {
+      const module = join(base, 'modules', 'Microsoft.PowerShell.Security');
+      mkdirSync(module, { recursive: true });
+      writeFileSync(join(module, 'Microsoft.PowerShell.Security.psd1'), "@{ ModuleVersion='7.0.0.0'; CompatiblePSEditions=@('Core'); PowerShellVersion='7.0'; CmdletsToExport=@('Get-Acl','Set-Acl') }");
+      process.env['PSModulePath'] = `${join(base, 'modules')};${before ?? ''}`;
+      assert.equal(loadOrCreateSessionKey({ root: join(base, 'root') }).ok, true);
+    } finally {
+      if (before === undefined) delete process.env['PSModulePath'];
+      else process.env['PSModulePath'] = before;
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   describe('first-time initialization', () => {
     it('creates the key once and reports created only the first time', () => {
       const root = freshRoot();

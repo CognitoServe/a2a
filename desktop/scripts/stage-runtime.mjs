@@ -24,7 +24,9 @@ if (!existsSync(nodeExe)) {
   writeFileSync(nodeExe, Buffer.from(await answer.arrayBuffer()));
 }
 if (sha(nodeExe) !== pin.win_x64_node_exe_sha256) throw new Error(`${nodeExe} does not match the pinned SHA-256; delete it and retry`);
-const signature = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$s = Get-AuthenticodeSignature -LiteralPath '${nodeExe.replace(/'/g, "''")}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`], { encoding: 'utf8' }).trim();
+// Started from PowerShell 7, Windows PowerShell would look for its commands in version 7's modules and not find them.
+const windowsPowerShell = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'));
+const signature = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `$s = Get-AuthenticodeSignature -LiteralPath '${nodeExe.replace(/'/g, "''")}'; "$($s.Status)|$($s.SignerCertificate.Subject)"`], { env: windowsPowerShell, encoding: 'utf8' }).trim();
 if (!signature.startsWith('Valid|') || !signature.includes('OpenJS Foundation')) throw new Error(`node.exe is not validly signed by the OpenJS Foundation: ${signature}`);
 
 rmSync(out, { recursive: true, force: true });

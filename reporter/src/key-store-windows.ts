@@ -184,7 +184,7 @@ export function runPowerShellBytes(script: string, variables: Record<string, str
       }
       const executable = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
       const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-        env: { ...process.env, ...variables },
+        env: { ...windowsPowerShellEnv(), ...variables },
         stdio: [input === undefined ? 'ignore' : 'pipe', 'pipe', 'ignore'],
         timeout: POWERSHELL_TIMEOUT_MS,
         windowsHide: true,
@@ -210,6 +210,14 @@ export function runPowerShellBytes(script: string, variables: Record<string, str
   });
 }
 
+/**
+ * The environment for Windows PowerShell. Under PowerShell 7 this process has that version's module folder in
+ * `PSModulePath`, in which Windows PowerShell finds `Get-Acl` and others but cannot load them (EXP-4.70). Without the
+ * variable it uses its own.
+ */
+export const windowsPowerShellEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv =>
+  Object.fromEntries(Object.entries(env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'));
+
 /** Returns stdout of a successful run, or `undefined` on any failure. Never throws. */
 function runPowerShell(script: string, variables: Record<string, string>): string | undefined {
   try {
@@ -219,7 +227,7 @@ function runPowerShell(script: string, variables: Record<string, string>): strin
     }
     const executable = join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
     const result = spawnSync(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-Command', script], {
-      env: { ...process.env, ...variables },
+      env: { ...windowsPowerShellEnv(), ...variables },
       encoding: 'utf8',
       maxBuffer: MAX_OUTPUT_BYTES,
       stdio: ['ignore', 'pipe', 'ignore'],

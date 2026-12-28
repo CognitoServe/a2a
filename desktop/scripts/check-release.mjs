@@ -37,8 +37,10 @@ for (const file of [...files.filter((f) => f !== NODE), ...programs]) {
   if (file.endsWith('.js') || file.endsWith('.json')) for (const kind of secretsIn(text)) problems.push(`${name}: looks like a ${kind}`);
   if (/\/\/# sourceMappingURL=/.test(text) && file.endsWith('.js')) problems.push(`${name}: has a source map`);
 }
+// Without PowerShell 7's module folder, in which Windows PowerShell finds no working commands.
+const windowsPowerShell = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toLowerCase() !== 'psmodulepath'));
 for (const file of programs) {
-  const status = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-AuthenticodeSignature -LiteralPath $env:FILE).Status'], { env: { ...process.env, FILE: file }, encoding: 'utf8' }).trim();
+  const status = execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', '(Get-AuthenticodeSignature -LiteralPath $env:FILE).Status'], { env: { ...windowsPowerShell, FILE: file }, encoding: 'utf8' }).trim();
   console.log(`${relative(release, file)}: ${status === 'Valid' ? 'signed' : `NOT SIGNED (${status}); Windows cannot say who made it`}`);
   if (status !== 'Valid' && process.argv.includes('--require-signed')) problems.push(`${relative(release, file)}: not signed`);
 }
