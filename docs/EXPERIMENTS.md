@@ -2399,3 +2399,4 @@ Test build, own folders, invented data. Scripts: `docs/testing/beta-release/`.
   A change that does not come from the dashboard's own page is refused (403), as intended.
 - **Again on this build:** `installed.mjs`, `journey.mjs` (15 s) and `upgrade.mjs`: all passed.
 - **Not tried:** the release workflow, a second computer, a real restart, the tray menu by hand, Windows' warning for a downloaded file.
+- **GitHub's first run** stopped at the secret scan: an invented key in a test of `main.rs` (`0123456789abcdef`, four times). Looked at and entered in `.gitleaksignore`; the whole history is clean otherwise.
