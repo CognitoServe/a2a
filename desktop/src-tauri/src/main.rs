@@ -1,8 +1,8 @@
-//! A2A desktop client (D-067): a tray icon, one small status window and the bundled reporter.
+//! A2A desktop client (D-067, D-094): a tray icon, one window and the bundled reporter.
 //!
 //! The reporter is the same Node.js program as before, shipped with its own `node.exe` under `runtime\`. This shell never
 //! reads conversation content: it runs fixed `a2a.js` commands (status, start, stop, local-only, link, unlink, connect, personal)
-//! and opens the local personal-history viewer in a second window. Closing a window does not stop monitoring; the
+//! and shows the dashboard that the reporter serves on this computer. Closing the window does not stop monitoring; the
 //! tray stays until "Exit A2A", which also stops the reporter. A team server on this computer is started with monitoring
 //! (`local_server.rs`), and never stopped from here.
 
@@ -20,6 +20,7 @@ use std::time::{Duration, Instant};
 use sha2::{Digest, Sha256};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_opener::OpenerExt;
@@ -162,7 +163,7 @@ fn live_line(session: &LiveSession) -> String {
     format!("{agent}{project}: {state}")
 }
 
-/// The tray menu for the current state. A session line opens personal history; nothing here acts on an agent.
+/// The tray menu for the current state. A session line opens the dashboard; nothing here acts on an agent.
 fn tray_menu(app: &AppHandle, running: bool, live: &Live) -> tauri::Result<Menu<tauri::Wry>> {
     let item = |id: &str, text: &str, enabled: bool| MenuItem::with_id(app, id, text, enabled, None::<&str>);
     let menu = Menu::new(app)?;
@@ -173,7 +174,6 @@ fn tray_menu(app: &AppHandle, running: bool, live: &Live) -> tauri::Result<Menu<
         menu.append(&PredefinedMenuItem::separator(app)?)?;
     }
     menu.append(&item("open", "Open A2A", true)?)?;
-    menu.append(&item("history", "Open personal history", true)?)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&item("monitoring", if running { "Monitoring: on" } else { "Monitoring: off" }, false)?)?;
     menu.append(&item("toggle", if running { "Stop monitoring" } else { "Start monitoring" }, true)?)?;
@@ -386,10 +386,10 @@ fn cancel_link(app: AppHandle) {
     stop_linking(&app);
 }
 
-/// Opens the dashboard of the server this computer is connected to, in the person's browser. A server on this computer is
-/// started first, so that the browser never opens a page that cannot answer.
+/// Team use only: opens the dashboard of the server this computer is connected to, in the person's browser. A server on this
+/// computer is started first, so that the browser never opens a page that cannot answer.
 #[tauri::command]
-async fn open_dashboard(app: AppHandle) -> Result<(), String> {
+async fn open_team_dashboard(app: AppHandle) -> Result<(), String> {
     let rt = runtime(&app)?;
     let starter = app.clone();
     blocking(move || start_local_server(&starter)).await?.map_err(str::to_string)?;
@@ -405,29 +405,61 @@ fn set_autostart(app: AppHandle, on: bool) -> Result<bool, String> {
     launcher.is_enabled().map_err(|_| "unknown".to_string())
 }
 
+/// The app's own page: setup, and what to do while there is no dashboard.
+const START_PAGE: &str = "http://tauri.localhost/";
+
+/// The dashboard's address with this run's key, as the reporter wrote it, if the reporter answers there. Read here, because
+/// asking the reporter's command would take half a second each time the window opens.
+fn dashboard(rt: &Runtime) -> Option<tauri::Url> {
+    let text = std::fs::read_to_string(data_folder(rt)?.join("personal").join("viewer.json")).ok()?;
+    let url = dashboard_url(serde_json::from_str::<serde_json::Value>(&text).ok()?["link"].as_str()?)?;
+    let address = std::net::SocketAddr::from(([127, 0, 0, 1], url.port()?));
+    (reporter_running(rt) && std::net::TcpStream::connect_timeout(&address, Duration::from_millis(300)).is_ok()).then_some(url)
+}
+
+/// Only `http://127.0.0.1:<port>/#<64 hex>` is ever opened.
+fn dashboard_url(link: &str) -> Option<tauri::Url> {
+    let url: tauri::Url = link.parse().ok()?;
+    let key = url.fragment()?;
+    let known = url.scheme() == "http" && url.host_str() == Some("127.0.0.1") && url.port().is_some() && url.path() == "/" && url.query().is_none() && url.username().is_empty() && url.password().is_none();
+    (known && key.len() == 64 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))).then_some(url)
+}
+
+/// Where the window may go: the app's own page and the dashboard at its present address. Everything else stays out of the
+/// window, because the dashboard's page may ask for this app's actions (`capabilities/dashboard.json`).
+fn may_show(url: &tauri::Url, dashboard: Option<&tauri::Url>) -> bool {
+    url.as_str().starts_with(START_PAGE) || url.as_str() == "about:blank" || dashboard.is_some_and(|d| d.origin() == url.origin())
+}
+
+/// The dashboard's address that the app itself is about to open. It passes once without being read again: the reporter may be
+/// writing a new address at that very moment, and the window would stay where it is.
+#[derive(Default)]
+struct Opening(Mutex<Option<tauri::Url>>);
+
+fn opening(app: &AppHandle, url: &tauri::Url) {
+    if let Ok(mut slot) = app.state::<Opening>().0.lock() {
+        *slot = Some(url.clone());
+    }
+}
+
+fn is_opening(app: &AppHandle, url: &tauri::Url) -> bool {
+    app.state::<Opening>().0.lock().ok().and_then(|mut slot| slot.take_if(|own| own.origin() == url.origin())).is_some()
+}
+
+/// Shows the dashboard in the window that asks for it. An error means: not now, for example while the history opens.
 #[tauri::command]
-async fn open_history(app: AppHandle) -> Result<(), String> {
+async fn open_dashboard(app: AppHandle) -> Result<(), String> {
     let rt = runtime(&app)?;
-    let (code, text) = blocking(move || cli(&rt, &["personal", "open", "--print"])).await??;
-    let link = text.lines().map(str::trim).find(|l| l.starts_with("http://127.0.0.1:")).map(str::to_string);
-    let Some(link) = link.filter(|_| code == 0) else { return Err(text) };
-    let url: tauri::Url = link.parse().map_err(|_| "unexpected viewer link".to_string())?;
-    if url.host_str() != Some("127.0.0.1") || url.scheme() != "http" {
-        return Err("unexpected viewer link".into());
-    }
-    // A remote page in its own window: it gets no access to this app's commands.
-    if let Some(window) = app.get_webview_window("history") {
-        window.navigate(url).map_err(|_| "could not open".to_string())?;
-        let _ = window.show();
-        let _ = window.set_focus();
-        return Ok(());
-    }
-    WebviewWindowBuilder::new(&app, "history", WebviewUrl::External(url))
-        .title("A2A personal history")
-        .inner_size(1280.0, 820.0)
-        .build()
-        .map(|_| ())
-        .map_err(|_| "could not open the history window".into())
+    let url = blocking(move || dashboard(&rt)).await?.ok_or("not ready")?;
+    opening(&app, &url);
+    app.get_webview_window("main").ok_or("no window")?.navigate(url).map_err(|_| "could not open".to_string())
+}
+
+/// Back to the app's own page, for example after monitoring was stopped.
+#[tauri::command]
+fn open_home(app: AppHandle) -> Result<(), String> {
+    let url = START_PAGE.parse().map_err(|_| "unexpected address".to_string())?;
+    app.get_webview_window("main").ok_or("no window")?.navigate(url).map_err(|_| "could not open".to_string())
 }
 
 #[tauri::command]
@@ -435,14 +467,27 @@ fn exit_app(app: AppHandle) {
     quit(&app);
 }
 
-/// The status window exists only while it is open: closing it frees its WebView2 processes (about 200 MB), so the
-/// tray app idles small. It is built again from the configuration when opened.
+/// The one window (D-094). It opens with the dashboard, or with the app's own page while there is none. It exists only while
+/// it is open: closing it frees its WebView2 processes (about 200 MB), so the tray app idles small.
 fn show_main(app: &AppHandle) {
     let window = match app.get_webview_window("main") {
         Some(window) => window,
         None => {
-            let Some(config) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else { return };
+            let Some(mut config) = app.config().app.windows.iter().find(|w| w.label == "main").cloned() else { return };
+            let Ok(rt) = runtime(app) else { return };
+            if let Some(url) = dashboard(&rt) {
+                opening(app, &url);
+                config.url = WebviewUrl::External(url);
+            }
             let Ok(builder) = WebviewWindowBuilder::from_config(app, &config) else { return };
+            let (inside, outside) = (app.clone(), app.clone());
+            let builder = builder.on_navigation(move |url| is_opening(&inside, url) || may_show(url, dashboard(&rt).as_ref())).on_new_window(move |url, _| {
+                // A link to GitHub or in an answer: the person's own browser, never this window.
+                if url.scheme() == "https" || url.scheme() == "http" {
+                    let _ = open_in_browser(&outside, url.as_str());
+                }
+                NewWindowResponse::Deny
+            });
             let Ok(window) = builder.build() else { return };
             window
         }
@@ -470,10 +515,10 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_opener::init())
-        .manage(Linking::default())
+        .manage(Linking::default()).manage(Opening::default())
         .manage(ServerStart::default())
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, Some(vec![HIDDEN_ARG])))
-        .invoke_handler(tauri::generate_handler![state, details, action, link, cancel_link, open_dashboard, set_autostart, open_history, exit_app])
+        .invoke_handler(tauri::generate_handler![state, details, action, link, cancel_link, open_team_dashboard, open_dashboard, open_home, set_autostart, exit_app])
         .setup(|app| {
             let handle = app.handle().clone();
             let menu = tray_menu(app.handle(), false, &Live::default())?;
@@ -483,15 +528,7 @@ fn main() {
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id.as_ref() {
-                    "open" => show_main(app),
-                    id if id == "history" || id.starts_with("session-") => {
-                        let app = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if open_history(app.clone()).await.is_err() {
-                                show_main(&app);
-                            }
-                        });
-                    }
+                    id if id == "open" || id.starts_with("session-") => show_main(app),
                     "toggle" => {
                         let app = app.clone();
                         std::thread::spawn(move || {
@@ -501,11 +538,9 @@ fn main() {
                                 } else {
                                     start_local_server_behind(&app);
                                     let _ = cli(&rt, &["start"]);
-                                    // The dashboard too, as with the button in the window; without a team server there is none.
-                                    let team = status_json(&rt).is_ok_and(|s| s["mode"] == "team");
-                                    if team && tauri::async_runtime::block_on(open_dashboard(app.clone())).is_err() {
-                                        show_main(&app);
-                                    }
+                                    // The dashboard too, as with the button in the window.
+                                    let window = app.clone();
+                                    let _ = app.run_on_main_thread(move || show_main(&window));
                                 }
                             }
                         });
@@ -599,6 +634,24 @@ mod tests {
         for real in [r"C:\Users\Kim\.a2a", "c:/users/kim/.A2A/", "relative", ""] {
             assert!(!may_run("app.a2a.desktop.test", own(real, "")), "{real}");
         }
+    }
+
+    #[test]
+    fn the_window_shows_only_the_apps_page_and_the_dashboard_of_this_run() {
+        let key = "0123456789abcdef".repeat(4);
+        let here = dashboard_url(&format!("http://127.0.0.1:8796/#{key}")).unwrap();
+        for wrong in ["http://127.0.0.1:8796/", "https://127.0.0.1:8796/#", "http://localhost:8796/#", "http://127.0.0.1.example.com:8796/#", "http://a@127.0.0.1:8796/#", "http://127.0.0.1:8796/x#", "http://127.0.0.1:8796/?q#", "file:///C:/x#", "http://127.0.0.1/#"] {
+            assert!(dashboard_url(&format!("{wrong}{}", if wrong.ends_with('#') { &key } else { "" })).is_none(), "{wrong}");
+        }
+        assert!(dashboard_url(&format!("http://127.0.0.1:8796/#{}", key.to_uppercase())).is_none());
+        let url = |text: &str| text.parse::<tauri::Url>().unwrap();
+        for good in ["http://tauri.localhost/", "http://tauri.localhost/index.html", "http://127.0.0.1:8796/", "http://127.0.0.1:8796/#session=x"] {
+            assert!(may_show(&url(good), Some(&here)), "{good}");
+        }
+        for bad in ["http://127.0.0.1:8797/", "http://localhost:8796/", "http://tauri.localhost.example.com/", "https://github.com/", "file:///C:/x", "javascript:alert(1)", "data:text/html,x"] {
+            assert!(!may_show(&url(bad), Some(&here)), "{bad}");
+        }
+        assert!(!may_show(&url("http://127.0.0.1:8796/"), None), "nothing is there: another program could take the address");
     }
 
     #[test]

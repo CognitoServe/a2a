@@ -4,15 +4,16 @@ import { ago, agentBars, api, button, checkbox, dur, el, field, fmt, json, NAME,
 import { EVENT, mark, openAt, showFiltered } from './conversations.js';
 import { githubItems, githubView } from './github.js';
 import { openReport } from './reports.js';
-import { sessionRows } from './today.js';
+import { sessionRows } from './overview.js';
 
 const PERIODS: [string, string][] = [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']];
 let days = 30;
 const period = (again: () => Promise<unknown>) => { const s = select(PERIODS, String(days)); s.setAttribute('aria-label', 'Period'); s.onchange = () => { days = Number(s.value); void again(); }; return s; };
 
 export async function projectsView() {
-  mark(null); view('projects');
+  mark(null); const here = view('projects');
   const [p, folders] = await Promise.all([api('/api/projects?days=' + days), api('/api/folders').catch(() => null)]);
+  if (!here()) return;
   const { box, panel } = page('Projects', button('GitHub', () => githubView()), button('Report', () => openReport({ period: 'week' })), period(projectsView));
   if (!p.projects.length) panel('No project yet', el('p', null, 'Give a folder a project name below. Sessions that work in it are then grouped here, whichever agent runs them. You can also set a project in a single conversation.'));
   else {
@@ -45,7 +46,7 @@ function foldersBody(state) {
     const branch = checkbox('Also record the current Git branch');
     const agree = checkbox(s.shared
       ? 'I agree: this name, and the branch if chosen, is recorded with sessions in this folder and sent to my A2A server, where everyone who may see my sessions sees it'
-      : 'I agree: this name, and the branch if chosen, is recorded with sessions in this folder. This computer has no server, so it stays here');
+      : 'I agree: this name, and the branch if chosen, is recorded with sessions in this folder. It stays on this computer');
     const note = el('p', 'error small'); note.setAttribute('role', 'alert');
     const add = button('Add folder', async () => {
       note.textContent = '';
@@ -62,8 +63,9 @@ function foldersBody(state) {
 const tokens = (t) => (t === null ? 'not reported' : fmt(t.total) + (t.incomplete ? ' (some missing)' : ''));
 
 export async function projectView(name: string) {
-  mark(null); view('projects');
+  mark(null); const here = view('projects');
   const p = await api('/api/project?days=' + days + '&name=' + encodeURIComponent(name)).catch(async (e) => { if (days < 90) { days = 90; return api('/api/project?days=90&name=' + encodeURIComponent(name)); } throw e; });
+  if (!here()) return;
   const { box, panel } = page(name, button('Report', () => openReport({ period: 'week', project: name })), button('Conversations', () => showFiltered({ project: name })), period(() => projectView(name)));
   box.prepend(button('← All projects', projectsView, 'back'));
 

@@ -26,7 +26,7 @@ Only the Tauri column was built and measured here. The others are judgements fro
 Electron's real advantage is one language and one bundled Node.js. It lost on having to ship and patch Chromium.
 
 ## What is installed
-- `A2A.exe`: tray icon, status window, history window. It runs a fixed list of `a2a.js` commands.
+- `A2A.exe`: tray icon and one window: the dashboard, or the start page while there is none (D-094). It runs a fixed list of `a2a.js` commands.
 - `runtime\node\node.exe`: the official, signed Node.js executable, unmodified.
 - `runtime\reporter\dist\src\`: the compiled reporter. This path is part of how A2A recognises its own hooks; keep it.
 
@@ -108,8 +108,11 @@ See `docs/HOSTING.md`. The desktop client works with any A2A server. A self-sign
 server certificate is not accepted by *With a team*; use a publicly trusted one, or `a2a.js setup --ca`.
 
 ## Security notes
-- **Pages have no power.** The history window shows the local viewer and is refused every app command (tested). The status
-  window can call a few fixed commands and never sees conversation content, passwords or credentials.
+- **Pages have little power.** The dashboard comes from the reporter on 127.0.0.1 and shows conversations. It may ask the app
+  for seven fixed commands: state, details, one of the fixed actions (start, stop, connect an agent, history or token usage on
+  or off, stop sending to a server), start at sign-in, open the dashboard, open the start page, exit. It may not sign in to a
+  server, open programs or addresses, or use anything of Tauri itself (tested). Texts of conversations are never treated as
+  markup or script. The window shows only the app's page and the address of this run; everything else is refused (tested).
 - **Install folder.** The default folder is writable by the user, as with any per-user program. A folder such as `D:\A2A`
   can inherit write access for other users of the computer, who could then replace the program. Keep the default.
 - **Checksums** detect a damaged download. They do not prove who made it; only signing does.

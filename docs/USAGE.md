@@ -1,6 +1,6 @@
 # Token usage (Level 2 Block 4, D-061)
 
-Token usage in the personal viewer (**Token usage** button; today's sums are also on **Today**). It is local only, kept in the personal history, and deleted with
+**Token usage** in the dashboard's sidebar; today's sums are also on **Overview**. Turn it on during setup or in **Devices and connections**. It is local only, kept in the personal history, and deleted with
 each conversation. It is collected only while personal history is
 recording.
 

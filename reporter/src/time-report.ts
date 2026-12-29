@@ -196,6 +196,8 @@ export interface TimeReport {
   /** The 200 with the most work. */
   readonly sessions: readonly ({ readonly session_ref: string; readonly provider: Provider; readonly project: string | null; readonly title: string | null; readonly last_at: string; readonly repeated_failure_runs: number; readonly no_activity_for_ms: number | null } & TimeRow)[];
   readonly session_count: number;
+  /** One day only: when each of at most 60 sessions did what, for the picture of parallel activity (D-094). */
+  readonly lanes: readonly { readonly session_ref: string; readonly provider: Provider; readonly project: string | null; readonly title: string | null; readonly phases: readonly Phase[] }[];
   /** All the time in the period without recording, also outside the hours of activity. */
   readonly not_recording_ms: number;
   readonly choices: { readonly models: readonly { readonly provider: Provider; readonly model: string | null }[]; readonly projects: readonly (string | null)[] };
@@ -210,6 +212,17 @@ interface Part {
   /** A turn that ended in the period; `ms` null: its length is not known. */
   readonly turn: { readonly to: number; readonly ms: number | null } | undefined;
   readonly events: readonly TimelineEvent[];
+}
+
+/** Phases of one session without the seams between its events. */
+function joined(phases: readonly Phase[]): Phase[] {
+  const out: Phase[] = [];
+  for (const p of phases) {
+    const last = out.at(-1);
+    if (last !== undefined && last.state === p.state && last.to === p.from) out[out.length - 1] = { ...last, to: p.to };
+    else out.push(p);
+  }
+  return out;
 }
 
 async function row(parts: readonly Part[], gaps: readonly Gap[]): Promise<TimeRow> {
@@ -346,6 +359,7 @@ export async function reportTime(q: Query, store: Pick<PersonalStore, 'conversat
   const tools: Record<string, number> = {};
   const more = { prompts: 0, mid_turn_prompts: 0, tool_failures: 0, turn_failures: 0, repeated_failure_runs: 0 };
   const sessions: TimeReport['sessions'][number][] = [];
+  const lanes: TimeReport['lanes'][number][] = [];
   const grouped = await by(parts, ['session_ref', 'provider', 'project'], gaps);
   for (const [i, group] of grouped.entries()) {
     if (i % 20 === 0) await pause();
@@ -361,6 +375,8 @@ export async function reportTime(q: Query, store: Pick<PersonalStore, 'conversat
     }
     if (sessions.length >= 200) continue;
     const c = store.conversationInfo(r.session_ref);
+    const phases = joined(group.parts.flatMap((p) => p.phases));
+    if (bucket === 'hour' && c !== undefined && phases.length > 0 && lanes.length < 60) lanes.push({ session_ref: r.session_ref, provider: r.provider, project: r.project, title: c.title, phases });
     if (c !== undefined) sessions.push({ ...r, title: c.title, last_at: c.last_at, repeated_failure_runs: s?.repeated_failure_runs ?? 0, no_activity_for_ms: until > now ? (s?.no_activity_for_ms ?? null) : null });
   }
   const slowest = parts.flatMap((p) => (p.turn === undefined || p.turn.ms === null ? [] : [{ session_ref: p.session_ref, provider: p.provider, project: p.project, model: p.model, at: new Date(p.turn.to).toISOString(), ms: p.turn.ms }])).sort((a, b) => b.ms - a.ms).slice(0, 10);
@@ -371,7 +387,7 @@ export async function reportTime(q: Query, store: Pick<PersonalStore, 'conversat
     counts: { ...counts, ...more, unmeasured, tools },
     slowest: slowest.map((t) => ({ ...t, title: store.conversationInfo(t.session_ref)?.title ?? null })),
     providers: await only(['provider']), models: await only(['provider', 'model']), projects: await only(['project']),
-    sessions, session_count: grouped.length,
+    sessions, session_count: grouped.length, lanes,
     not_recording_ms: gaps.reduce((a, g) => a + g.to - g.from, 0),
     choices: { models: [...choices.values()].sort((x, y) => (x.model ?? '').localeCompare(y.model ?? '')), projects: [...new Set([...known.values()].map((c) => c.project))].sort((x, y) => (x ?? '').localeCompare(y ?? '')) },
   };

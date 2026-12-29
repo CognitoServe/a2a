@@ -1,10 +1,11 @@
 /**
- * What every page of the personal viewer shares: elements, the local API, number and time formats, tables and charts.
+ * What every page of the dashboard shares: elements, the local API, number and time formats, tables and charts.
  * The viewer's scripts are ordinary browser modules, compiled by `tsconfig.viewer.json` and served from this computer
  * only. Content is always added as text (`textContent`), never as HTML.
  */
 
 import { parseMarkdown } from '../personal-markdown.js';
+import { inApp, reconnect } from './native.js';
 
 export const token = () => localStorage.getItem('a2a-token') || '';
 export const $ = (id: string): any => document.getElementById(id);
@@ -17,20 +18,26 @@ export const ago = (iso) => { const s = Math.max(0, (Date.now() - Date.parse(iso
 export const NAME: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 export class Locked extends Error {}
 export class Missing extends Error {}
-export const api = async (path: string, init: RequestInit = {}): Promise<any> => {
-  const r = await fetch(path, { ...init, headers: { Authorization: 'Bearer ' + token(), ...(init.headers || {}) } });
+/** A2A does not answer: it was stopped, or is just starting again. */
+export class Gone extends Error {}
+export const api = async (path: string, init: RequestInit = {}, tries = 10): Promise<any> => {
+  const r = await fetch(path, { ...init, headers: { Authorization: 'Bearer ' + token(), ...(init.headers || {}) } }).catch(() => { throw new Gone('A2A is not answering. It may be starting, or monitoring is stopped.'); });
   if (r.status === 401) { localStorage.removeItem('a2a-token'); throw new Locked(); }
   if (r.status === 400) { const why = await r.json().catch(() => null); if (typeof why?.message === 'string') throw new Error(why.message); }
   if (r.status === 404) throw new Missing('Not found.');
-  if (r.status === 503) throw new Error('Personal history is off on this computer. Turn it on with: node reporter/dist/src/a2a.js personal on');
+  if (r.status === 503 && tries > 0) { await new Promise((again) => { setTimeout(again, 300); }); return api(path, init, tries - 1); } // the history is just being opened again
+  if (r.status === 503) throw new Error('Your history is turned off on this computer. Turn it on in the A2A app.');
   if (!r.ok) throw new Error('Request failed (' + r.status + ').');
   return r.json();
 };
-export const fail = (e) => {
+/** Shows what went wrong. In the app, a page whose key is old opens itself again, unless the person locked it. */
+export const fail = (e, onPurpose = false) => {
+  if (inApp && !onPurpose && (e instanceof Locked || e instanceof Gone)) { $('detail').replaceChildren(el('p', 'muted', 'Connecting to A2A…')); void reconnect(); return; }
   if (e instanceof Locked) {
     const box = el('div', 'center');
-    box.append(el('h2', null, 'Personal history is locked'), el('p', 'muted', 'Only the person signed in to this computer can open it. In the A2A folder, run:'), el('code', null, 'node reporter/dist/src/a2a.js personal open'), el('p', 'muted small', 'The link changes every time A2A starts. After opening it once, links from the A2A dashboard work in this browser until A2A restarts.'));
-    const main = document.querySelector('main') as HTMLElement; main.className = 'locked'; main.replaceChildren(box);
+    box.append(el('h2', null, 'A2A is locked'), el('p', 'muted', inApp ? 'Your history stays on this computer and keeps recording.' : 'Only the person signed in to this computer can open it. Open the A2A app from the Start menu, or its icon beside the clock.'));
+    if (inApp) box.append(button('Open again', () => reconnect(), 'primary'));
+    const main = document.querySelector('main') as HTMLElement; main.className = 'locked'; main.replaceChildren(box); refreshPage = null;
     return;
   }
   $('detail').replaceChildren(el('p', 'cut', e.message));
@@ -99,20 +106,56 @@ export const button = (text: string, onclick: (e: MouseEvent) => unknown, cls?: 
 };
 
 // ---------- pages
-const PAGES = ['today', 'convos', 'projects', 'library', 'activity', 'usage', 'notify'];
-/** Shows a page: marks it in the navigation; only conversations keep the list beside them. */
-export function view(id: string) {
-  for (const b of PAGES) { const on = b === id; $(b).classList.toggle('on', on); if (on) $(b).setAttribute('aria-current', 'page'); else $(b).removeAttribute('aria-current'); }
+/** The sidebar's pages, and the notifications behind the bell: title and one line about it. */
+const PAGES: Record<string, [string, string]> = {
+  overview: ['Overview', 'What your agents are doing, and what happened today.'],
+  live: ['Live agents', 'Every open agent, grouped by what it needs. A2A only looks; it never acts on an agent.'],
+  usage: ['Token usage', 'Tokens and estimated API cost, as the agents report them.'],
+  parallel: ['Parallel activity', 'When several agents worked at the same time.'],
+  convos: ['Conversations', 'Your prompts and the agents’ final answers, encrypted on this computer.'],
+  projects: ['Projects', 'Each project across all agents.'],
+  activity: ['Activity history', 'Where time went, and what the agents did.'],
+  library: ['Library', 'Prompts, commands and solutions you saved.'],
+  devices: ['Devices and connections', 'The agents on this computer, and the services you connected.'],
+  settings: ['Settings', 'Monitoring, recording, notifications and privacy.'],
+  notify: ['Notifications', 'What A2A told you about your agents.'],
+};
+export const PAGE_IDS = Object.keys(PAGES);
+let shown = ''; let visit = 0;
+/** Asks again for the page that is shown; none for pages that a person works in. */
+export let refreshPage: (() => Promise<void>) | null = null;
+/** Lets the shown page ask again every few seconds. */
+export const keepCurrent = (again: () => Promise<void>) => { refreshPage = again; };
+/** Shows a page: its title above, its mark in the navigation; only conversations keep the list beside them. The answer tells whether the person is still there. */
+export function view(id: string): () => boolean {
+  for (const b of PAGE_IDS) { const on = b === id; const e = document.getElementById('nav-' + b); if (!e) continue; e.classList.toggle('on', on); if (on) e.setAttribute('aria-current', 'page'); else e.removeAttribute('aria-current'); }
+  $('title').textContent = PAGES[id][0]; $('intro').textContent = PAGES[id][1];
   document.querySelector('main')!.classList.toggle('solo', id !== 'convos');
   if (id !== 'convos') $('detail').replaceChildren(el('p', 'muted', 'Loading…'));
-  $('detail').scrollTop = 0;
+  $('detail').scrollTop = 0; refreshPage = null; shown = id; const mine = ++visit;
+  sessionStorage.setItem('a2a-page', id);
+  return () => mine === visit;
 }
-/** An empty page with its title; returns the container and a function that adds a titled panel. */
+/** An empty page; its title only when it is not the section's own. Returns the container and a function that adds a titled panel. */
 export function page(title: string, ...actions: Node[]) {
   const box = el('div', 'usage'); $('detail').replaceChildren(box);
-  const head = el('div', 'bar'); head.append(el('h1', null, title), ...actions); box.append(head);
+  const head = el('div', 'bar'); if (title !== PAGES[shown]?.[0]) head.append(el('h2', 'title', title)); head.append(...actions); if (head.childElementCount) box.append(head);
   const panel = (name: string | null, ...children: (Node | string)[]) => { const s = el('section', 'task'); if (name) s.append(el('h2', null, name)); s.append(...children); box.append(s); return s; };
   return { box, head, panel };
+}
+/** Draws a page and keeps it current while it is shown: again only when the answer changed, or the minute ("2 min ago"). */
+export async function current(here: () => boolean, load: () => Promise<any>, draw: (answer: any) => void) {
+  let last = ''; let stamp = '';
+  const run = async () => {
+    // Nothing written since, and the minute is the same: nothing to work out again.
+    const heard = (await api('/api/status')).changes + ':' + Math.floor(Date.now() / 60_000); if (heard === stamp) return;
+    const answer = await load(); if (!here()) return; stamp = heard;
+    const now = JSON.stringify(answer, (key, value) => (key === 'generated_at' ? undefined : value)) + Math.floor(Date.now() / 60_000); if (now === last) return;
+    const d = $('detail'); const top = d.scrollTop; const key = (document.activeElement as HTMLElement | null)?.dataset?.key; const first = last === ''; last = now;
+    draw(answer);
+    if (!first) { d.scrollTop = top; if (key) (d.querySelector('[data-key="' + CSS.escape(key) + '"]') as HTMLElement | null)?.focus({ preventScroll: true }); }
+  };
+  await run(); if (here()) refreshPage = run;
 }
 /** Label and value pairs. */
 export function facts(rows: [string, string | Node | null | undefined][]) {

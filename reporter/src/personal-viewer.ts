@@ -32,7 +32,7 @@ const SESSION_REF = /^[0-9a-f]{64}$/;
 /** The viewer's preferred port (the dashboard links here); another free port is used when it is taken. */
 export const VIEWER_PORT = 8796;
 /** First path parts answered by `workspace.ts`. */
-const WORKSPACE = new Set(['today', 'recovery', 'unread', 'seen', 'everything', 'projects', 'project', 'report', 'folders', 'compare', 'patterns', 'budgets', 'library', 'github', 'github-repos', 'github-token', 'github-read', 'github-link', 'webhooks']);
+const WORKSPACE = new Set(['today', 'live', 'recovery', 'unread', 'seen', 'everything', 'projects', 'project', 'report', 'folders', 'compare', 'patterns', 'budgets', 'library', 'github', 'github-repos', 'github-token', 'github-read', 'github-link', 'webhooks']);
 const BODY_BYTES = 256 * 1024;
 const IMPORT_BYTES = 32 * 1024 * 1024;
 const integer = (value: string | null, min: number, max: number): number | undefined => {

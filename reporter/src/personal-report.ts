@@ -77,6 +77,19 @@ const PRIORITY: Partial<Record<SessionState, number>> = { needs_approval: 0, fai
 /** A session that has waited longer than this is history, not today's work. */
 const RECENT = 2 * DAY;
 
+/** Open sessions of the last two days by what they need, and those that ended in the last day (D-094). */
+export function live(history: PersonalStore, now = Date.now()) {
+  const rows = history.conversations(300).filter((c) => now - Date.parse(c.last_at) <= RECENT).map((c) => ({ ...toRow(c, now), first_at: c.first_at }));
+  const of = (...states: SessionState[]) => rows.filter((r) => states.includes(r.state.state));
+  return {
+    attention: of('needs_approval', 'failed').sort((a, b) => (PRIORITY[a.state.state] ?? 9) - (PRIORITY[b.state.state] ?? 9) || b.last_at.localeCompare(a.last_at)),
+    working: of('working'),
+    your_turn: of('your_turn'),
+    quiet: of('quiet'),
+    ended: of('ended').filter((r) => now - Date.parse(r.last_at) <= DAY).slice(0, 10),
+  };
+}
+
 export function today(history: PersonalStore, summaryOf: (ref: string) => SessionSummary | undefined, now = Date.now()) {
   const rows = history.conversations(300).map((c) => toRow(c, now));
   const fresh = rows.filter((r) => now - Date.parse(r.last_at) <= RECENT);
@@ -95,6 +108,7 @@ export function today(history: PersonalStore, summaryOf: (ref: string) => Sessio
   });
   return {
     generated_at: new Date(now).toISOString(),
+    counts: Object.fromEntries((['needs_approval', 'failed', 'quiet', 'working', 'your_turn'] as const).map((state) => [state, fresh.filter((r) => r.state.state === state).length])),
     attention: waiting.filter((r) => r.state.state !== 'your_turn').slice(0, 12),
     your_turn: waiting.filter((r) => r.state.state === 'your_turn').slice(0, 8),
     working: fresh.filter((r) => r.state.state === 'working').slice(0, 12),

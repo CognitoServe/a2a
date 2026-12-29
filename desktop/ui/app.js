@@ -1,6 +1,9 @@
 'use strict';
-// The A2A window: first-run setup, then status. It only calls the app's fixed commands; it never sees conversation
-// content, passwords or credentials (people sign in in their own browser).
+// The app's own page (D-094): first-run setup, and what to do while there is no dashboard. As soon as the reporter serves the
+// dashboard, the window shows that instead. This page only calls the app's fixed commands; it never sees conversation content.
+
+/** Using A2A with a team is not offered in the personal app. The code stays, for later. */
+const TEAM = false;
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
@@ -68,11 +71,27 @@ function page() {
   const s = state.status;
   if (linking) return 'approve';
   if (choosing) return 'where';
-  if (s.mode === 'none') return saved.welcomed ? 'where' : 'welcome';
-  if (saved.done) return 'home';
+  if (s.mode === 'none') return TEAM && saved.welcomed ? 'where' : 'welcome';
+  if (saved.done) return ready() ? 'opening' : 'home';
   if (!s.agents.some((a) => a.hooks !== 'none')) return saved.skipped ? 'home' : 'agents';
   // Everything already works (an earlier version, or set up before): nothing to repeat.
-  return saved.connectedAt === undefined && s.agents.some((a) => a.last_event_at !== null) ? 'home' : 'check';
+  return saved.connectedAt === undefined && s.agents.some((a) => a.last_event_at !== null) ? (ready() ? 'opening' : 'home') : 'check';
+}
+
+/** The reporter runs and records, so it serves the dashboard, or will in a moment. Not for longer than a minute. */
+let since = 0;
+const ready = () => { const s = state.status; const yes = s.running && s.personal && !s.history_closed; if (!yes) since = 0; else since ||= Date.now(); return yes && Date.now() - since < 60000; };
+let going = false;
+async function toDashboard() {
+  if (going) return;
+  going = true;
+  while (!forced && !linking && page() === 'opening') {
+    // This page ends when the dashboard takes its place; while it is still here, it asks again.
+    const asked = await invoke('open_dashboard').then(() => true, () => false);
+    await new Promise((r) => setTimeout(r, asked ? 3000 : 400));
+  }
+  going = false;
+  render();
 }
 
 function agentState(agent) {
@@ -134,7 +153,8 @@ function render() {
   const name = linking ? 'approve' : forced || page();
   for (const section of document.querySelectorAll('section')) section.hidden = section.id !== 's-' + name;
   const order = { welcome: 0, where: 1, approve: 1, agents: 2, check: 3 };
-  $('steps').hidden = name === 'home' || choosing;
+  $('steps').hidden = name === 'home' || name === 'opening' || choosing;
+  for (const e of document.querySelectorAll('.team')) e.hidden = !TEAM;
   [...$('steps').children].forEach((li, i) => { li.className = i < order[name] ? 'done' : i === order[name] ? 'now' : ''; });
   $('version').textContent = 'Version ' + state.version;
   $('keep-local').hidden = !choosing;
@@ -157,27 +177,28 @@ function render() {
     const connected = s.agents.filter((a) => a.hooks !== 'none');
     $('check-done').textContent = connected.every(verified) ? 'Finish' : 'Finish, I will check later';
   }
+  if (name === 'opening') void toDashboard();
   if (name !== 'home') return;
 
   $('pill').textContent = s.running ? 'Monitoring' : 'Not monitoring';
   $('pill').className = 'pill ' + (s.running ? 'on' : 'off');
   $('summary').textContent = s.mode === 'team' ? 'Connected to ' + (workspace ? '“' + workspace + '” on ' : '') + new URL(s.server.url).host : 'On this computer only: nothing is sent anywhere.';
   $('toggle').textContent = s.running ? 'Stop monitoring' : 'Start monitoring';
-  $('dashboard').hidden = s.mode !== 'team';
-  $('history').textContent = s.personal ? 'Open personal history' : 'Turn on personal history';
+  $('dashboard').hidden = !TEAM || s.mode !== 'team';
+  $('history').hidden = !s.running && s.personal;
+  $('history').textContent = s.personal ? 'Open the dashboard' : 'Turn on the dashboard';
   $('autostart').checked = state.autostart;
-  $('usage').checked = s.usage;
-  $('usage').closest('label').hidden = !s.usage && !(s.personal && s.agents.some((a) => a.hooks !== 'none'));
   renderAgents($('agents'), 'status');
 
   const notices = [];
+  if (!s.personal) notices.push(notice('Your history is off, so there is no dashboard yet. It keeps your prompts, the agents’ answers and what they did, encrypted on this computer only.'));
   if (s.mode === 'team' && s.server.credential === 'refused') {
-    notices.push(notice('Your team’s server no longer accepts this computer: it was removed there, or you left the workspace. Personal history keeps working.', 'Connect again', () => { $('server').value = s.server.url; choosing = true; forced = undefined; render(); }));
+    notices.push(notice('The server this computer sends agent states to no longer accepts it. The dashboard keeps working.', 'Connect again', () => { $('server').value = s.server.url; choosing = true; forced = undefined; render(); }));
   } else if (s.mode === 'team' && SERVER_START[state.server_start]) {
     const starting = ['docker', 'server'].includes(state.server_start);
     notices.push(notice(SERVER_START[state.server_start] + (s.waiting ? ' ' + s.waiting + ' events wait on this computer and are sent when it answers.' : ''), starting ? undefined : 'Try again', startServer));
   } else if (s.mode === 'team' && s.running && s.delivery_failures >= 3) {
-    notices.push(notice('Your team’s server cannot be reached right now. ' + (s.waiting ? s.waiting + ' events wait on this computer' : 'New events wait on this computer') + ' and are sent when it answers. Personal history keeps working.', state.server_here ? 'Start the server' : undefined, startServer));
+    notices.push(notice('Your team’s server cannot be reached right now. ' + (s.waiting ? s.waiting + ' events wait on this computer' : 'New events wait on this computer') + ' and are sent when it answers. The dashboard keeps working.', state.server_here ? 'Start the server' : undefined, startServer));
   }
   if (s.running && s.history_closed) notices.push(notice('Your personal history has not been recorded since ' + time(s.history_closed.since) + ': A2A cannot open it. Your agents and monitoring are not affected. Details says why.'));
   // Nothing is hidden about times nobody was watching: the latest one of the last day, and events that got lost.
@@ -187,8 +208,8 @@ function render() {
   if (!s.running) notices.push(notice('Monitoring is off, so new agent activity is not seen.'));
   $('notices').replaceChildren(...notices);
   $('team-line').replaceChildren(...(s.mode === 'team'
-    ? ['This computer reports to a team. ', button('Disconnect this computer', disconnect)]
-    : ['Using A2A with a team? ', button('Join my team', () => { choosing = true; forced = undefined; render(); })]));
+    ? ['This computer also sends agent states to ' + new URL(s.server.url).host + ', never conversations. ', button('Stop sending', disconnect)]
+    : TEAM ? ['Using A2A with a team? ', button('Join my team', () => { choosing = true; forced = undefined; render(); })] : []));
 }
 function button(text, action) { const b = element('button', 'link', text); b.onclick = action; return b; }
 
@@ -206,15 +227,16 @@ let confirmingDisconnect = false;
 function disconnect() {
   if (!confirmingDisconnect) {
     confirmingDisconnect = true;
-    say('Your team will no longer see agents on this computer. Personal history stays. Choose “Disconnect this computer” again to confirm.');
+    say('That server will no longer see agents on this computer. Your history stays. Choose “Stop sending” again to confirm.');
     return;
   }
   confirmingDisconnect = false;
   run('Disconnecting', async () => { const text = await invoke('action', { name: 'unlink' }); return text.split('\n').pop(); });
 }
 
-$('welcome-next').onclick = () => { save({ welcomed: true }); render(); };
-$('local').onclick = () => run('Setting up A2A on this computer. This can take a minute', async () => { await invoke('action', { name: 'local_only' }); await invoke('action', { name: 'start' }); forced = undefined; });
+$('welcome-next').onclick = () => { save({ welcomed: true }); if (TEAM) render(); else setUp(); };
+const setUp = () => run('Setting up A2A on this computer. This can take a minute', async () => { await invoke('action', { name: 'local_only' }); await invoke('action', { name: 'start' }); forced = undefined; });
+$('local').onclick = setUp;
 $('back-home').onclick = () => { choosing = false; say(''); render(); };
 $('team-form').onsubmit = (e) => {
   e.preventDefault();
@@ -255,17 +277,13 @@ $('agents-next').onclick = () => {
 };
 $('agents-skip').onclick = () => run('Saving', async () => { await invoke('set_autostart', { on: $('autostart-first').checked }); save({ skipped: true, done: true }); forced = undefined; });
 $('check-done').onclick = () => { save({ done: true }); forced = undefined; render(); };
-$('dashboard').onclick = () => run(state.server_here ? 'Opening the dashboard. If your server is off, it is started first; that can take a few minutes' : 'Opening the dashboard in your browser', () => invoke('open_dashboard'));
-// One click: monitoring, the server if it is on this computer, and then the page that shows it.
+$('dashboard').onclick = () => run(state.server_here ? 'Opening the dashboard. If your server is off, it is started first; that can take a few minutes' : 'Opening the dashboard in your browser', () => invoke('open_team_dashboard'));
+// One click: monitoring, and then the dashboard, which opens by itself when it is ready.
 $('toggle').onclick = () => run($('toggle').textContent, async () => {
   if (state.status.running) { await invoke('action', { name: 'stop' }); return; }
   await invoke('action', { name: 'start' });
-  if (state.status.mode === 'team') await invoke('open_dashboard');
-  else if (state.status.personal) await invoke('open_history');
 });
-$('history').onclick = () => state.status.personal
-  ? run('Opening personal history', () => invoke('open_history'))
-  : run('Turning on personal history. It stays on this computer', async () => { await invoke('action', { name: 'personal_on' }); return 'Personal history is on. New conversations are kept on this computer only.'; });
+$('history').onclick = () => state.status.personal ? (since = 0, forced = undefined, render()) : run('Turning on the dashboard. Everything stays on this computer', async () => { await invoke('action', { name: 'personal_on' }); });
 $('autostart').onchange = (e) => run('Saving', async () => { await invoke('set_autostart', { on: e.target.checked }); return 'Saved.'; });
 $('personal').onchange = render;
 $('usage-first').onchange = () => { usageChosen = true; };
@@ -276,14 +294,6 @@ async function usageOn(providers) {
   const alone = providers.filter((_, i) => /: (left alone|cannot be read|not available)/.test(said[i])).map((p) => AGENTS[p]);
   return alone.length ? 'Token usage of ' + alone.join(' and ') + ' is not recorded: its telemetry settings are already used for something else, or could not be read. A2A left them as they were.' : '';
 }
-$('usage').onchange = (e) => {
-  const on = e.target.checked;
-  run('Saving', async () => {
-    if (!on) { await invoke('action', { name: 'usage_off' }); return 'Token usage is no longer recorded. What was recorded stays in your history.'; }
-    const connected = state.status.agents.filter((a) => a.hooks !== 'none').map((a) => a.provider);
-    return (await usageOn(connected)) || 'Token usage is recorded from each agent\u2019s next new session.' + (connected.includes('antigravity') ? ' Close Antigravity completely and open it again.' : '');
-  });
-};
 $('exit').onclick = () => invoke('exit_app');
 $('details').ontoggle = () => { if ($('details').open) refresh(); };
 

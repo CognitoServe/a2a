@@ -10,14 +10,14 @@
 <body>
 <header><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="6.5" cy="12" r="3.75"/><circle cx="17.5" cy="12" r="3.75" fill="currentColor"/><path d="M10.25 12h3.5"/></svg><b>A2A</b><span class="muted">Agent monitor</span><span id="version" class="muted small"></span></header>
 <main>
-  <ol id="steps" class="steps" aria-label="Setup steps" hidden><li>Welcome</li><li>Where</li><li>Agents</li><li>Check</li></ol>
+  <ol id="steps" class="steps" aria-label="Setup steps" hidden><li>Welcome</li><li class="team">Where</li><li>Agents</li><li>Check</li></ol>
 
   <section id="s-welcome" hidden>
     <h1>Welcome to A2A</h1>
     <p>A2A shows what your Claude Code, Codex and Antigravity agents are doing: working, waiting for you, or finished.</p>
     <ul class="plain">
       <li><b>It only watches.</b> It never sends prompts, approves requests or stops an agent.</li>
-      <li><b>Your conversations stay on this computer.</b> No account or team ever receives them.</li>
+      <li><b>Everything stays on this computer.</b> No account, no server, no internet needed.</li>
       <li><b>You decide.</b> Nothing is connected before you agree to it on the next pages.</li>
     </ul>
     <button id="welcome-next" class="primary">Get started</button>
@@ -65,7 +65,7 @@
         <li id="sent-local" hidden>Nothing is sent anywhere.</li>
       </ul>
     </div>
-    <label class="check"><input type="checkbox" id="personal"><span>Also keep a private history of my prompts and the agents' answers <b>on this computer</b> (encrypted, 30 days; you can change this any time)</span></label>
+    <label class="check"><input type="checkbox" id="personal"><span>Also keep a private history of my prompts and the agents' answers <b>on this computer</b> (encrypted, 30 days; you can change this any time). The dashboard is made from it</span></label>
     <label class="check"><input type="checkbox" id="usage-first"><span>Also record token usage in that history. This adds an address on this computer to the telemetry settings of the agents you tick (for Antigravity: environment variables of your Windows account). A2A keeps the numbers, model and time, not the text</span></label>
     <label class="check"><input type="checkbox" id="autostart-first" checked> Start A2A when I sign in to Windows</label>
     <div class="row"><button id="agents-next" class="primary">Agree and connect</button><button id="agents-skip">Not now</button></div>
@@ -78,17 +78,18 @@
     <div class="row"><button id="check-done" class="primary">Finish</button></div>
   </section>
 
+  <section id="s-opening" hidden><p class="muted">Opening your dashboard…</p></section>
+
   <section id="s-home" hidden>
     <div class="state"><span id="pill" class="pill"></span><span id="summary"></span></div>
     <div id="notices"></div>
     <div class="row">
       <button id="dashboard" class="primary" hidden>Open team dashboard</button>
-      <button id="history">Open personal history</button>
+      <button id="history">Turn on the dashboard</button>
       <button id="toggle"></button>
     </div>
     <h2>Agents</h2>
     <div id="agents"></div>
-    <label class="check" hidden><input type="checkbox" id="usage"> Record token usage of the connected agents</label>
     <label class="check"><input type="checkbox" id="autostart"> Start A2A when I sign in to Windows</label>
     <p class="small muted">Closing this window keeps monitoring in the background (A2A icon in the taskbar's notification area). To stop everything use <button id="exit" class="link">Exit A2A</button>.</p>
     <p class="small muted" id="team-line"></p>

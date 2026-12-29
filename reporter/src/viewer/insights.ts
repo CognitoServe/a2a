@@ -60,8 +60,9 @@ function weekLines(weeks, valueOf: (e) => number | null, label: string, format: 
 }
 
 export async function compareView(chosen: string[] = []) {
-  mark(null); view('usage');
+  mark(null); const here = view('usage');
   const [c, list] = await Promise.all([api('/api/compare?days=' + days), api('/api/conversations?limit=60')]);
+  if (!here()) return;
   const { box, panel } = page('Compare', period(() => compareView(chosen))); box.append(tabs('compare'));
   if (!c.providers.length) { panel('Nothing to compare yet', el('p', null, 'No activity was recorded in this period.')); return; }
   const p = c.providers;
@@ -117,8 +118,9 @@ const budgetLabel = (b) => [b.provider ? NAME[b.provider] : 'All agents', b.proj
 export const budgetText = (b) => (b.state === 'over' ? 'Reached: ' : 'Near: ') + budgetLabel(b) + ', ' + amount(b, b.used) + ' of ' + amount(b, b.limit) + '.';
 
 export async function budgetsView() {
-  mark(null); view('usage');
+  mark(null); const here = view('usage');
   const [{ budgets }, { projects }] = await Promise.all([api('/api/budgets'), api('/api/projects?days=90')]);
+  if (!here()) return;
   const { box, panel } = page('Budgets'); box.append(tabs('budgets'));
   const plain = (b) => ({ id: b.id, measure: b.measure, period: b.period, limit: b.limit, provider: b.provider, project: b.project });
   const save = async (next) => { await api('/api/budgets', json('PUT', { budgets: next })); await budgetsView(); };
@@ -146,8 +148,9 @@ export async function budgetsView() {
 
 // ---------- failures
 export async function patternsView() {
-  mark(null); view('usage');
+  mark(null); const here = view('usage');
   const r = await api('/api/patterns?days=' + days);
+  if (!here()) return;
   const { box, panel } = page('Recurring failures', period(patternsView)); box.append(tabs('patterns'));
   if (!r.patterns.length) panel('Nothing recurring', el('p', null, 'No kind of failure came back three times or more in at least two sessions.'));
   else {

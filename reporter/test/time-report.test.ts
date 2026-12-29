@@ -188,6 +188,24 @@ describe('the report', () => {
     assert.deepEqual(r.slowest[0], { session_ref: x.ref, provider: 'claude-code', project: null, model: 'big', at: iso(at(10)), ms: 10 * MIN, title: 'Session 01' });
   });
 
+  it('draws one day session by session, without seams, and nothing for longer periods (D-094)', async () => {
+    const s = await store('lanes.db');
+    const at = (minutes: number) => local(1, 600 + minutes);
+    add(s, [
+      { ref: ref(1), provider: 'claude-code', project: 'one', events: [[at(0), 'prompt_submit'], [at(3), 'tool_use_start'], [at(9), 'tool_use_end'], [at(10), 'permission_request'], [at(12), 'tool_use_end'], [at(15), 'agent_stop']] },
+      { ref: ref(2), provider: 'codex', project: 'two', events: [[at(5), 'prompt_submit'], [at(20), 'agent_stop'], [at(22), 'prompt_submit'], [at(30), 'agent_stop']] },
+      { ref: ref(3), provider: 'codex', project: null, events: [[local(3, 600), 'prompt_submit'], [local(3, 610), 'agent_stop']] },
+    ]);
+    const day = await s.timeReport({ from: iso(local(1, 0)), to: iso(local(0, 0)) });
+    const lane = (n: number) => day.lanes.find((l) => l.session_ref === ref(n));
+    const of = (n: number) => lane(n)?.phases.map((p) => `${p.state} ${(p.from - at(0)) / MIN}-${(p.to - at(0)) / MIN}`);
+    assert.equal(day.lanes.length, 2);
+    assert.deepEqual(of(1), ['working 0-10', 'approval 10-12', 'working 12-15']);
+    assert.deepEqual(of(2), ['working 5-20', 'waiting 20-22', 'working 22-30']);
+    assert.deepEqual([lane(1)?.title, lane(1)?.project, day.total.overlap_ms / MIN], ['Session 01', 'one', 8]);
+    assert.deepEqual((await s.timeReport({ from: iso(local(6, 0)), to: iso(local(0, 0)) })).lanes, []);
+  });
+
   it('notes pauses in the history once each, and shows them as unknown', async () => {
     const s = await store('pauses.db');
     const at = (m: number) => local(1, 600 + m);

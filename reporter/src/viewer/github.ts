@@ -37,7 +37,7 @@ const TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens/new';
 const STALE_MS = 15 * 60_000;
 
 export async function githubView(repo = '', kind = '') {
-  mark(null); view('projects');
+  mark(null); const here = view('projects');
   let data = await api('/api/github');
   const again = () => githubView(repo, kind);
   const s = data.status;
@@ -47,6 +47,7 @@ export async function githubView(repo = '', kind = '') {
   const limited = s.limited_until && Date.parse(s.limited_until) > Date.now();
   if (s.repos.length && Date.now() - oldest > STALE_MS && !limited) { await api('/api/github-read', json('POST', {})).catch(() => null); data = await api('/api/github'); }
 
+  if (!here()) return;
   const { panel } = page('GitHub', ...(s.repos.length ? [button('Refresh', read)] : []));
   const note = el('p', 'error small'); note.setAttribute('role', 'alert');
   const guard = (work: () => Promise<unknown>) => async () => { note.textContent = ''; try { await work(); } catch (e: any) { note.textContent = e.message; } };
@@ -91,7 +92,7 @@ export async function githubView(repo = '', kind = '') {
     const error = el('p', 'error small'); error.setAttribute('role', 'alert');
     const connect = button('Connect', async () => { error.textContent = ''; const value = token.value; token.value = ''; try { await api('/api/github-token', json('PUT', { token: value })); await again(); } catch (e: any) { error.textContent = e.message; } });
     const line = el('div', 'inline'); line.append(field('Token', token), connect);
-    panel('Private repositories', el('p', null, 'Public repositories need no account. To read private ones, connect with a token that can only read:'), steps, line, error, el('p', 'muted small', 'The token is encrypted on this computer and sent only to api.github.com. What A2A reads stays here; it never goes to your A2A server.'));
+    panel('Private repositories', el('p', null, 'Public repositories need no account. To read private ones, connect with a token that can only read:'), steps, line, error, el('p', 'muted small', 'The token is encrypted on this computer and sent only to api.github.com. What A2A reads stays here.'));
   }
 }
 

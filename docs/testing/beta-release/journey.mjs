@@ -37,15 +37,15 @@ const shown = (id) => `!document.getElementById('s-${id}').hidden`; const click 
 
 const app = spawn(exe, [], { env, stdio: 'ignore' }); const main = await open('tauri.localhost');
 step('first window', await main.until(shown('welcome'))); await main.shot('setup-1-welcome.png');
-await main.run(click('welcome-next')); await main.until(shown('where')); await main.shot('setup-2-where.png'); await main.run(click('local'));
+await main.run(click('welcome-next'));
 step('3 personal mode chosen and set up', await main.until(shown('agents')));
 step(`4 agents found by themselves: ${await main.run(`state.status.agents.filter((a) => a.found).map((a) => a.provider).join(', ')`)}`, await main.run(`state.status.agents.some((a) => a.found)`));
 const usageLocked = await main.run(`document.getElementById('usage-first').disabled`);
 // Only the two whose settings live in the test's own folders. Antigravity's usage setting belongs to the whole Windows account.
 await main.run(`for (const i of document.querySelectorAll('#agent-choices input')) { i.disabled = false; i.checked = i.value !== 'antigravity'; } ${click('personal')}; ${click('usage-first')}; document.getElementById('autostart-first').checked = false`);
-step(`5 to 7 choices ticked; usage waits for history: ${usageLocked}`, usageLocked && (await main.run(`document.getElementById('usage-first').checked && !document.getElementById('usage-first').disabled`))); await main.shot('setup-3-agents.png');
+step(`5 to 7 choices ticked; usage waits for history: ${usageLocked}`, usageLocked && (await main.run(`document.getElementById('usage-first').checked && !document.getElementById('usage-first').disabled`))); await main.shot('setup-2-agents.png');
 await main.run(click('agents-next')); const ready = await main.until(shown('check'));
-step('5 to 8 connected, history and usage on, monitoring', ready); await main.shot('setup-4-check.png');
+step('5 to 8 connected, history and usage on, monitoring', ready); await main.shot('setup-3-check.png');
 const claude = JSON.parse(readFileSync(join(own.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8')); const codex = existsSync(join(own.CODEX_HOME, 'config.toml')) ? readFileSync(join(own.CODEX_HOME, 'config.toml'), 'utf8') : '';
 step(`   Claude Code: hooks ${claude.hooks !== undefined}, usage ${claude.env?.CLAUDE_CODE_ENABLE_TELEMETRY === '1'}, own setting kept ${claude.model === 'opus'}; Codex: usage ${codex.includes('[otel]')}`, claude.hooks !== undefined && claude.env?.CLAUDE_CODE_ENABLE_TELEMETRY === '1' && claude.model === 'opus' && codex.includes('[otel]'));
 
@@ -54,13 +54,12 @@ for (const e of [{ hook_event_name: 'SessionStart', source: 'startup' }, { hook_
   const r = spawnSync(node, [join(dist, 'hook.js'), '--root', own.A2A_DESKTOP_ROOT], { env, input: JSON.stringify({ session_id: session, cwd: 'D:\\demo\\billing-service', transcript_path: '', ...e }), encoding: 'utf8' }); quiet &&= r.status === 0 && r.stdout === '';
 }
 step(`   an invented Claude Code session through the installed hooks, which stay silent: ${quiet}`, quiet);
-step('9 the app hears the agent', await main.until(`document.getElementById('agent-checks').innerText.includes('Reporting')`)); await main.shot('setup-5-reporting.png');
-await main.run(click('check-done')); await main.until(shown('home')); step(`   main page; usage switch shown and on: ${await main.run(`!document.getElementById('usage').closest('label').hidden && document.getElementById('usage').checked`)}`, await main.run(`document.getElementById('usage').checked`)); await main.shot('home.png');
-await main.run(click('history')); const viewer = await open('127.0.0.1'); const seen = await viewer.until(`document.body.innerText.includes('invoice endpoint')`, 20); step('9 first session in the history window', seen); if (!seen) console.log(await viewer.run('document.title + " | " + location.pathname + " | " + document.body.innerText.slice(0, 700)')); await viewer.shot('history-first-session.png');
+step('9 the app hears the agent', await main.until(`document.getElementById('agent-checks').innerText.includes('Reporting')`)); await main.shot('setup-4-reporting.png');
+await main.run(click('check-done')); step('9 first session in the dashboard, in the same window', await main.until(`location.origin.startsWith('http://127.0.0.1:') && document.getElementById('detail').innerText.includes('invoice endpoint')`)); await main.shot('dashboard.png');
 console.log(`installer to first recorded session: ${((performance.now() - began) / 1000).toFixed(0)} s, without the time a person reads`);
 
-// The switch on the main page takes its settings out again, and puts them back.
-await main.run(`(() => { const u = document.getElementById('usage'); u.checked = false; u.onchange({ target: u }); })()`); await main.until(`!busy && !state.status.usage`);
+// The switch on "Devices and connections" takes its settings out again.
+await main.run(click('nav-devices')); await main.until(`document.querySelector('#detail input[type=checkbox]')`); await main.run(`document.querySelector('#detail input[type=checkbox]').click()`); const usageGone = () => JSON.parse(readFileSync(join(own.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8')).env === undefined; for (let i = 0; i < 40 && !usageGone(); i++) await sleep(500); await sleep(1500);
 const off = JSON.parse(readFileSync(join(own.CLAUDE_CONFIG_DIR, 'settings.json'), 'utf8')); step('usage switched off again: only A2A\'s entries are gone', off.env === undefined && off.model === 'opus' && off.hooks !== undefined && !readFileSync(join(own.CODEX_HOME, 'config.toml'), 'utf8').includes('[otel]'));
 
 // As after a restart of Windows: everything ended without a word, then only the sign-in entry's command.

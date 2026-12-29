@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "The local status window only. The personal-history window is a remote page and gets nothing.",
+  "description": "The app's own page: setup, and what to do while there is no dashboard.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "allow-state", "allow-details", "allow-action", "allow-link", "allow-cancel-link", "allow-open-team-dashboard", "allow-open-dashboard", "allow-set-autostart", "allow-exit-app"]
 }

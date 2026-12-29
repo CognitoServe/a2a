@@ -2,7 +2,7 @@
 
 import { api, button, el, json, NAME, page, table, view, when } from './dom.js';
 import { mark, openAt } from './conversations.js';
-import { setUnread } from './today.js';
+import { setUnread } from './overview.js';
 import { destinations } from './webhooks.js';
 
 const KIND_LABEL: Record<string, string> = { approval: 'Waiting for approval (observed)', finished: 'Finished its turn, waiting for you (observed)', failure: 'Turn failed, or 3 tool failures in a row (observed)', stalled: 'No activity for a while (inferred)', server_lost: 'Cannot reach the A2A server (inferred after 3 failed tries)', server_back: 'Server reachable again (observed)', budget: 'A budget of yours is near or reached (observed)', not_recording: 'A2A cannot record your history (observed; also shown when notifications are off)' };
@@ -10,10 +10,10 @@ const KIND_SHORT: Record<string, string> = { approval: 'Approval', finished: 'Fi
 const OUTCOME = { shown: 'shown', quiet_hours: 'quiet hours', failed: 'not shown' };
 
 export async function notificationsView() {
-  mark(null); view('notify');
-  const data = await api('/api/notifications'); const s = data.settings;
+  mark(null); const here = view('notify');
+  const [data, { dashboard_url: server }] = await Promise.all([api('/api/notifications'), api('/api/status')]); if (!here()) return; const s = data.settings;
   const { box, panel } = page('Notifications');
-  box.append(el('p', 'muted small', 'What A2A told you about your agents. Notifications never show conversation text: only the agent, what happened and the project label you chose.'));
+  box.append(el('p', 'muted small', 'Notifications never show conversation text: only the agent, what happened and the project label you chose.'));
 
   const entries = [...data.history].reverse(); const fresh = entries.filter((e) => e.at > data.seen).length;
   const body = el('div');
@@ -34,7 +34,7 @@ export async function notificationsView() {
 
   const check = (label: string, value: boolean) => { const l = el('label', 'opt'); const c = el('input'); c.type = 'checkbox'; c.checked = value; l.append(c, el('span', null, label)); return [l, c]; };
   const [onL, onC] = check('Notifications on', s.enabled);
-  const kinds: Record<string, any> = {}; const kb = el('div', 'opts'); for (const k of Object.keys(KIND_LABEL)) { const [l, c] = check(KIND_LABEL[k], s.kinds[k]); kinds[k] = c; kb.append(l); }
+  const kinds: Record<string, any> = {}; const kb = el('div', 'opts'); for (const k of Object.keys(KIND_LABEL)) { const [l, c] = check(KIND_LABEL[k], s.kinds[k]); kinds[k] = c; if (server || !k.startsWith('server_')) kb.append(l); }
   const provs: Record<string, any> = {}; const pb = el('div', 'opts'); for (const p of Object.keys(NAME)) { const [l, c] = check(NAME[p], s.providers[p]); provs[p] = c; pb.append(l); }
   const num = (label: string, value: number, min: number, max: number) => { const l = el('label', 'opt'); const i = el('input', 'num'); i.type = 'number'; i.min = String(min); i.max = String(max); i.value = String(value); l.append(el('span', null, label), i); return [l, i]; };
   const [cdL, cd] = num('Same notification for a session at most every (minutes)', s.cooldown_minutes, 0, 1440);

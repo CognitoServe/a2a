@@ -1,9 +1,9 @@
 /**
- * Activity: where time went (D-091) and what the agents did (D-064), from the events they reported and the times between
+ * Activity history: where time went (D-091) and what the agents did (D-064), from the events they reported and the times between
  * them. Time is not work done, and unknown time is not idle time.
  */
 
-import { type BarPart, button, dur, el, NAME, page, plural, span, stackedBars, table, view, when } from './dom.js';
+import { type BarPart, button, dur, el, keepCurrent, NAME, page, plural, span, stackedBars, table, view, when } from './dom.js';
 import { mark, openAt } from './conversations.js';
 import { filtered, keptNote, newFilter, slots, type Filter } from './filters.js';
 import { quality } from './insights.js';
@@ -102,8 +102,8 @@ function draw(body: HTMLElement, a, st) {
 
 /** Opens the page; `change` sets some of the filters, the others stay as they were left. */
 export async function activityView(change: Partial<Filter> = {}) {
-  Object.assign(filter, change); mark(null); view('activity');
-  const { box } = page('Activity'); const { row, body, run } = filtered(filter, '/api/activity', draw);
+  Object.assign(filter, change); mark(null); const here = view('activity');
+  const { box } = page('Activity history'); const { row, body, run, again } = filtered(filter, '/api/activity', draw);
   box.append(row, body);
-  await run();
+  await run(); if (here()) keepCurrent(again);
 }

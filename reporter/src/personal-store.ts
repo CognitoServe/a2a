@@ -159,6 +159,8 @@ export interface SearchHit {
 }
 
 export interface StoreStats {
+  /** Goes up with everything written since the history was opened: a page that saw this number has nothing new to ask for. */
+  readonly changes: number;
   readonly conversations: number;
   readonly turns: number;
   readonly bytes: number;
@@ -1013,11 +1015,11 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     },
 
     stats() {
-      const counts = q('SELECT (SELECT count(*) FROM conversations) AS c, (SELECT count(*) FROM turns) AS t').get() as { c: number; t: number };
+      const counts = q('SELECT (SELECT count(*) FROM conversations) AS c, (SELECT count(*) FROM turns) AS t, total_changes() AS n').get() as { c: number; t: number; n: number };
       const pages = q('SELECT (SELECT page_count FROM pragma_page_count()) - (SELECT freelist_count FROM pragma_freelist_count()) AS p, (SELECT page_size FROM pragma_page_size()) AS s').get() as { p: number; s: number };
       // The library, GitHub's cache and usage do not count towards the history's size cap: they never push conversations out.
       const other = q('SELECT (SELECT coalesce(sum(length(item)), 0) FROM library) + (SELECT coalesce(sum(length(item)), 0) FROM github_items) AS n').get() as { n: number };
-      return { conversations: counts.c, turns: counts.t, bytes: Math.max(0, pages.p * pages.s - Math.ceil((other.n + usageRows() * USAGE_ROW_BYTES) / pages.s) * pages.s) };
+      return { changes: counts.n, conversations: counts.c, turns: counts.t, bytes: Math.max(0, pages.p * pages.s - Math.ceil((other.n + usageRows() * USAGE_ROW_BYTES) / pages.s) * pages.s) };
     },
 
     close() {

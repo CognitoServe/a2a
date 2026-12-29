@@ -6,20 +6,18 @@ import { githubItems } from './github.js';
 import { saveButton } from './library.js';
 import { openReplay } from './replay.js';
 
+/** One line at the foot of the sidebar: a dot, what it is about, how it is, since when. */
+const health = (dot: string, title: string, state: string, detail: string) => { const d = el('div', 'health ' + dot); d.append(el('span', 'faint', title), el('span', 'how', state), el('span', 'faint', detail)); return d; };
+/** The recording state in the header, and the foot of the sidebar. */
 export async function status() {
   const s = await api('/api/status');
-  if (typeof s.dashboard_url === 'string' && (s.dashboard_url.startsWith('https://') || s.dashboard_url.startsWith('http://'))) { const d = $('dash'); d.href = s.dashboard_url; d.hidden = false; }
   const rec = $('rec'); rec.className = 'rec ' + (s.recording ? 'on' : 'off'); rec.textContent = s.recording ? 'Recording' : 'Paused';
   const t = $('toggle'); t.hidden = false; t.textContent = s.recording ? 'Pause recording' : 'Resume recording';
   t.onclick = async () => { await api('/api/recording/' + (s.recording ? 'pause' : 'resume'), { method: 'POST' }).catch(fail); await status(); };
-  $('status').textContent = s.conversations + (s.conversations === 1 ? ' conversation, ' : ' conversations, ') + s.turns + (s.turns === 1 ? ' turn, ' : ' turns, ') + (s.bytes / 1048576).toFixed(1) + ' MB of ' + s.max_megabytes + ' MB, kept ' + s.retention_days + ' days';
-  const arrivals = $('arrivals'); arrivals.replaceChildren();
-  for (const p of Object.keys(NAME)) {
-    const at = s.last_event_at && s.last_event_at[p];
-    // An agent that was never connected is not a problem to report here.
-    if (!at && p === 'antigravity') continue;
-    arrivals.append(at ? el('span', 'ok', NAME[p] + ': events arriving (' + ago(at) + ')') : el('span', 'warn', NAME[p] + (p === 'codex' ? ': no events yet. Codex runs A2A\'s hooks only after you trust them once (Codex app: Settings > Hooks; CLI: /hooks).' : ': no events yet.')));
-  }
+  const heard = Object.values<string | null>(s.last_event_at || {}).filter(Boolean).sort() as string[];
+  $('foot').replaceChildren(
+    health('good', 'This computer', 'Monitoring', 'Updated ' + new Date().toLocaleTimeString()),
+    health(heard.length ? 'good' : 'wait', 'Your agents', heard.length ? heard.length + (heard.length === 1 ? ' agent reports' : ' agents report') : 'None heard from yet', heard.length ? 'Last heard ' + ago(heard.at(-1)) : 'See Devices and connections'));
 }
 
 // ---------- list
@@ -138,7 +136,7 @@ async function open(ref: string, before?: number) {
     star.onclick = async () => { await api('/api/conversations/' + ref + '/bookmark', { method: 'PUT', body: JSON.stringify({ value: !c.bookmarked }) }).catch(fail); c.bookmarked = !c.bookmarked; star.textContent = c.bookmarked ? '★ Bookmarked' : '☆ Bookmark'; star.setAttribute('aria-pressed', String(c.bookmarked)); };
     extra.push(star);
     if (c.custom_title) { const reset = el('button', null, 'Use automatic name'); reset.type = 'button'; reset.onclick = () => save('name', null); extra.push(reset); }
-    bar.append(el('h1', null, c.title || 'Untitled: no prompt recorded'), ren, ...extra, proj, exp, del);
+    bar.append(el('h2', 'title', c.title || 'Untitled: no prompt recorded'), ren, ...extra, proj, exp, del);
     const origin = el('div', 'muted small', c.custom_title ? 'Your name for this session' + (c.auto_title ? ' · automatic: ' + c.auto_title : '') : c.auto_title ? 'Named automatically from your first prompt' : 'No prompt recorded, so no automatic name');
     const meta = el('div', 'meta');
     meta.append(el('span', 'badge', NAME[c.provider]), ...(c.project ? [el('span', null, 'Project ' + c.project + (c.project_source === 'custom' ? ' (your label)' : ''))] : []), el('span', null, 'Session ' + ref.slice(0, 12)), el('span', null, 'Started ' + when(c.first_at)), el('span', null, 'Last activity ' + when(c.last_at)), el('span', null, c.turns + (c.turns === 1 ? ' turn' : ' turns')), el('span', page.ended ? null : 'ok', page.ended ? 'Session ended' : 'Session not reported ended'));
@@ -216,7 +214,7 @@ export async function fillProjects() {
   for (const n of names) { const o = el('option', null, n); o.value = n; sel.append(o); }
   sel.value = keep;
 }
-$('delete-all').onclick = async () => {
+export async function deleteAll() {
   const also = checkbox('Also delete my library, budgets, notification destinations and GitHub connection');
   const go = button('Delete all history', async () => {
     await api('/api/conversations', { method: 'DELETE', headers: { 'X-Confirm': also.box.checked ? 'delete-everything' : 'delete-all' } });
@@ -226,15 +224,17 @@ $('delete-all').onclick = async () => {
   go.classList.add('danger');
   const box = dialog('Delete all history',
     el('p', null, 'This deletes every conversation on this computer: prompts, replies, timelines and token usage. It cannot be undone.'),
-    el('p', 'muted small', 'Unless you tick the box, your library, budgets, notification destinations and GitHub connection stay. Backups you made, exported files, the agents’ own transcripts and what your team’s server received are not touched.'),
+    el('p', 'muted small', 'Unless you tick the box, your library, budgets, notification destinations and GitHub connection stay. Backups you made, exported files and the agents’ own transcripts are not touched.'),
     also.row, go);
-};
+}
 
-$('lock').onclick = async () => { await api('/api/lock', { method: 'POST' }).catch(() => {}); await api('/api/status').catch(fail); };
+export async function lock() { await api('/api/lock', { method: 'POST' }).catch(() => {}); await api('/api/status').catch((e) => fail(e, true)); }
 
 export const missing = () => $('detail').replaceChildren(el('p', 'muted', 'This session has no personal history on this computer: it ran on another computer, before recording was on, or it was deleted.'));
 
 export async function refresh() { await Promise.all([status(), $('search').value.trim() ? Promise.resolve() : list()]); }
+/** New conversations appear by themselves in a list that nobody searches, filters or has scrolled through. */
+export const refreshList = async () => { if (!document.querySelector('main.solo') && shown <= 100 && !filtering(filterValues()) && !$('list').contains(document.activeElement)) await list(); };
 
 /** The list, filtered to the days from `from` to `to` (a day of the calendar) or to a project. */
 export async function showFiltered(filter: { from?: string; to?: string; project?: string; q?: string }) {

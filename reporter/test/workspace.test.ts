@@ -13,7 +13,7 @@ import { changeLabel, type FolderLabel } from '../src/labels.js';
 import { createLive, type LiveBoard } from '../src/live.js';
 import { budgetAlerts, budgetStates, compare, compareSessions, failurePatterns, saveBudgets } from '../src/personal-insights.js';
 import { openPersonalStore, type PersonalStore } from '../src/personal-store.js';
-import { dayStart, overlaps, project, projects, recovery, report, reportMarkdown, today } from '../src/personal-report.js';
+import { dayStart, live, overlaps, project, projects, recovery, report, reportMarkdown, today } from '../src/personal-report.js';
 import { summarizeConversation } from '../src/personal-summary.js';
 import { startViewer } from '../src/personal-viewer.js';
 import { localDay } from '../src/personal-activity.js';
@@ -65,11 +65,26 @@ describe('today', () => {
     assert.deepEqual(t.your_turn.map((r) => r.session_ref[0]), ['c']);
     assert.deepEqual(t.working.map((r) => r.session_ref[0]), ['d']);
     assert.deepEqual([t.totals.sessions, t.totals.prompts, t.totals.failures, t.totals.approvals], [4, 4, 1, 1]);
+    assert.deepEqual(t.counts, { needs_approval: 1, failed: 1, quiet: 0, working: 1, your_turn: 1 });
     assert.equal(t.previous?.day, localDay(at(-3 * 1440)));
     assert.equal(t.previous?.totals.sessions, 1);
     assert.deepEqual(t.reported.map((r) => r.text), ['Planned three tasks.']);
     assert.equal(t.calendar.length, 2);
     assert.equal(t.calendar.at(-1)?.prompts, 4);
+  });
+
+  it('shows every open agent by what it needs, and what ended in the last day (D-094)', async () => {
+    const s = await openStore();
+    session(s, ref('a'), 'codex', {}, [[-30, 'prompt_submit'], [-20, 'agent_turn_failure']], 'One');
+    session(s, ref('b'), 'claude-code', {}, [[-9, 'prompt_submit'], [-8, 'permission_request']], 'Two');
+    session(s, ref('c'), 'claude-code', {}, [[-3, 'prompt_submit'], [-1, 'tool_use_start', 'read']], 'Three');
+    session(s, ref('d'), 'antigravity', {}, [[-1500, 'prompt_submit'], [-1490, 'agent_stop']], 'Four');
+    session(s, ref('e'), 'claude-code', {}, [[-200, 'prompt_submit'], [-190, 'agent_stop'], [-189, 'session_end']], 'Five');
+    session(s, ref('f'), 'claude-code', {}, [[-1700, 'prompt_submit'], [-1690, 'agent_stop'], [-1689, 'session_end']], 'Ended the day before');
+    session(s, ref('0'), 'claude-code', {}, [[-3 * 1440, 'prompt_submit'], [-3 * 1440 + 1, 'agent_stop']], 'Three days ago');
+    const l = live(s, NOON);
+    assert.deepEqual([l.attention, l.working, l.your_turn, l.quiet, l.ended].map((rows) => rows.map((r) => r.session_ref[0]).join('')), ['ba', 'c', 'd', '', 'e']);
+    assert.equal(l.working[0]?.first_at, at(-3));
   });
 
   it('is empty, not wrong, without history', async () => {
@@ -238,13 +253,22 @@ describe('workspace routes', () => {
     viewers.push(viewer);
     const origin = new URL(viewer.link).origin;
     const call = (path: string, init: RequestInit = {}, auth = true) => fetch(origin + path, { ...init, headers: { ...(auth ? { Authorization: `Bearer ${token}` } : {}), ...(init.headers ?? {}) } });
-    for (const path of ['/api/today', '/api/projects', '/api/everything?q=x', `/api/recovery/${ref('a')}`, '/api/report?period=day&date=2026-01-01']) assert.equal((await call(path, {}, false)).status, 401, path);
+    for (const path of ['/api/today', '/api/live', '/api/projects', '/api/everything?q=x', `/api/recovery/${ref('a')}`, '/api/report?period=day&date=2026-01-01']) assert.equal((await call(path, {}, false)).status, 401, path);
     assert.equal(((await (await call('/api/unread')).json()) as { unread: number }).unread, 1);
     assert.equal((await call('/api/seen', { method: 'POST', body: '{}' })).status, 403, 'another origin');
     assert.equal((await call('/api/seen', { method: 'POST', body: '{}', headers: { Origin: origin } })).status, 200);
     assert.equal(((await (await call('/api/unread')).json()) as { unread: number }).unread, 0);
     const found = (await (await call('/api/everything?q=basket')).json()) as { conversations: { title: string }[]; projects: string[] };
     assert.deepEqual([found.conversations.map((c) => c.title), found.projects], [['Fix the basket'], []]);
+    // What an open page asks first, so that nothing is worked out again while nothing happens (D-094).
+    const changes = async () => ((await (await call('/api/status')).json()) as { changes: number }).changes;
+    const before = await changes();
+    assert.equal(await changes(), before);
+    s.addEvent({ provider: 'claude-code', sessionRef: ref('a'), at: at(-1), type: 'tool_use_start', activity: 'read' });
+    const after = await changes();
+    assert.ok(after > before, 'an event');
+    s.rename(ref('a'), 'A new name');
+    assert.ok((await changes()) > after, 'a name');
     assert.equal((await call('/api/project?name=Nope')).status, 404);
     assert.equal((await call('/api/recovery/zzz')).status, 404);
     assert.equal((await call('/api/report?period=year&date=2026-01-01')).status, 400);

@@ -3,7 +3,7 @@
  * A number an agent does not give is shown as "–", a sum that lacks some as "12k+"; neither is ever shown as zero.
  */
 
-import { agentBars, button, dayKey, dayName, el, fmt, NAME, page, plural, table, view } from './dom.js';
+import { agentBars, button, dayKey, dayName, el, fmt, NAME, page, plural, table, view, keepCurrent } from './dom.js';
 import { mark, openAt } from './conversations.js';
 import { quality, tabs } from './insights.js';
 import { filtered, keptNote, newFilter, slots, type Filter } from './filters.js';
@@ -56,7 +56,7 @@ function draw(body: HTMLElement, u, st) {
   const panel = (name: string | null, ...children: (Node | string | null)[]) => { const s = el('section', 'task'); if (name) s.append(el('h2', null, name)); s.append(...children.filter((c) => c !== null)); body.append(s); };
   const partial = coverage(u, st.retention_days);
   if (!u.choices.models.length) {
-    panel('No usage recorded yet', el('p', null, st.usage_port ? 'A2A is listening for usage on 127.0.0.1:' + st.usage_port + '. Claude Code and Codex send it from their next new session, Antigravity after it was closed and opened again.' : 'A2A is not listening for usage. Tick “Record token usage” in the A2A window (its icon is in the taskbar\'s notification area). If it is ticked already, another program may be using its port.'), partial);
+    panel('No usage recorded yet', el('p', null, st.usage_port ? 'A2A is listening for usage on 127.0.0.1:' + st.usage_port + '. Claude Code and Codex send it from their next new session, Antigravity after it was closed and opened again.' : 'A2A is not listening for usage. Tick “Record token usage” under Devices and connections (its icon is in the taskbar\'s notification area). If it is ticked already, another program may be using its port.'), partial);
     return;
   }
   if (!u.total.requests) { panel(null, el('p', null, 'No agent reported usage for this choice.'), partial); return; }
@@ -90,8 +90,8 @@ function draw(body: HTMLElement, u, st) {
 
 /** Opens the page; `change` sets some of the filters, the others stay as they were left. */
 export async function usageView(change: Partial<Filter> = {}) {
-  Object.assign(filter, change); mark(null); view('usage');
-  const { box } = page('Token usage'); const { row, body, run } = filtered(filter, '/api/usage', draw);
+  Object.assign(filter, change); mark(null); const here = view('usage');
+  const { box } = page('Token usage'); const { row, body, run, again } = filtered(filter, '/api/usage', draw);
   box.append(tabs('usage'), row, body);
-  await run();
+  await run(); if (here()) keepCurrent(again);
 }

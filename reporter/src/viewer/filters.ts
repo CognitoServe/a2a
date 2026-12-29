@@ -1,6 +1,6 @@
 /** The filters of Token usage and Activity: period, agent, model and project. */
 
-import { api, button, dayKey, dayName, el, fail, field, Locked, NAME, plural, select, todayKey } from './dom.js';
+import { $, api, button, dayKey, dayName, el, fail, field, Locked, NAME, plural, select, todayKey } from './dom.js';
 
 // `model` and `project`: '' is all of them, '=' what has none, '=name' that one.
 const ALL = { provider: '', model: '', project: '' };
@@ -37,8 +37,8 @@ export function keptNote(f: Filter, keptDays: number) {
  * An answer that a later choice has overtaken is dropped.
  */
 export function filtered(f: Filter, path: string, draw: (body: HTMLElement, answer, status) => void) {
-  const body = el('div'); let asked = 0;
-  const run = async () => {
+  const body = el('div'); let asked = 0; let last = '';
+  const run = async (again = false) => {
     const mine = ++asked; const [from, to] = range(f); const q = new URLSearchParams();
     if (from && to && from > to) { body.replaceChildren(el('p', 'warn', 'The first day is after the last day.')); return; }
     if (from) q.set('from', from); if (to) q.set('to', to); if (f.provider) q.set('provider', f.provider);
@@ -46,8 +46,10 @@ export function filtered(f: Filter, path: string, draw: (body: HTMLElement, answ
     try {
       const [answer, status] = await Promise.all([api(path + '?' + q), api('/api/status')]);
       if (mine !== asked) return;
-      choices(answer); body.replaceChildren(); draw(body, answer, status);
-    } catch (e: any) { if (e instanceof Locked) fail(e); else if (mine === asked) body.replaceChildren(el('p', 'cut', e.message)); }
+      const now = JSON.stringify(answer); if (again && now === last) return; last = now;
+      const d = $('detail'); const top = d.scrollTop;
+      choices(answer); body.replaceChildren(); draw(body, answer, status); if (again) d.scrollTop = top;
+    } catch (e: any) { if (e instanceof Locked) fail(e); else if (mine === asked && !again) body.replaceChildren(el('p', 'cut', e.message)); }
   };
   const periods = el('div', 'periods'); periods.setAttribute('role', 'group'); periods.setAttribute('aria-label', 'Period');
   const days = (['from', 'to'] as const).map((k) => { const i = el('input'); i.type = 'date'; i.value = f[k]; i.max = todayKey(); i.onchange = () => { f[k] = i.value; void run(); }; return field(k === 'from' ? 'First day' : 'Last day', i); });
@@ -66,5 +68,5 @@ export function filtered(f: Filter, path: string, draw: (body: HTMLElement, answ
   };
   const row = el('div', 'inline filters'); row.append(periods, ...days, field('Agent', agent), field('Model', model), field('Project', project), clear);
   marked(); choices({ choices: { models: [], projects: [] } });
-  return { row, body, run };
+  return { row, body, run, again: () => run(true) };
 }

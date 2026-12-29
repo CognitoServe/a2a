@@ -40,7 +40,7 @@ describe('personal history Markdown', () => {
     for (const path of VIEWER_SCRIPTS) {
       const body = viewerScript(path);
       assert.ok(body !== undefined && body !== '', path);
-      for (const [, from] of body.matchAll(/(?:from|import) '([^']+)'/g)) assert.ok(VIEWER_SCRIPTS.includes(new URL(from as string, `http://viewer${path}`).pathname), `${path} imports ${from}`);
+      for (const [, from] of body.matchAll(/^(?:import|export) (?:.* from )?'([^']+)'/gm)) assert.ok(VIEWER_SCRIPTS.includes(new URL(from as string, `http://viewer${path}`).pathname), `${path} imports ${from}`);
     }
     assert.ok((VIEWER_ASSETS['/']?.body ?? '').includes('<script type="module" src="/viewer/app.js">') && VIEWER_SCRIPTS.includes('/viewer/app.js'));
     for (const path of ['/viewer/../reporter.js', '/viewer/unknown.js', '/personal-store.js', '/viewer/']) assert.equal(viewerScript(path), undefined, path);

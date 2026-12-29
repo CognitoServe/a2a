@@ -55,8 +55,9 @@ export async function openItem(id: string) {
 }
 
 export async function libraryView() {
-  mark(null); view('library');
+  mark(null); const here = view('library');
   const [all, r] = await Promise.all([api('/api/library?kind=none'), api('/api/library?' + new URLSearchParams(filter))]);
+  if (!here()) return;
   const file = el('input'); file.type = 'file'; file.accept = '.json,application/json'; file.hidden = true;
   const note = el('p', 'small'); note.setAttribute('role', 'status');
   file.onchange = async () => {
@@ -71,7 +72,7 @@ export async function libraryView() {
   const { box, panel } = page('Library', button('Import', () => file.click()), ...(all.total ? [button('Export', () => download('/api/library/export', 'a2a-library.json'))] : []), button('New item', () => editItem({}, () => libraryView()), 'primary'));
   box.append(file, note);
   if (!all.total) {
-    panel('Nothing saved yet', el('p', null, 'Keep what you want to find again: a prompt that worked, a snippet, a solution, a finding. Use “Save to library” in any conversation, or make a new item here.'), el('p', 'muted small', 'Your library is encrypted on this computer. It stays when conversations are deleted, and it never goes to your A2A server.'));
+    panel('Nothing saved yet', el('p', null, 'Keep what you want to find again: a prompt that worked, a snippet, a solution, a finding. Use “Save to library” in any conversation, or make a new item here.'), el('p', 'muted small', 'Your library is encrypted on this computer. It stays when conversations are deleted, and it is never sent anywhere.'));
     return;
   }
   const search = el('input'); search.type = 'search'; search.value = filter.q; search.placeholder = 'Whole words or their beginnings';

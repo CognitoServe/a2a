@@ -11,7 +11,7 @@ import { GITHUB_KINDS } from './personal-github.js';
 import type { PersonalStore } from './personal-store.js';
 import type { SessionSummary } from './personal-summary.js';
 import type { Webhooks } from './webhooks.js';
-import { dayStart, project, projects, recovery, report, reportMarkdown, today } from './personal-report.js';
+import { dayStart, live, project, projects, recovery, report, reportMarkdown, today } from './personal-report.js';
 
 export interface Answer {
   readonly status: number;
@@ -78,6 +78,8 @@ export function answerWorkspace(context: WorkspaceContext, { method, path, param
   switch (`${method} ${parts[0]}`) {
     case 'GET today':
       return history.usageSince(dayStart(Date.now()).toISOString()).then((usage) => ok({ ...today(history, summaryOf), usage, unread: unread(context), budgets: budgetStates(history).filter((b) => b.state === 'near' || b.state === 'over') }));
+    case 'GET live':
+      return ok(live(history));
     case 'GET recovery': {
       const summary = REF.test(parts[1] ?? '') ? summaryOf(parts[1] as string) : undefined;
       return summary === undefined ? NOT_FOUND : ok(recovery(history, summary, parts[1] as string));

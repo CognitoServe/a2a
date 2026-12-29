@@ -848,6 +848,22 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-094 — One dashboard for one developer, in one window (2026-12-29)
+- **Context:** token usage and everything else about a person's own work sat in a separate "personal history" window, while the app's main button opened the team server's dashboard in a browser. The owner asked for
+  one dashboard with ten pages, without a server, browser tabs or a workspace switcher.
+- **Decision:** the page that the reporter already serves on this computer becomes the dashboard, with the sidebar, header, colours and overview of the team dashboard. It already had the data, the encryption and the
+  access key. The A2A window opens directly in it. The app's own page remains for setup and for when monitoring or the history is off; it changes to the dashboard by itself.
+- **Rejected:** showing personal data in the team dashboard (it would need Docker, an account and a server, or private data on one); putting the pages into the app's own files (a second copy of every page and a second
+  way to the data); two windows or a frame inside a frame.
+- **What the dashboard may ask of the app:** seven fixed commands (state, details, one of the fixed actions, start at sign-in, open the dashboard, open the start page, exit). No team sign-in and nothing of Tauri itself
+  (`capabilities/dashboard.json`). The window shows only the app's page and the address the reporter wrote down for this run; other links open in the person's browser.
+- **Notifications** no longer carry a link: a click would open a browser tab.
+- **Team parts** are hidden (`TEAM = false` in `desktop/ui/app.js`), not deleted: server, team dashboard and `open_team_dashboard` stay. A computer that is connected to a server stays connected; *Settings* says so and
+  offers to stop it.
+- **Parallel activity** is a new page, because the owner's list has it. It draws times that were already recorded (D-091); nothing more is collected.
+- **Limits:** without the history there is no dashboard, because it is made from it; the history stays the person's choice. `a2a personal open` still opens the page in a browser, where the app's switches are missing.
+- **Status:** Implemented (EXP-4.79); the interface awaits the owner's approval.
+
 ## D-093 — Nothing is lost while the history opens (2026-12-29)
 - **Context:** walking through the first-time setup in the real app, the first conversation was missing from the history although the app said "Reporting". The history was closed first and then checked
   (permissions, key), which takes seconds; what arrived meanwhile was dropped without a sign. The same happened for about a second after every start.

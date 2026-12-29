@@ -76,7 +76,6 @@ import { createClosedAppTracker, createExitTracker, openUnreported, readClaudeRe
 import { createIntegrationWatch, hookStates } from './integrations.js';
 import { createLive, LIVE_FILE_NAME } from './live.js';
 import { createNotifier, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, type HistoryEntry, type Notifier } from './notify.js';
-import { VIEWER_PORT } from './personal-viewer.js';
 import { deriveSessionRef } from './session-ref.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 import { ACTIVITY_EVENT_TYPES, PROVIDERS, type Provider } from './event.js';
@@ -294,7 +293,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     const notifier = createNotifier({
       settings: () => readNotifySettings(root),
       show: options.showNotification ?? (async () => false),
-      linkFor: (sessionRef) => (personal.isOpen() && sessionRef !== null ? `http://127.0.0.1:${VIEWER_PORT}/#session=${sessionRef}` : personal.isOpen() ? `http://127.0.0.1:${VIEWER_PORT}/` : undefined),
+      // No link: a click would open a browser tab, and the dashboard lives in the A2A window (D-094).
       forward: (note) => personal.notify(note),
       history: {
         read: () => {

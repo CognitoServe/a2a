@@ -1,19 +1,23 @@
 /**
- * The personal viewer's entry: takes the run's token out of the address, wires the navigation and opens the first page.
- * Addresses: `#<token>` unlocks this origin; `#session=<ref>&turn=<n>` opens a conversation (the dashboard links so).
+ * The entry of A2A's one dashboard (D-094): takes the run's token out of the address, wires the navigation and opens the
+ * first page. Addresses: `#<token>` unlocks this origin; `#session=<ref>&turn=<n>` opens a conversation (notifications do).
  */
 
-import { $, api, fail, Missing } from './dom.js';
+import { $, api, fail, Gone, Locked, Missing, PAGE_IDS, refreshPage } from './dom.js';
 import { activityView } from './activity.js';
-import { current, missing, openAt, refresh, showFiltered, status } from './conversations.js';
+import { current, missing, openAt, refresh, refreshList, showFiltered, status } from './conversations.js';
+import { devicesView } from './devices.js';
 import { githubView } from './github.js';
 import { addTab, budgetsView, compareView, patternsView } from './insights.js';
 import { editItem, libraryView } from './library.js';
+import { liveView } from './live.js';
 import { notificationsView } from './notifications.js';
+import { overviewView, setUnread } from './overview.js';
 import { openPalette, type Command } from './palette.js';
+import { parallelView } from './parallel.js';
 import { projectsView, projectView } from './projects.js';
 import { openReport } from './reports.js';
-import { setUnread, todayView } from './today.js';
+import { settingsView } from './settings.js';
 import { usageView } from './usage.js';
 
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -33,19 +37,24 @@ const conversationsView = () => (current ? openAt(current.ref) : showFiltered({}
 
 addTab('usage', 'Tokens', () => usageView()); addTab('compare', 'Compare', () => compareView()); addTab('budgets', 'Budgets', budgetsView); addTab('patterns', 'Recurring failures', patternsView);
 
-const pages: Record<string, () => Promise<unknown>> = { today: todayView, convos: conversationsView, projects: projectsView, library: libraryView, activity: () => activityView(), usage: () => usageView(), notify: notificationsView };
-for (const [id, show] of Object.entries(pages)) $(id).onclick = () => show().catch(fail);
+const pages: Record<string, () => Promise<unknown>> = { overview: overviewView, live: liveView, usage: () => usageView(), parallel: () => parallelView(), convos: conversationsView, projects: projectsView, activity: () => activityView(), library: libraryView, devices: devicesView, settings: settingsView };
+for (const id of PAGE_IDS) { const b = document.getElementById('nav-' + id); if (b) b.onclick = () => pages[id]().catch(fail); }
+$('notify').onclick = () => notificationsView().catch(fail);
 
 const commands: Command[] = [
-  { label: 'Today', run: todayView },
+  { label: 'Overview', run: overviewView },
+  { label: 'Live agents', run: liveView },
+  { label: 'Parallel activity', run: () => parallelView() },
   { label: 'Conversations', run: () => showFiltered({}) },
   { label: 'Projects and folders', run: projectsView },
+  { label: 'Devices and connections', run: devicesView },
+  { label: 'Settings', run: settingsView },
   { label: 'Library', run: libraryView },
   { label: 'New library item', run: () => editItem({}, () => libraryView()) },
   { label: 'GitHub', run: () => githubView() },
   { label: 'Daily report', run: () => openReport() },
   { label: 'Weekly report', run: () => openReport({ period: 'week' }) },
-  { label: 'Activity', run: () => activityView() },
+  { label: 'Activity history', run: () => activityView() },
   { label: 'Token usage', run: () => usageView() },
   { label: 'Compare agents, models and sessions', run: () => compareView() },
   { label: 'Budgets', run: budgetsView },
@@ -59,9 +68,16 @@ document.addEventListener('keydown', (e) => { if ((e.ctrlKey || e.metaKey) && !e
 window.addEventListener('hashchange', () => { const wanted = fromAddress(); if (wanted) void openWanted(wanted); else location.reload(); });
 
 const wanted = fromAddress();
-refresh().then(() => (wanted ? openWanted(wanted) : todayView())).catch(fail);
+// The page a person was on opens again when A2A restarted underneath it; a new window begins with the overview.
+const first = pages[sessionStorage.getItem('a2a-page') ?? ''] ?? overviewView;
+refresh().then(() => (wanted ? openWanted(wanted) : first())).catch(fail);
+
+const idle = () => !document.hidden && !document.querySelector('dialog[open], main.locked');
+/** A2A ended or its key changed: the app opens the page again. Anything else waits for the next try. */
+const lost = (e) => { if (e instanceof Gone || e instanceof Locked) fail(e); };
+setInterval(() => { if (idle()) refreshPage?.().catch(lost); }, 5_000);
 setInterval(() => {
-  if (document.hidden) return;
-  status().catch(() => {});
+  if (!idle()) return;
+  status().then(refreshList).catch(lost);
   api('/api/unread').then((r) => setUnread(r.unread)).catch(() => {});
-}, 30_000);
+}, 10_000);

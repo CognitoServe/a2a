@@ -1,0 +1,9 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "dashboard",
+  "description": "The dashboard, which the reporter serves on this computer: only fixed actions, no team sign-in, nothing of Tauri itself. The window goes to no other loopback address (may_show in main.rs).",
+  "local": false,
+  "windows": ["main"],
+  "remote": { "urls": ["http://127.0.0.1:*"] },
+  "permissions": ["allow-state", "allow-details", "allow-action", "allow-open-dashboard", "allow-open-home", "allow-set-autostart", "allow-exit-app"]
+}

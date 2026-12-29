@@ -362,6 +362,9 @@ describe('the key of personal history (PR-14, PR-24)', () => {
     await until('the history is open', async () => (await status())['open'] === true);
     assert.equal((await status())['conversations'], 1);
     slow = 400;
+    // Meanwhile the dashboard's page stays where it is, with the same key: a window that is just loading it is not left with half of it (D-094).
+    const link = (JSON.parse(readFileSync(join(directory, 'viewer.json'), 'utf8')) as { link: string }).link;
+    const seen = new Set<number>();
     let more = true;
     const reopening = (async () => {
       while (more) {
@@ -370,10 +373,22 @@ describe('the key of personal history (PR-14, PR-24)', () => {
       }
     })();
     const sessions = Array.from({ length: 8 }, () => randomUUID());
-    for (const session of sessions) await hook(root, 'UserPromptSubmit', session, { prompt: 'an invented question' });
+    for (const session of sessions) {
+      await hook(root, 'UserPromptSubmit', session, { prompt: 'an invented question' });
+      for (const path of ['/', '/viewer/app.js', '/api/status']) seen.add((await ask(link, path)).status);
+    }
     more = false;
     await reopening;
     await until('every conversation is there', async () => (await status())['conversations'] === sessions.length + 1, 5_000);
+    seen.delete(503); // the moment in which the history itself is swapped; the page asks again
+    assert.deepEqual([...seen], [200]);
+    assert.equal((JSON.parse(readFileSync(join(directory, 'viewer.json'), 'utf8')) as { link: string }).link, link);
+    assert.equal(((await (await ask(link, '/api/conversations')).json()) as { conversations: unknown[] }).conversations.length, sessions.length + 1);
+    // Turned off, nothing answers any more, and turned on again it has a new key.
+    writeAtomically(directory, 'settings.json', serializeSettings({ ...DEFAULT_SETTINGS, enabled: false }));
+    await requestPersonal('reload', { root });
+    await until('the page is gone', () => ask(link, '/').then(() => false, () => true));
+    assert.ok(!existsSync(join(directory, 'viewer.json')));
     await reporter.close();
     const store = new DatabaseSync(join(directory, 'history.db'), { readOnly: true });
     assert.equal(store.prepare('SELECT count(*) AS n FROM turns WHERE prompt IS NOT NULL AND response IS NOT NULL').get()?.['n'], 1, 'the early question and its answer');

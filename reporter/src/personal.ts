@@ -114,16 +114,19 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
   // Addresses are in the encrypted store, so nothing can be sent while it is closed.
   const webhooks = createWebhooks({ store: () => store, ...(options.post === undefined ? {} : { post: options.post }) });
 
-  const shut = async () => {
+  /** `keepPage`: the history is opened again at once, and the page in the A2A window stays where it is (D-094). */
+  const shut = async (keepPage = false) => {
     clearInterval(purgeTimer);
     purgeTimer = undefined;
-    await viewer?.close();
-    viewer = undefined;
+    if (!keepPage) {
+      await viewer?.close();
+      viewer = undefined;
+      rmSync(join(directory, VIEWER_FILE_NAME), { force: true });
+    }
     await usage?.close();
     usage = undefined;
     store?.close();
     store = undefined;
-    rmSync(join(directory, VIEWER_FILE_NAME), { force: true });
   };
 
   /** Notes pauses in the history, so that they are shown as unknown time and not as idle (D-091). */
@@ -175,39 +178,41 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     const { openPersonalStore } = await import('./personal-store.js');
     if (closed && held.length === 0) return status();
     // Limits or the usage address may have changed. Closing and opening follow each other without a moment for events in between.
-    await shut();
+    await shut(true);
     store = await openPersonalStore(join(directory, HISTORY_FILE_NAME), key, { retentionDays: settings.retentionDays, maxBytes: settings.maxMegabytes * 1024 * 1024 });
     key.fill(0);
     if (store === undefined) return fail('store_unavailable');
     noted(isRecording(settings));
     for (const add of held.splice(0)) add();
     insights = await import('./personal-insights.js');
-    const { startViewer } = await import('./personal-viewer.js');
-    const withArrivals = () => {
-      const last = options.lastEvents?.() ?? {};
-      const iso = (at: number | undefined) => (at === undefined ? null : new Date(at).toISOString());
-      return { ...status(), last_event_at: Object.fromEntries(PROVIDERS.map((provider) => [provider, iso(last[provider])])), dashboard_url: options.dashboardUrl?.() ?? null };
-    };
-    const saveLink = (link: string) => options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link })}\n`);
-    viewer = await startViewer(
-      () => store,
-      randomBytes(32).toString('hex'),
-      withArrivals,
-      (paused) => {
-        const current = readPersonalSettings(options.root);
-        const saved = current !== undefined && current.enabled && options.write(directory, SETTINGS_FILE_NAME, serializeSettings({ ...current, paused }));
-        if (saved) noted(!paused);
-        return saved;
-      },
-      options.viewerPort,
-      options.notifications,
-      { ...options.access, webhooks },
-      { onRenew: saveLink },
-    );
-    if (viewer === undefined || !saveLink(viewer.link)) {
-      await shut();
-      problem = 'viewer_unavailable';
-      return status();
+    if (viewer === undefined) {
+      const { startViewer } = await import('./personal-viewer.js');
+      const withArrivals = () => {
+        const last = options.lastEvents?.() ?? {};
+        const iso = (at: number | undefined) => (at === undefined ? null : new Date(at).toISOString());
+        return { ...status(), last_event_at: Object.fromEntries(PROVIDERS.map((provider) => [provider, iso(last[provider])])), dashboard_url: options.dashboardUrl?.() ?? null };
+      };
+      const saveLink = (link: string) => options.write(directory, VIEWER_FILE_NAME, `${JSON.stringify({ viewer_version: 1, link })}\n`);
+      viewer = await startViewer(
+        () => store,
+        randomBytes(32).toString('hex'),
+        withArrivals,
+        (paused) => {
+          const current = readPersonalSettings(options.root);
+          const saved = current !== undefined && current.enabled && options.write(directory, SETTINGS_FILE_NAME, serializeSettings({ ...current, paused }));
+          if (saved) noted(!paused);
+          return saved;
+        },
+        options.viewerPort,
+        options.notifications,
+        { ...options.access, webhooks },
+        { onRenew: saveLink },
+      );
+      if (viewer === undefined || !saveLink(viewer.link)) {
+        await shut();
+        problem = 'viewer_unavailable';
+        return status();
+      }
     }
     // Token usage from the agents' own telemetry export (D-061): kept only while recording, like everything else here.
     // Only once `a2a usage enable` made the exporters' secret (D-083).

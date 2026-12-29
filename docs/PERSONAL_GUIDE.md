@@ -1,7 +1,9 @@
-# Personal history: guide, limits and release notes
+# The A2A dashboard and your history: guide, limits and release notes
 
-Personal history keeps your own Claude Code, Codex and Antigravity conversations on your computer, encrypted, and shows them in a
-local page. It is separate from the team server: nothing here is sent to it. Commands below run in the A2A folder as
+A2A keeps your own Claude Code, Codex and Antigravity conversations on your computer, encrypted, and makes its dashboard from
+them. Opening A2A opens the dashboard. It needs no server, no Docker and no account, and nothing of it is sent anywhere.
+
+Without the app, the same pages open in a browser. The commands below are for that; they run in the A2A folder as
 `node reporter/dist/src/a2a.js …` (shortened to `a2a …`).
 
 ## Requirements and compatibility
@@ -39,11 +41,16 @@ for an approval, waiting for you, idle, not recorded; typical and slowest turns;
 session; rules stated on the page); Usage (tokens, cache, cost where the agent reports
 it); Notifications settings and history; export; deletion.
 
-### Workspace pages (D-075 to D-081)
+### The pages (D-075 to D-081, D-094)
 
-- **Today**: what needs you, what works, what finished, and your calendar. *Pick up again* gives the agent's own resume command.
+- **Overview**: what needs you, what works, what finished, today's numbers and your calendar. *Pick up again* gives the agent's own resume command.
+- **Live agents**: every open agent, grouped by what it needs. The page follows by itself.
+- **Parallel activity**: one day, one line per session: when several agents worked at the same time.
 - **Projects**: each project across agents, with branches, a timeline, potential overlaps and reports. Give folders their names here.
-- **GitHub** (from Projects or Ctrl K): pull requests, issues, commits and CI of repositories you choose, read-only.
+- **Activity history**: where time went, per day, agent, model, project and session.
+- **Devices and connections**: connect agents, turn token usage on or off, GitHub, Slack and other services.
+- **Settings**: monitoring, recording, start at sign-in, notifications, lock, delete.
+- **GitHub** (from Projects, Devices and connections or Ctrl K): pull requests, issues, commits and CI of repositories you choose, read-only.
 - **Library**: what you chose to keep, with categories, tags, search, export and import.
 - **Token usage**: tokens, plus *Compare*, *Budgets* and *Recurring failures*. *Replay* is in each conversation.
 - **Ctrl K** searches all of it. The bell keeps what A2A told you.
