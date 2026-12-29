@@ -10,7 +10,7 @@ What changed for a person who uses A2A. Why and how it was tested: [decisions](d
 - Token usage can be turned on during setup and under *Devices and connections*.
 
 **Fixed**
-- The first conversation after setup, and events in the first seconds after a start, were missing from the history.
+- The first conversation after setup, and events and long prompts in the first seconds after a start, were missing from the history.
 - Sessions with more than 5,000 events stood still in the live view.
 - Updating by clicking through the installer proposed to uninstall first, which disconnected the agents. It proposes *Update* now.
 - *Settings* said that token usage is encrypted. It is not, and says so now.

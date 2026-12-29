@@ -920,7 +920,7 @@ function createService(options: ServiceOptions) {
               return;
             }
             stage = 'request';
-            if (options.personal?.isOpen() === true) reader.setLimit(CONTENT_FRAME_BYTES);
+            if (options.personal?.accepts() === true) reader.setLimit(CONTENT_FRAME_BYTES);
             socket.write(challenge);
           } else if (stage === 'request') {
             handleRequest(line);

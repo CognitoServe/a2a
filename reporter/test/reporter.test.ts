@@ -704,8 +704,9 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
   describe('concurrent clients', () => {
     it('accepts 60 simultaneous in-process requests (below the default limit of 64)', async () => {
       const root = freshRoot();
-      const reporter = await start(root);
-      // The clients are patient: this is about being accepted, not about how fast a busy computer is (5 s was too short on GitHub's).
+      // Both sides are patient: this is about being accepted, not about how fast a busy computer is. On GitHub's, 60 events took 6 s, and the
+      // reporter turned the last ones away after its usual 2 s (EXP-4.80). A hook keeps such an event and hands it over later.
+      const reporter = await start(root, { requestTimeoutMs: 20_000 });
       const results = await Promise.all(Array.from({ length: 60 }, () => sendEvent(event(), { root, timeoutMs: 20_000 })));
       assert.deepEqual([...new Set(results.map((r) => (r.ok ? `ok:${r.duplicate}` : r.code)))], ['ok:false']);
       assert.equal(reporter.counters().accepted, 60);
@@ -715,7 +716,7 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
 
     it('accepts events from 8 client processes at once', async () => {
       const root = freshRoot();
-      const reporter = await start(root);
+      const reporter = await start(root, { requestTimeoutMs: 20_000 });
       const barrier = join(BASE, `barrier-${counter++}`);
       const clients = runClients(root, '25', 8, barrier);
       await sleep(300);

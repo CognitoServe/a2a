@@ -2402,4 +2402,8 @@ Test build, own folders, invented data. Scripts: `docs/testing/beta-release/`.
 - **GitHub's first run** stopped at the secret scan: an invented key in a test of `main.rs` (`0123456789abcdef`, four times). Looked at and entered in `.gitleaksignore`; the whole history is clean otherwise.
 - **The same run, two reporter tests of 811 failed** on GitHub's slower computer; both passed here. (1) The Antigravity usage test sent to a receiver that had just moved to another port. Since D-093 the first receiver works until the
   history is opened a second time, seconds later when Windows is slow; only tests use a changing port. Reproduced by slowing the key down: 2 of 2 fail as it was, 2 of 2 pass with the corrected test. (2) One event after a start was not answered
-  within 1 s; not reproduced, seen as slowness, and that test waits longer now. The program itself did not change.
+  within 1 s; not reproduced, seen as slowness, and that test waits longer now.
+- **The second run failed in another test:** 60 events at once took 6 s there, and the reporter turned the last ones away after its usual 2 s. Same failure here with a shorter limit in the reporter. A real hook keeps such an event and
+  hands it over later. Earlier only the clients of this test had been given more time, which was the wrong side; probably also the cause of I-001.
+- **A real fault found while reading for it:** D-093 takes prompts while the history opens, but the larger size for texts still applied only once it was open. A prompt or answer over about 500 characters in those first seconds was refused.
+  The test for D-093 had used short texts only; with long ones it failed, and passes after the correction in `reporter.ts`.

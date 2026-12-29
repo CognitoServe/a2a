@@ -93,7 +93,7 @@ Last updated: 2026-12-29
   real Claude Code; the 2 s lifetime is unapproved; ~75 ms per event.
 
 ## Issue log
-- **I-001 (open) — Unexplained concurrency test failures under load (Stage 1.5.1, 2026-12-19).** In one full
+- **I-001 (probably explained on 2026-12-29, EXP-4.80: the reporter's own 2 s limit) — Concurrency test failures under load (Stage 1.5.1, 2026-12-19).** In one full
   reporter-suite run (307 s instead of the usual ~130 s) "accepts 60 simultaneous in-process requests" (19.9 s)
   and "accepts events from 8 client processes at once" (50.7 s) failed; the run's failure details were lost
   when the hung test process (a separate, fixed bug) was stopped. The code then still ran the pipe DACL check
@@ -770,7 +770,7 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **Block 7, beta preparation: everything that can be done on this computer is DONE (2026-12-29).** Release candidate 0.2.12. Not pushed, not released, not tried by anyone else.
   - Done: setup, uninstall and history fixes (D-093, EXP-4.78); the installer proposes *Update* and a wrong privacy text is corrected (EXP-4.80); licence notices, manifest, checksums; draft-only release workflow; README, INSTALLATION,
     RELEASE, CHANGELOG, privacy, security, support, contributing, issue templates; `docs/testing/beta-release/` (checklist, test plan, feedback, readiness, signing, limits). The V1 record is now `docs/V1_RELEASE.md`.
-  - Open: push and green checks, rehearsal of the workflow, a second computer, a real restart, real testers (`RELEASE_CHECKLIST.md`). The owner's own app has an earlier build of 0.2.12, without EXP-4.80's two corrections.
+  - Open: push and green checks, rehearsal of the workflow, a second computer, a real restart, real testers (`RELEASE_CHECKLIST.md`). The owner's own app has an earlier build of 0.2.12, without EXP-4.80's three corrections.
   - Signing, read on 2026-12-29: Microsoft's Artifact Signing takes individuals only in the USA and Canada. From India: SignPath Foundation (free, needs a published release and its approval), Certum Open Source in the
     cloud (49 euros), an OV certificate (150 to 300 dollars a year), or the Microsoft Store (free signing for MSIX only). None removes SmartScreen's warning at once except the Store.
   - Parallel activity: a page since D-094, asked for in the owner's list.

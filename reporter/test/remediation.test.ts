@@ -356,11 +356,16 @@ describe('the key of personal history (PR-14, PR-24)', () => {
       return answer.ok ? answer.status : {};
     };
     const early = randomUUID();
-    await hook(root, 'UserPromptSubmit', early, { prompt: 'an early question' });
-    await hook(root, 'Stop', early, { last_assistant_message: 'an early answer' });
+    const [question, reply] = ['an early question with many details, '.repeat(300).trim(), 'an early answer in many words, '.repeat(300).trim()]; // longer than any event may be
+    await hook(root, 'UserPromptSubmit', early, { prompt: question });
+    await hook(root, 'Stop', early, { last_assistant_message: reply });
     assert.equal((await status())['open'], false, 'this test sends before the history is open');
     await until('the history is open', async () => (await status())['open'] === true);
     assert.equal((await status())['conversations'], 1);
+    const page = (JSON.parse(readFileSync(join(directory, 'viewer.json'), 'utf8')) as { link: string }).link;
+    const [kept] = ((await (await ask(page, '/api/conversations')).json()) as { conversations: { session_ref: string }[] }).conversations;
+    const { turns } = (await (await ask(page, `/api/conversations/${kept?.session_ref}`)).json()) as { turns: { prompt: string; response: string }[] };
+    assert.deepEqual(turns.map((t) => [t.prompt?.length, t.response?.length]), [[question.length, reply.length]], 'long texts, too');
     slow = 400;
     // Meanwhile the dashboard's page stays where it is, with the same key: a window that is just loading it is not left with half of it (D-094).
     const link = (JSON.parse(readFileSync(join(directory, 'viewer.json'), 'utf8')) as { link: string }).link;
