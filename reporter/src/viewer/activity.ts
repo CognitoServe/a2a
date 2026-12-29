@@ -3,7 +3,7 @@
  * them. Time is not work done, and unknown time is not idle time.
  */
 
-import { type BarPart, button, dayName, dur, el, NAME, page, plural, span, stackedBars, table, view, when } from './dom.js';
+import { type BarPart, button, dur, el, NAME, page, plural, span, stackedBars, table, view, when } from './dom.js';
 import { mark, openAt } from './conversations.js';
 import { filtered, keptNote, newFilter, slots, type Filter } from './filters.js';
 import { quality } from './insights.js';
