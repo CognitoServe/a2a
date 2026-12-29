@@ -7,7 +7,7 @@ import { sessionCards, sessionRows } from './overview.js';
 const chosen = { provider: '', project: '' };
 
 export async function liveView() {
-  mark(null); const here = view('live');
+  mark(null); const here = view('live', liveView);
   await current(here, () => api('/api/live'), (all) => {
     const { box } = page('Live agents');
     const every = Object.values<any[]>(all).flat();

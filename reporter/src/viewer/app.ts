@@ -3,7 +3,7 @@
  * first page. Addresses: `#<token>` unlocks this origin; `#session=<ref>&turn=<n>` opens a conversation (notifications do).
  */
 
-import { $, api, fail, Gone, Locked, Missing, PAGE_IDS, refreshPage } from './dom.js';
+import { $, api, fail, Gone, Locked, Missing, PAGE_IDS, refreshPage, reloadPage } from './dom.js';
 import { activityView } from './activity.js';
 import { current, missing, openAt, refresh, refreshList, showFiltered, status } from './conversations.js';
 import { devicesView } from './devices.js';
@@ -40,6 +40,12 @@ addTab('usage', 'Tokens', () => usageView()); addTab('compare', 'Compare', () =>
 const pages: Record<string, () => Promise<unknown>> = { overview: overviewView, live: liveView, usage: () => usageView(), parallel: () => parallelView(), convos: conversationsView, projects: projectsView, activity: () => activityView(), library: libraryView, devices: devicesView, settings: settingsView };
 for (const id of PAGE_IDS) { const b = document.getElementById('nav-' + id); if (b) b.onclick = () => pages[id]().catch(fail); }
 $('notify').onclick = () => notificationsView().catch(fail);
+$('refresh').onclick = async () => {
+  const b = $('refresh'); if (b.getAttribute('aria-busy') === 'true') return;
+  b.setAttribute('aria-busy', 'true'); // turns while it loads, half a second at least, so that a quick answer is seen too
+  await Promise.all([Promise.all([reloadPage(), status(), unread()]).catch(fail), new Promise((done) => { setTimeout(done, 500); })]);
+  b.removeAttribute('aria-busy');
+};
 
 const commands: Command[] = [
   { label: 'Overview', run: overviewView },
@@ -60,6 +66,7 @@ const commands: Command[] = [
   { label: 'Budgets', run: budgetsView },
   { label: 'Recurring failures', run: patternsView },
   { label: 'Notifications and their settings', run: notificationsView },
+  { label: 'Refresh this page', run: () => $('refresh').click() },
   { label: 'Pause or resume recording', run: () => $('toggle').click() },
 ];
 const palette = () => openPalette(commands, projectView);
@@ -72,6 +79,7 @@ const wanted = fromAddress();
 const first = pages[sessionStorage.getItem('a2a-page') ?? ''] ?? overviewView;
 refresh().then(() => (wanted ? openWanted(wanted) : first())).catch(fail);
 
+const unread = () => api('/api/unread').then((r) => setUnread(r.unread)).catch(() => {});
 const idle = () => !document.hidden && !document.querySelector('dialog[open], main.locked');
 /** A2A ended or its key changed: the app opens the page again. Anything else waits for the next try. */
 const lost = (e) => { if (e instanceof Gone || e instanceof Locked) fail(e); };
@@ -79,5 +87,5 @@ setInterval(() => { if (idle()) refreshPage?.().catch(lost); }, 5_000);
 setInterval(() => {
   if (!idle()) return;
   status().then(refreshList).catch(lost);
-  api('/api/unread').then((r) => setUnread(r.unread)).catch(() => {});
+  void unread();
 }, 10_000);

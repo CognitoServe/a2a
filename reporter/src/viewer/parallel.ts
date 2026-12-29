@@ -21,7 +21,7 @@ function together(lanes): Stretch[] {
 }
 
 export async function parallelView(change: Partial<typeof chosen> = {}) {
-  Object.assign(chosen, change); mark(null); const here = view('parallel');
+  Object.assign(chosen, change); mark(null); const here = view('parallel', () => parallelView());
   const day = chosen.day || todayKey(); const q = new URLSearchParams({ from: day, to: day });
   if (chosen.provider) q.set('provider', chosen.provider); if (chosen.project) q.set('project', chosen.project.slice(1));
   await current(here, async () => { const [a, p] = await Promise.all([api('/api/activity?' + q), api('/api/projects?days=7')]); return { lanes: a.lanes, total: a.total, projects: a.choices.projects, overlaps: p.projects.filter((x) => x.overlaps).map((x) => ({ project: x.project, overlaps: x.overlaps })) }; }, (a) => {

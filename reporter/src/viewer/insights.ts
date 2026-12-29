@@ -60,7 +60,7 @@ function weekLines(weeks, valueOf: (e) => number | null, label: string, format: 
 }
 
 export async function compareView(chosen: string[] = []) {
-  mark(null); const here = view('usage');
+  mark(null); const here = view('usage', () => compareView(chosen));
   const [c, list] = await Promise.all([api('/api/compare?days=' + days), api('/api/conversations?limit=60')]);
   if (!here()) return;
   const { box, panel } = page('Compare', period(() => compareView(chosen))); box.append(tabs('compare'));
@@ -118,7 +118,7 @@ const budgetLabel = (b) => [b.provider ? NAME[b.provider] : 'All agents', b.proj
 export const budgetText = (b) => (b.state === 'over' ? 'Reached: ' : 'Near: ') + budgetLabel(b) + ', ' + amount(b, b.used) + ' of ' + amount(b, b.limit) + '.';
 
 export async function budgetsView() {
-  mark(null); const here = view('usage');
+  mark(null); const here = view('usage', budgetsView);
   const [{ budgets }, { projects }] = await Promise.all([api('/api/budgets'), api('/api/projects?days=90')]);
   if (!here()) return;
   const { box, panel } = page('Budgets'); box.append(tabs('budgets'));
@@ -148,7 +148,7 @@ export async function budgetsView() {
 
 // ---------- failures
 export async function patternsView() {
-  mark(null); const here = view('usage');
+  mark(null); const here = view('usage', patternsView);
   const r = await api('/api/patterns?days=' + days);
   if (!here()) return;
   const { box, panel } = page('Recurring failures', period(patternsView)); box.append(tabs('patterns'));

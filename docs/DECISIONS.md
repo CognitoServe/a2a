@@ -864,6 +864,8 @@ Proposed technology choices are never recorded as Accepted.
 - **Long sessions:** a session kept its first 5,000 events and dropped the rest, so its live state stood still. The limit is 20,000 now. A full list keeps its older events, a mark and the newest event. Where the old
   limit left a hole, the first new event marks it, and no report counts the hole as work or waiting.
 - **The page keeps its address and key while the history is opened again** (as when token usage is switched). It gets new ones when A2A starts, when the history is turned on, when it is locked, and with age, as before.
+- **Refresh button** (asked for by the owner on 2026-12-29): each page tells `view()` how to show itself again, which the compiler demands, so filters, tab, project or conversation stay. It reads the local history once more; it
+  asks no agent. Text typed on the page is given up only after a question.
 - **Limits:** without the history there is no dashboard, because it is made from it; the history stays the person's choice. `a2a personal open` still opens the page in a browser, where the app's switches are missing.
 - **Status:** Implemented (EXP-4.79) and approved by the owner on 2026-12-29.
 

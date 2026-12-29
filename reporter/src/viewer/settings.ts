@@ -7,7 +7,7 @@ import { act, ask, inApp } from './native.js';
 import { notificationsView } from './notifications.js';
 
 export async function settingsView() {
-  mark(null); const here = view('settings');
+  mark(null); const here = view('settings', settingsView);
   const [s, app] = await Promise.all([api('/api/status'), inApp ? ask('state').catch(() => null) : null]);
   if (!here()) return;
   const { panel } = page('Settings');

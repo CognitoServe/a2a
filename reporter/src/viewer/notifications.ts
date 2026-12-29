@@ -10,7 +10,7 @@ const KIND_SHORT: Record<string, string> = { approval: 'Approval', finished: 'Fi
 const OUTCOME = { shown: 'shown', quiet_hours: 'quiet hours', failed: 'not shown' };
 
 export async function notificationsView() {
-  mark(null); const here = view('notify');
+  mark(null); const here = view('notify', notificationsView);
   const [data, { dashboard_url: server }] = await Promise.all([api('/api/notifications'), api('/api/status')]); if (!here()) return; const s = data.settings;
   const { box, panel } = page('Notifications');
   box.append(el('p', 'muted small', 'Notifications never show conversation text: only the agent, what happened and the project label you chose.'));

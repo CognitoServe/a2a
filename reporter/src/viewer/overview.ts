@@ -85,7 +85,7 @@ function hero(t) {
 }
 
 export async function overviewView() {
-  mark(null); const here = view('overview');
+  mark(null); const here = view('overview', overviewView);
   await current(here, async () => { const [t, s] = await Promise.all([api('/api/today'), api('/api/status')]); return { ...t, retention_days: s.retention_days }; }, (t) => {
     setUnread(t.unread);
     const { box, panel } = page('Overview', el('span', 'muted pageside', new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' })), button('Daily report', () => openReport()));

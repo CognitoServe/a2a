@@ -102,7 +102,7 @@ function draw(body: HTMLElement, a, st) {
 
 /** Opens the page; `change` sets some of the filters, the others stay as they were left. */
 export async function activityView(change: Partial<Filter> = {}) {
-  Object.assign(filter, change); mark(null); const here = view('activity');
+  Object.assign(filter, change); mark(null); const here = view('activity', () => activityView());
   const { box } = page('Activity history'); const { row, body, run, again } = filtered(filter, '/api/activity', draw);
   box.append(row, body);
   await run(); if (here()) keepCurrent(again);

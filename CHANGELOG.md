@@ -7,6 +7,7 @@ What changed for a person who uses A2A. Why and how it was tested: [decisions](d
 - One dashboard in one window, opened directly by the app: Overview, Live agents, Token usage, Parallel activity, Conversations, Projects,
   Activity history, Library, Devices and connections, Settings. No server or account.
 - *Parallel activity*: when several agents worked at the same time.
+- A refresh button beside the bell shows the same page again with what is known now, with its filters and place kept.
 - Token usage can be turned on during setup and under *Devices and connections*.
 
 **Fixed**

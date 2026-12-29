@@ -2407,3 +2407,8 @@ Test build, own folders, invented data. Scripts: `docs/testing/beta-release/`.
   hands it over later. Earlier only the clients of this test had been given more time, which was the wrong side; probably also the cause of I-001.
 - **A real fault found while reading for it:** D-093 takes prompts while the history opens, but the larger size for texts still applied only once it was open. A prompt or answer over about 500 characters in those first seconds was refused.
   The test for D-093 had used short texts only; with long ones it failed, and passes after the correction in `reporter.ts`.
+
+## EXP-4.81 — Refresh button (2026-12-29)
+Invented data (`demo.mjs`), in a browser. All ten pages load again in place, without an error: title, content and scroll position the same. Kept: agent and period filters, the *Compare* tab, one project, the open conversation and its mark
+in the list, a search. A new library item appears. Typed text: asked first; *No* keeps it, *Yes* gives it up. Leaving the page meanwhile stays left. Three quick clicks load once. No overflow at 640 pixels. `installed.mjs` checks six pages in
+the installed test app.

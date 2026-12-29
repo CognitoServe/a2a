@@ -90,7 +90,7 @@ function draw(body: HTMLElement, u, st) {
 
 /** Opens the page; `change` sets some of the filters, the others stay as they were left. */
 export async function usageView(change: Partial<Filter> = {}) {
-  Object.assign(filter, change); mark(null); const here = view('usage');
+  Object.assign(filter, change); mark(null); const here = view('usage', () => usageView());
   const { box } = page('Token usage'); const { row, body, run, again } = filtered(filter, '/api/usage', draw);
   box.append(tabs('usage'), row, body);
   await run(); if (here()) keepCurrent(again);

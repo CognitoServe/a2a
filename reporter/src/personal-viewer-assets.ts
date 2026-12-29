@@ -36,7 +36,7 @@ const INDEX = `<!doctype html>
 <div class="content">
 <header>
   <div><h1 id="title">A2A</h1><p id="intro" class="muted"></p></div>
-  <div class="right"><button id="palette" type="button" class="searchbox"><span>Search<i> everything</i></span><kbd>Ctrl K</kbd></button><button id="notify" type="button" class="icon" aria-label="Notifications"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9M10.2 20a2 2 0 0 0 3.6 0"/></svg><span id="unread" hidden></span></button><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button></div>
+  <div class="right"><button id="palette" type="button" class="searchbox"><span>Search<i> everything</i></span><kbd>Ctrl K</kbd></button><button id="refresh" type="button" class="icon" aria-label="Refresh this page" title="Refresh this page"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11.5A8 8 0 0 0 5.8 7L4 9M4 4.5V9h4.5M4 12.5A8 8 0 0 0 18.2 17l1.8-2M20 19.5V15h-4.5"/></svg></button><button id="notify" type="button" class="icon" aria-label="Notifications"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 9a6 6 0 1 0-12 0c0 6-2.5 7-2.5 7h17S18 15 18 9M10.2 20a2 2 0 0 0 3.6 0"/></svg><span id="unread" hidden></span></button><span id="rec" class="rec"></span><button id="toggle" type="button" hidden></button></div>
 </header>
 <main class="solo">
   <aside>
@@ -162,7 +162,7 @@ main.locked{display:block;overflow:auto}body:has(main.locked) :is(nav,#foot,.sea
 .opts{display:grid;gap:2px}.opt{display:flex;gap:10px;align-items:center;margin:6px 0}.num{width:96px;padding:0 8px}
 .solo aside{display:none}main.solo{grid-template-columns:minmax(0,1fr)}
 .searchbox{gap:14px;padding:0 8px 0 12px;background:var(--canvas);color:var(--muted);font-weight:400}kbd{font:500 12px/18px inherit;font-family:inherit;padding:0 6px;border-radius:5px;background:var(--control);color:var(--muted)}
-button.icon{position:relative;width:36px;padding:0;border-color:transparent;background:none;color:var(--muted)}button.icon:hover,button.icon.on{background:var(--control);color:var(--ink)}button.icon svg{width:20px;height:20px}
+button.icon{position:relative;width:36px;padding:0;border-color:transparent;background:none;color:var(--muted)}button.icon:hover,button.icon.on{background:var(--control);color:var(--ink)}button.icon svg{width:20px;height:20px}#refresh[aria-busy=true] svg{animation:turn .8s linear infinite}@keyframes turn{to{transform:rotate(360deg)}}
 #unread{position:absolute;top:-1px;right:-3px;min-width:17px;padding:0 4px;border-radius:9px;background:var(--approval);color:var(--canvas);font-size:11px;line-height:17px;font-weight:700;text-align:center}
 .pageside{align-self:center;margin-right:auto}.twocol{display:grid;grid-template-columns:minmax(0,1.65fr) minmax(0,1fr);gap:20px;align-items:start;margin-top:14px}
 .rows{list-style:none;margin:0;padding:0}.task .rows{padding:0}.rows li{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line)}.rows li:first-child{border-top:0}
@@ -220,7 +220,7 @@ button.open{flex:1;flex-direction:column;align-items:stretch;justify-content:fle
 ol.replay{min-height:230px}ol.replay .now{color:var(--ink);font-weight:600}ol.replay .later{opacity:.55}
 @media (max-width:1180px){.twocol{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:900px){.row .st{width:auto}button.row{flex-wrap:wrap;gap:6px 12px}.searchbox i,.searchbox kbd{display:none}body{height:auto;min-height:100vh;flex-direction:column;overflow:visible}.side{width:auto;border-right:0;border-bottom:1px solid var(--line)}.brand{height:auto;padding:14px 20px 10px}.side nav{flex-direction:row;overflow-x:auto;padding-bottom:8px}.side nav button{flex:none}.side nav .group{margin-top:0}#foot{display:none}header{padding:12px 16px}main{grid-template-columns:minmax(0,1fr)}aside{border-right:0;border-bottom:1px solid var(--line);max-height:46vh}#detail{padding:20px 16px 32px}.right{margin-left:0}.lane{grid-template-columns:minmax(0,1fr)}.lane.hours>span{display:none}table.wide{min-width:620px}.task dl{grid-template-columns:minmax(0,1fr)}.task dd{border-top:0;padding-top:0}}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}#refresh[aria-busy=true]{opacity:.5}}
 @media (forced-colors:active){.meter,.meter span,.splitbar span,.legend span::before,.st::before,.rec::before,#arrivals .ok::before{forced-color-adjust:none}.tabs button:not(.on){border-bottom-color:Canvas}.side nav button.on,.tabs button.on{border-color:Highlight}.track i{forced-color-adjust:none}}
 `;
 

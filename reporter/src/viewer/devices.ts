@@ -36,7 +36,7 @@ function stateOf(a): [string, string, string] {
 }
 
 export async function devicesView() {
-  mark(null); const here = view('devices');
+  mark(null); const here = view('devices', devicesView);
   const [s, app, gh, hooks] = await Promise.all([api('/api/status'), inApp ? ask('state').catch(() => null) : null, api('/api/github').catch(() => null), api('/api/webhooks').catch(() => null)]);
   if (!here()) return;
   const { panel } = page('Devices and connections');

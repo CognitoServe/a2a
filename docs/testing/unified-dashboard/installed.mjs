@@ -65,6 +65,7 @@ for (const [id, [title, part]] of Object.entries(PAGES)) {
 check('no team anywhere on these pages', !(await page.run(`/\\bteam\\b|invit|workspace/i.test(document.body.innerText)`)));
 
 // ---------- features that lived in the history window before
+for (const id of ['overview', 'usage', 'convos', 'projects', 'library', 'settings']) { await go(id); const title = await page.run(`document.getElementById('title').textContent`); await page.run(`document.getElementById('refresh').click()`); check(`refresh: ${id} again, in place`, (await page.until(`!document.getElementById('refresh').hasAttribute('aria-busy')`)) && (await page.run(`document.getElementById('title').textContent === ${JSON.stringify(title)} && !${text}.includes('Loading…') && ${text}.length > 20`))); }
 await go('usage'); for (const [tab, part] of [['Compare', 'agent'], ['Budgets', 'udget'], ['Recurring failures', 'failure']]) { await press(tab); check(`Token usage: ${tab}`, await page.until(`${text}.includes(${JSON.stringify(part)}) && document.querySelector('.tabs .on').textContent === '${tab}'`)); }
 await go('projects'); await press('GitHub'); check('Projects: GitHub', await page.until(`document.querySelector('.title')?.textContent === 'GitHub'`)); await go('projects'); await page.run(`document.querySelector('.pcard').click()`); check('Projects: one project', await page.until(`${text}.includes('By agent')`));
 await page.run(`document.getElementById('notify').click()`); check('notifications and their settings', await page.until(`${text}.includes('What to notify')`));

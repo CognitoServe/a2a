@@ -118,7 +118,7 @@ async function open(ref: string, before?: number) {
   const page = await api('/api/conversations/' + ref + '?limit=30' + (before ? '&before=' + before : ''));
   const d = $('detail');
   if (!before) {
-    view('convos');
+    view('convos', () => Promise.all([open(ref), search()]));
     selected = ref; mark(); current = { ref, conversation: page.conversation, turns: [], timeline: [], ended: page.ended };
     d.replaceChildren();
     const c = page.conversation;
@@ -238,7 +238,7 @@ export const refreshList = async () => { if (!document.querySelector('main.solo'
 
 /** The list, filtered to the days from `from` to `to` (a day of the calendar) or to a project. */
 export async function showFiltered(filter: { from?: string; to?: string; project?: string; q?: string }) {
-  view('convos'); mark(null); current = null;
+  view('convos', () => search()); mark(null); current = null;
   await fillProjects();
   $('search').value = filter.q || ''; $('f-from').value = filter.from || ''; $('f-to').value = filter.to || ''; $('f-project').value = filter.project || '';
   for (const id of ['f-provider', 'f-state']) $(id).value = '';

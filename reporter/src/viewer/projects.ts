@@ -11,7 +11,7 @@ let days = 30;
 const period = (again: () => Promise<unknown>) => { const s = select(PERIODS, String(days)); s.setAttribute('aria-label', 'Period'); s.onchange = () => { days = Number(s.value); void again(); }; return s; };
 
 export async function projectsView() {
-  mark(null); const here = view('projects');
+  mark(null); const here = view('projects', projectsView);
   const [p, folders] = await Promise.all([api('/api/projects?days=' + days), api('/api/folders').catch(() => null)]);
   if (!here()) return;
   const { box, panel } = page('Projects', button('GitHub', () => githubView()), button('Report', () => openReport({ period: 'week' })), period(projectsView));
@@ -63,7 +63,7 @@ function foldersBody(state) {
 const tokens = (t) => (t === null ? 'not reported' : fmt(t.total) + (t.incomplete ? ' (some missing)' : ''));
 
 export async function projectView(name: string) {
-  mark(null); const here = view('projects');
+  mark(null); const here = view('projects', () => projectView(name));
   const p = await api('/api/project?days=' + days + '&name=' + encodeURIComponent(name)).catch(async (e) => { if (days < 90) { days = 90; return api('/api/project?days=90&name=' + encodeURIComponent(name)); } throw e; });
   if (!here()) return;
   const { box, panel } = page(name, button('Report', () => openReport({ period: 'week', project: name })), button('Conversations', () => showFiltered({ project: name })), period(() => projectView(name)));

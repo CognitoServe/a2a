@@ -37,7 +37,7 @@ export const fail = (e, onPurpose = false) => {
     const box = el('div', 'center');
     box.append(el('h2', null, 'A2A is locked'), el('p', 'muted', inApp ? 'Your history stays on this computer and keeps recording.' : 'Only the person signed in to this computer can open it. Open the A2A app from the Start menu, or its icon beside the clock.'));
     if (inApp) box.append(button('Open again', () => reconnect(), 'primary'));
-    const main = document.querySelector('main') as HTMLElement; main.className = 'locked'; main.replaceChildren(box); refreshPage = null;
+    const main = document.querySelector('main') as HTMLElement; main.className = 'locked'; main.replaceChildren(box); refreshPage = null; showAgain = null;
     return;
   }
   $('detail').replaceChildren(el('p', 'cut', e.message));
@@ -121,13 +121,27 @@ const PAGES: Record<string, [string, string]> = {
   notify: ['Notifications', 'What A2A told you about your agents.'],
 };
 export const PAGE_IDS = Object.keys(PAGES);
-let shown = ''; let visit = 0;
+let shown = ''; let visit = 0; let showAgain: (() => Promise<unknown>) | null = null;
+/** Text fields a person has typed in; those still on the page and not empty would be lost by showing it again. */
+const typed = new Set<HTMLInputElement | HTMLTextAreaElement>();
+$('detail').addEventListener('input', (e) => { if (e.target.matches('textarea, input:is(:not([type]), [type=text], [type=password], [type=number], [type=url])')) typed.add(e.target); });
 /** Asks again for the page that is shown; none for pages that a person works in. */
 export let refreshPage: (() => Promise<void>) | null = null;
 /** Lets the shown page ask again every few seconds. */
 export const keepCurrent = (again: () => Promise<void>) => { refreshPage = again; };
-/** Shows a page: its title above, its mark in the navigation; only conversations keep the list beside them. The answer tells whether the person is still there. */
-export function view(id: string): () => boolean {
+/** The refresh button: the same page again with the same filters, at the same place, with what is known now. */
+export async function reloadPage() {
+  if (!showAgain || ([...typed].some((t) => t.isConnected && t.value) && !confirm('Refresh this page? What you typed on it is lost.'))) return;
+  const top = $('detail').scrollTop; const mine = visit + 1;
+  await showAgain();
+  if (visit <= mine) $('detail').scrollTop = top; // unless the person went to another page meanwhile
+}
+/**
+ * Shows a page: its title above, its mark in the navigation; only conversations keep the list beside them. `again` shows it as it is
+ * now, filters included. The answer tells whether the person is still there.
+ */
+export function view(id: string, again: () => Promise<unknown>): () => boolean {
+  showAgain = again; typed.clear();
   for (const b of PAGE_IDS) { const on = b === id; const e = document.getElementById('nav-' + b); if (!e) continue; e.classList.toggle('on', on); if (on) e.setAttribute('aria-current', 'page'); else e.removeAttribute('aria-current'); }
   $('title').textContent = PAGES[id][0]; $('intro').textContent = PAGES[id][1];
   document.querySelector('main')!.classList.toggle('solo', id !== 'convos');

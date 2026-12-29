@@ -55,7 +55,7 @@ export async function openItem(id: string) {
 }
 
 export async function libraryView() {
-  mark(null); const here = view('library');
+  mark(null); const here = view('library', libraryView);
   const [all, r] = await Promise.all([api('/api/library?kind=none'), api('/api/library?' + new URLSearchParams(filter))]);
   if (!here()) return;
   const file = el('input'); file.type = 'file'; file.accept = '.json,application/json'; file.hidden = true;

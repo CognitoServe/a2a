@@ -53,6 +53,8 @@ it); Notifications settings and history; export; deletion.
 - **GitHub** (from Projects, Devices and connections or Ctrl K): pull requests, issues, commits and CI of repositories you choose, read-only.
 - **Library**: what you chose to keep, with categories, tags, search, export and import.
 - **Token usage**: tokens, plus *Compare*, *Budgets* and *Recurring failures*. *Replay* is in each conversation.
+- **Refresh** (the arrows beside the bell) loads the shown page again; filters and place stay. Overview, Live agents, Token usage, Parallel activity
+  and Activity history also follow by themselves.
 - **Ctrl K** searches all of it. The bell keeps what A2A told you.
 - **Slack, Discord, webhooks** (under the bell): off until you add a destination. Sends the notifications you choose, and a report
   when you press *Send* in it. Other services can check `X-A2A-Signature`: `sha256=` and the HMAC-SHA256, with your key, of the

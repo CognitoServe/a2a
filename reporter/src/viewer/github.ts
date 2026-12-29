@@ -37,7 +37,7 @@ const TOKEN_PAGE = 'https://github.com/settings/personal-access-tokens/new';
 const STALE_MS = 15 * 60_000;
 
 export async function githubView(repo = '', kind = '') {
-  mark(null); const here = view('projects');
+  mark(null); const here = view('projects', () => githubView(repo, kind));
   let data = await api('/api/github');
   const again = () => githubView(repo, kind);
   const s = data.status;
