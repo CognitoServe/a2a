@@ -2351,3 +2351,5 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Found in the review and changed:** reporters started by tests could have shown this warning as a real notification on the developer's screen. Only the reporter program itself gives a way to show one now.
 - **Not checked:** a real notification of this kind on the screen; it uses the same function as the others.
 - **Suites:** reporter 802 of 803 (1 skipped: real registry), dashboard 108, server 445, desktop app 6. The check in the real test build was repeated with the final code.
+- **On the owner's computer (0.2.11, 2026-12-29, with approval):** installed after an encrypted, verified backup with the server's database. Installed files equal the build; no row gone; hooks, settings and keys the same;
+  *Activity* and *Token usage* equal the database; the history is open and no problem is noted; the real app's sign-in entry is still on.

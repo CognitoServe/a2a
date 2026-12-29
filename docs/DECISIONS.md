@@ -859,7 +859,7 @@ Proposed technology choices are never recorded as Accepted.
   off as a kind of its own; quiet hours hold.
 - **Rejected:** opening a newer history anyway (it could damage it); a second log file.
 - **Limits:** the hour before this version cannot be shown as unknown. A program built from another source with the real identity is not stopped. An open window shows the notice within half a minute.
-- **Status:** Implemented (EXP-4.77). Not pushed, not installed.
+- **Status:** Implemented (EXP-4.77), installed as 0.2.11.
 
 ## D-091 — Where time went, as clock time, with unknown time apart (2026-12-29)
 - **Decision:** the viewer's *Activity* page says how much time an agent worked, waited for an approval or waited for the person, what was idle, and what is
@@ -876,7 +876,7 @@ Proposed technology choices are never recorded as Accepted.
 - **Rejected:** a productivity score or "time saved" (nothing observed supports it); guessing whether the person was at the computer (needs new data collection);
   showing unknown time as zero.
 - **Limits:** an approval wait ends at the next event, so it includes the approved command's run when its start is not reported. 30 and 5 minutes are chosen, not measured.
-- **Status:** Implemented (EXP-4.76), installed as 0.2.10. Not pushed.
+- **Status:** Implemented (EXP-4.76), installed as 0.2.10.
 
 ## D-090 — One page for token usage, with estimated cost and cache savings (2026-12-28)
 - **Decision:** the viewer's *Token usage* page has one set of filters (period, agent, model, project) for everything on it: totals, one graph,
