@@ -15,7 +15,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { lostEvents, run } from '../src/a2a.js';
 import { openEventQueue } from '../src/event-queue.js';
-import { readGaps, startHealth } from '../src/health.js';
+import { historyClosed, readGaps, startHealth } from '../src/health.js';
 import { pipePathFor } from '../src/ipc.js';
 import { dpapiProtector, loadOrCreatePersonalKey, type KeyProtector } from '../src/personal-key.js';
 import { DEFAULT_SETTINGS, serializeSettings } from '../src/personal-settings.js';
@@ -215,6 +215,46 @@ describe('events while the reporter is away (D-085)', () => {
     }
     assert.equal(readGaps(directory).length, 50);
   });
+
+  it('notes since when the history could not be opened, also when the reporter ends or the computer sleeps meanwhile (D-092)', () => {
+    const directory = folder();
+    const write = (name: string, content: string) => writeAtomically(directory, name, content);
+    let now = Date.parse('2026-01-01T10:00:00Z');
+    const clock = () => now;
+    const pass = (minutes: number) => (now += minutes * 60_000);
+    const gaps = () => readGaps(directory).map((g) => [g.reason, (Date.parse(g.to) - Date.parse(g.from)) / 60_000]);
+    const one = startHealth(directory, write, clock);
+    one.history(undefined);
+    assert.equal(historyClosed(directory), undefined);
+    one.history('key_missing');
+    pass(1);
+    one.beat();
+    pass(30);
+    one.history('store_unavailable'); // tried again after a sleep, still closed
+    assert.deepEqual(historyClosed(directory), { since: '2026-01-01T10:00:00.000Z', problem: 'store_unavailable' });
+    pass(1);
+    one.history(undefined);
+    assert.deepEqual([gaps(), historyClosed(directory)], [[['asleep', 30], ['history_closed', 32]], undefined]);
+    one.history('key_missing');
+    for (let i = 0; i < 5; i++) {
+      pass(1);
+      one.beat();
+    }
+    pass(20); // it ends without a word
+    const two = startHealth(directory, write, clock);
+    assert.deepEqual([gaps().slice(2), historyClosed(directory)], [[['history_closed', 5], ['not_running', 20]], undefined]);
+    two.history('folder_insecure');
+    pass(2);
+    two.stop();
+    assert.deepEqual([gaps().at(-1), historyClosed(directory)], [['history_closed', 2], undefined]);
+    const three = startHealth(directory, write, clock);
+    three.history('key_missing');
+    three.history(undefined);
+    three.stop();
+    assert.equal(gaps().length, 5, 'a moment is no gap');
+    writeFileSync(join(directory, 'alive.json'), '{"at":"2026-01-01T10:00:00.000Z","history_closed":{"since":7}}');
+    assert.equal(historyClosed(directory), undefined);
+  });
 });
 
 describe('connections that say nothing (PR-13)', () => {
@@ -270,8 +310,21 @@ describe('the key of personal history (PR-14, PR-24)', () => {
     const history = readFileSync(join(directory, 'history.db'));
     rmSync(join(directory, 'key.dpapi'));
 
-    const two = await start(root);
+    const shown: string[] = [];
+    const two = await start(root, { showNotification: async (xml) => shown.push(xml) > 0 });
     await until('the problem is reported', async () => (await status())['problem'] !== undefined);
+    // The person is told once, although notifications are off, and both kinds of status say it too (D-092).
+    await until('a notification is shown', () => shown.length > 0);
+    await requestPersonal('reload', { root });
+    await until('it was tried again', async () => (await status())['problem'] === 'key_missing');
+    const tell = async (...args: string[]) => {
+      const lines: string[] = [];
+      await run([...args, '--root', root], { env: { USERPROFILE: root, LOCALAPPDATA: root, APPDATA: root }, say: (line) => lines.push(line), version: () => undefined, ask: async () => false });
+      return lines.join('\n');
+    };
+    assert.equal((JSON.parse(await tell('status', '--json')) as { history_closed: { problem: string } }).history_closed.problem, 'key_missing');
+    assert.match(await tell('status'), /Personal history: on, but not recording since .*key file/);
+    assert.deepEqual([shown.length, /not being recorded/.test(shown[0] as string)], [1, true]);
     assert.equal((await status())['problem'], 'key_missing');
     const said: string[] = [];
     await run(['personal', 'status', '--root', root], { env: {}, say: (line) => said.push(line), version: () => undefined, ask: async () => false });

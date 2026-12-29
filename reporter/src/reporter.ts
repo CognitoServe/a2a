@@ -134,6 +134,8 @@ export interface ReporterOptions {
   readonly personalViewerPort?: number;
   /** The token-usage receiver's port (D-061); null for none (tests). */
   readonly personalUsagePort?: number | null;
+  /** Shows a desktop notification. Only the reporter program gives one, so that no test shows anything on the person's screen. */
+  readonly showNotification?: (xml: string) => Promise<boolean>;
 }
 
 export interface DeliveryOptions {
@@ -291,6 +293,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     // Desktop notifications (D-062): off until the person turns them on; settings re-read at each notification.
     const notifier = createNotifier({
       settings: () => readNotifySettings(root),
+      show: options.showNotification ?? (async () => false),
       linkFor: (sessionRef) => (personal.isOpen() && sessionRef !== null ? `http://127.0.0.1:${VIEWER_PORT}/#session=${sessionRef}` : personal.isOpen() ? `http://127.0.0.1:${VIEWER_PORT}/` : undefined),
       forward: (note) => personal.notify(note),
       history: {
@@ -327,6 +330,10 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       protector: options.personalKeyProtector ?? dpapiProtector,
       write: writeAtomically,
       lastEvents: () => readLastEvents(directory),
+      onOpened: (problem) => {
+        health.history(problem);
+        notifier.recording(problem === undefined);
+      },
       notifications: {
         read: () => readNotifySettings(root),
         save: (value) => {
@@ -461,7 +468,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       drainTimer = setTimeout(drain, items.length === DRAIN_SLICE && !retry ? 20 : DRAIN_POLL_MS);
       drainTimer.unref();
     };
-    const historyOpened = readPersonalSettings(root)?.enabled === true ? personal.reload() : Promise.resolve();
+    const historyOpened = readPersonalSettings(root)?.enabled === false ? Promise.resolve() : personal.reload(); // also with unreadable settings: it says so
     // The history first (Windows unlocks its key): otherwise its part of a kept event would be missing.
     void historyOpened.then(drain, drain);
     live.tick(); // replaces what an earlier run left

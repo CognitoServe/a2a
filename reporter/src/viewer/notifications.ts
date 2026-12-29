@@ -5,8 +5,8 @@ import { mark, openAt } from './conversations.js';
 import { setUnread } from './today.js';
 import { destinations } from './webhooks.js';
 
-const KIND_LABEL: Record<string, string> = { approval: 'Waiting for approval (observed)', finished: 'Finished its turn, waiting for you (observed)', failure: 'Turn failed, or 3 tool failures in a row (observed)', stalled: 'No activity for a while (inferred)', server_lost: 'Cannot reach the A2A server (inferred after 3 failed tries)', server_back: 'Server reachable again (observed)', budget: 'A budget of yours is near or reached (observed)' };
-const KIND_SHORT: Record<string, string> = { approval: 'Approval', finished: 'Finished', failure: 'Failure', stalled: 'No activity', server_lost: 'Server', server_back: 'Server', budget: 'Budget' };
+const KIND_LABEL: Record<string, string> = { approval: 'Waiting for approval (observed)', finished: 'Finished its turn, waiting for you (observed)', failure: 'Turn failed, or 3 tool failures in a row (observed)', stalled: 'No activity for a while (inferred)', server_lost: 'Cannot reach the A2A server (inferred after 3 failed tries)', server_back: 'Server reachable again (observed)', budget: 'A budget of yours is near or reached (observed)', not_recording: 'A2A cannot record your history (observed; also shown when notifications are off)' };
+const KIND_SHORT: Record<string, string> = { approval: 'Approval', finished: 'Finished', failure: 'Failure', stalled: 'No activity', server_lost: 'Server', server_back: 'Server', budget: 'Budget', not_recording: 'Recording' };
 const OUTCOME = { shown: 'shown', quiet_hours: 'quiet hours', failed: 'not shown' };
 
 export async function notificationsView() {

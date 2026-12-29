@@ -169,6 +169,7 @@ function render() {
   } else if (s.mode === 'team' && s.running && s.delivery_failures >= 3) {
     notices.push(notice('Your team’s server cannot be reached right now. ' + (s.waiting ? s.waiting + ' events wait on this computer' : 'New events wait on this computer') + ' and are sent when it answers. Personal history keeps working.', state.server_here ? 'Start the server' : undefined, startServer));
   }
+  if (s.running && s.history_closed) notices.push(notice('Your personal history has not been recorded since ' + time(s.history_closed.since) + ': A2A cannot open it. Your agents and monitoring are not affected. Details says why.'));
   // Nothing is hidden about times nobody was watching: the latest one of the last day, and events that got lost.
   const gap = (s.gaps || []).filter((g) => g.reason === 'not_running' && Date.now() - Date.parse(g.to) < 86400000).pop();
   if (s.running && gap) notices.push(notice('Not monitoring from ' + time(gap.from) + ' to ' + time(gap.to) + ': the computer was off, or A2A ended unexpectedly.' + (s.events_kept ? ' Agent activity that could be kept was added afterwards, without the text of prompts and replies.' : '')));

@@ -123,4 +123,4 @@ server certificate is not accepted by *With a team*; use a publicly trusted one,
 - First setup takes 10 to 40 seconds, mostly creating and checking protected folders.
 - Codex needs its own one-time trust step for hooks; A2A cannot do it.
 - A computer reports to one workspace at a time. To change it, disconnect and connect again.
-- `A2A_DESKTOP_ROOT` moves the data folder for tests. Without it, any copy of the app uses the real one.
+- `A2A_DESKTOP_ROOT` moves the data folder for tests. The test build and its installer refuse to run without it and the three agent folders (D-092).

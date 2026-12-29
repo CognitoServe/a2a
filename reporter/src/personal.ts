@@ -84,6 +84,8 @@ export interface PersonalOptions {
   readonly post?: Post;
   /** The usage receiver's port (D-061); `USAGE_PORT` by default, 0 for any free port, null for none. */
   readonly usagePort?: number | null;
+  /** After each try to open the history: why nothing is recorded although it should be, or `undefined` (D-092). */
+  readonly onOpened?: (problem: string | undefined) => void;
   /** The opaque session reference for a provider session ID, with the same key the hooks use. */
   readonly sessionRef?: (provider: Provider, sessionId: string) => string | undefined;
 }
@@ -225,7 +227,8 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     isOpen: () => store !== undefined,
     reload() {
       // One reload at a time; a second request waits for the first.
-      const next = (pending ?? Promise.resolve(status())).then(open, open);
+      const tell = () => options.onOpened?.(store !== undefined || readPersonalSettings(options.root)?.enabled === false ? undefined : (problem ?? 'store_unavailable'));
+      const next = (pending ?? Promise.resolve(status())).then(open, open).finally(tell);
       pending = next;
       return next;
     },

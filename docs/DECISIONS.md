@@ -848,6 +848,19 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-092 — Test builds keep off the real data, and A2A says when it cannot record (2026-12-29)
+- **Context:** a test build was started by Windows at sign-in, without the variables that give it its own folders. It ran on the real data folder with an older reporter, which could not open the
+  newer history. For about an hour nothing was recorded, and nothing said so.
+- **Test builds:** the app compares its identity with the installed app's. Any other build ends at once (exit code 3) unless `A2A_DESKTOP_ROOT`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `A2A_ANTIGRAVITY_DIR` are all
+  set and the first is not the real folder. The test installer already had this rule.
+- **When the history is on but cannot be opened:** the reporter keeps the time and one fixed reason code in its sign of life (`alive.json`), and notes the time as a gap (`history_closed`) once it opens again, stops, or
+  starts after a crash. *Activity* then shows it as not recorded. The app's window, `a2a status` and one Windows notification say it.
+- **This notification also comes when notifications are off** (the default): it is about A2A itself, not an agent, and the person would otherwise not know that something they turned on is not working. It can be turned
+  off as a kind of its own; quiet hours hold.
+- **Rejected:** opening a newer history anyway (it could damage it); a second log file.
+- **Limits:** the hour before this version cannot be shown as unknown. A program built from another source with the real identity is not stopped. An open window shows the notice within half a minute.
+- **Status:** Implemented (EXP-4.77). Not pushed, not installed.
+
 ## D-091 — Where time went, as clock time, with unknown time apart (2026-12-29)
 - **Decision:** the viewer's *Activity* page says how much time an agent worked, waited for an approval or waited for the person, what was idle, and what is
   unknown. It adds typical and slowest turns and breakdowns by agent, model, project, session and day, with the filters of *Token usage*. No new tab, no new data.

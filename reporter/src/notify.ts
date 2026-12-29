@@ -1,8 +1,8 @@
 /**
  * Desktop notifications (Block 5, D-062). Windows toasts through the built-in Windows PowerShell (no dependency),
  * driven by the Level 1 events the reporter already receives and by its own delivery state. Off until the person turns
- * them on. A notification never holds conversation text: only the agent, the kind and the repository label the person
- * chose (D-040). Everything here runs after the event was handled and never blocks or fails the hook.
+ * them on, but for one: that A2A itself cannot record (D-092). A notification never holds conversation text: only the
+ * agent, the kind and the repository label the person chose (D-040). Everything here runs after the event was handled and never blocks or fails the hook.
  */
 
 import { spawn } from 'node:child_process';
@@ -17,7 +17,7 @@ export const NOTIFY_FILE = 'notifications.json';
 export const NOTIFY_HISTORY_FILE = 'notifications-history.json';
 const HISTORY_CAP = 200;
 
-export const KINDS = ['approval', 'finished', 'failure', 'stalled', 'server_lost', 'server_back', 'budget'] as const;
+export const KINDS = ['approval', 'finished', 'failure', 'stalled', 'server_lost', 'server_back', 'budget', 'not_recording'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** Observed: an event said so. Inferred: A2A concluded it from silence or repetition. */
@@ -29,6 +29,7 @@ export const BASIS: Readonly<Record<Kind, 'observed' | 'inferred'>> = {
   server_lost: 'inferred',
   server_back: 'observed',
   budget: 'observed',
+  not_recording: 'observed',
 };
 
 export interface NotifySettings {
@@ -46,7 +47,7 @@ export interface NotifySettings {
 export const DEFAULT_SETTINGS: NotifySettings = {
   enabled: false,
   providers: { 'claude-code': true, codex: true, antigravity: true },
-  kinds: { approval: true, finished: true, failure: true, stalled: true, server_lost: true, server_back: true, budget: true },
+  kinds: { approval: true, finished: true, failure: true, stalled: true, server_lost: true, server_back: true, budget: true, not_recording: true },
   quiet: null,
   cooldown_minutes: 2,
   stall_minutes: 15,
@@ -173,6 +174,8 @@ export interface Notifier {
   event(input: { provider: Provider; sessionRef: string; type: string; project?: string | undefined }): void;
   /** The sender's state: consecutive delivery failures (0 after a success). */
   delivery(consecutiveFailures: number, configured: boolean): void;
+  /** Whether the personal history could be opened; said once, when it cannot (D-092). */
+  recording(possible: boolean): void;
   /** A budget that became near or was reached (D-079). */
   budget(alert: { readonly id: string; readonly title: string; readonly body: string }): void;
   /** Checks for sessions with no activity; called each minute. */
@@ -190,6 +193,7 @@ export function createNotifier(options: NotifierOptions): Notifier {
   const busy = new Map<string, { provider: Provider; at: number; project: string | undefined; notified: boolean }>();
   const repeatedFailures = new Map<string, number>();
   let serverLost = false;
+  let recording = true;
   let queue: Promise<unknown> = Promise.resolve();
   let pending = 0;
 
@@ -205,7 +209,7 @@ export function createNotifier(options: NotifierOptions): Notifier {
 
   const fire = (kind: Kind, provider: Provider | null, sessionRef: string | null, project: string | undefined, what: string, body: string, about = sessionRef ?? '') => {
     const s = options.settings();
-    if (!s.enabled || !s.kinds[kind] || (provider !== null && !s.providers[provider])) return;
+    if ((!s.enabled && kind !== 'not_recording') || !s.kinds[kind] || (provider !== null && !s.providers[provider])) return;
     const key = `${kind}|${about}`;
     const t = now().getTime();
     if (t - (last.get(key) ?? -Infinity) < s.cooldown_minutes * 60_000) return;
@@ -256,6 +260,10 @@ export function createNotifier(options: NotifierOptions): Notifier {
         serverLost = false;
         fire('server_back', null, null, undefined, 'A2A: server reachable again', 'Queued events are being delivered.');
       }
+    },
+    recording(possible) {
+      if (recording && !possible) fire('not_recording', null, null, undefined, 'A2A: your personal history is not being recorded', 'Your agents are not affected, but their prompts, replies and times are not kept. Open A2A to see why.');
+      recording = possible;
     },
     budget: ({ id, title, body }) => fire('budget', null, null, undefined, title, body, id),
     tick() {

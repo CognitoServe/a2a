@@ -28,6 +28,22 @@ use tauri_plugin_opener::OpenerExt;
 const NO_WINDOW: u32 = 0x0800_0000;
 const HIDDEN_ARG: &str = "--hidden";
 
+/// The installed app's identity (`tauri.conf.json`); a test build has another one (`tauri.test.conf.json`).
+const REAL_IDENTIFIER: &str = "app.a2a.desktop";
+/// Folders of its own that a test build needs, so that it never reaches the person's history or agent settings.
+const OWN_FOLDERS: [&str; 4] = ["A2A_DESKTOP_ROOT", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "A2A_ANTIGRAVITY_DIR"];
+
+/// Whether this build may run here: the installed app always, a test build only with all its own folders, as its installer
+/// asks too (D-092). Windows starts programs at sign-in without them.
+fn may_run(identifier: &str, variable: impl Fn(&str) -> Option<String>) -> bool {
+    if identifier == REAL_IDENTIFIER {
+        return true;
+    }
+    let real = variable("USERPROFILE").map(|home| Path::new(&home).join(".a2a").to_string_lossy().to_lowercase());
+    let root = variable("A2A_DESKTOP_ROOT").map(|r| r.replace('/', "\\").trim_end_matches('\\').to_lowercase());
+    root != real && OWN_FOLDERS.iter().all(|name| variable(name).is_some_and(|value| Path::new(&value).is_absolute()))
+}
+
 struct Runtime {
     node: PathBuf,
     cli: PathBuf,
@@ -441,6 +457,11 @@ fn quit(app: &AppHandle) {
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    if !may_run(&context.config().identifier, |name| std::env::var(name).ok()) {
+        eprintln!("This is a test build of A2A. It runs only with its own folders: {}.", OWN_FOLDERS.join(", "));
+        std::process::exit(3);
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_opener::init())
@@ -542,7 +563,7 @@ fn main() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("A2A could not start")
         .run(|_app, event| {
             // Closing the last window does not end A2A: monitoring goes on and the tray stays. Only "Exit A2A"
@@ -556,6 +577,24 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_test_build_never_runs_on_the_real_data() {
+        let own = |root: &'static str, missing: &'static str| move |name: &str| match name {
+            _ if name == missing => None,
+            "USERPROFILE" => Some(r"C:\Users\Kim".to_string()),
+            "A2A_DESKTOP_ROOT" => Some(root.to_string()),
+            _ => Some(r"D:\test\agent".to_string()),
+        };
+        assert!(may_run("app.a2a.desktop", |_| None), "the installed app needs no variables");
+        assert!(may_run("app.a2a.desktop.test", own(r"D:\test\a2a", "")));
+        for name in OWN_FOLDERS {
+            assert!(!may_run("app.a2a.desktop.test", own(r"D:\test\a2a", name)), "without {name}");
+        }
+        for real in [r"C:\Users\Kim\.a2a", "c:/users/kim/.A2A/", "relative", ""] {
+            assert!(!may_run("app.a2a.desktop.test", own(real, "")), "{real}");
+        }
+    }
 
     #[test]
     fn a_reporter_that_keeps_ending_is_started_ever_more_rarely() {

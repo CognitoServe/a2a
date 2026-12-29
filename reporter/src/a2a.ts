@@ -48,7 +48,7 @@ import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME, protectionFor } from './key-st
 import { changeLabel, LABELS_FILE_NAME, readLabels, serializeLabels } from './labels.js';
 import { loadOrCreateReporterId, openReporterDirectory, readLastEvents, REPORTER_ID_FILE_NAME, writeAtomically } from './reporter.js';
 import { requestPersonal, requestStatus, requestStop } from './reporter-client.js';
-import { readGaps, type Gap } from './health.js';
+import { historyClosed, readGaps, type Gap } from './health.js';
 import { STOPPED_FILE_NAME } from './spool.js';
 import {
   DEFAULT_SETTINGS,
@@ -439,6 +439,7 @@ async function statusJson(io: Io, root: string): Promise<number> {
       events_lost: lost.count,
       events_kept: lost.kept,
       gaps: recentGaps(root, Date.now()),
+      history_closed: answer.ok ? (historyClosed(directory) ?? null) : null,
     }),
   );
   return 0;
@@ -451,6 +452,8 @@ async function status(io: Io, root: string, project: string | undefined): Promis
   if (local) io.say('Server: none. Local-only use: on. Nothing is kept for or sent to a server; personal history and notifications work on this computer.');
   else io.say(`Server: ${describeEnrollment(root)}`);
   if (answer.ok && !local) sayDelivery(io, root);
+  const closed = answer.ok ? historyClosed(join(root, REPORTER_DIRECTORY_NAME)) : undefined;
+  if (closed !== undefined) io.say(`Personal history: on, but not recording since ${new Date(closed.since).toLocaleString()}: ${PROBLEM[closed.problem] ?? 'it could not be opened'}.`);
   const file = autostartFile(io.env);
   io.say(`Start at sign-in: ${file !== undefined && existsSync(file) ? 'on' : 'off'}`);
   for (const provider of PROVIDERS) {
@@ -558,12 +561,12 @@ export function lostEvents(root: string, now: number): { count: number; kept: nu
 }
 
 const recentGaps = (root: string, now: number) => readGaps(join(root, REPORTER_DIRECTORY_NAME)).filter((gap) => now - Date.parse(gap.to) <= LOST_WINDOW_MS);
-const GAP_REASON: Readonly<Record<Gap['reason'], string>> = { stopped: 'stopped', not_running: 'computer off, or A2A ended unexpectedly', asleep: 'computer asleep' };
+const GAP_REASON: Readonly<Record<Gap['reason'], string>> = { stopped: 'stopped', not_running: 'computer off, or A2A ended unexpectedly', asleep: 'computer asleep', history_closed: 'A2A ran, but could not open the personal history' };
 
 /** When nobody was watching: the last few gaps of 7 days. */
 function sayGaps(io: Io, root: string, now: number): void {
   const gaps = recentGaps(root, now);
-  io.say(`Times without monitoring in the last 7 days: ${gaps.length === 0 ? 'none recorded' : gaps.length}`);
+  io.say(`Times without monitoring or personal history in the last 7 days: ${gaps.length === 0 ? 'none recorded' : gaps.length}`);
   for (const gap of gaps.slice(-5)) io.say(`  ${new Date(gap.from).toLocaleString()} to ${new Date(gap.to).toLocaleString()}: ${GAP_REASON[gap.reason]}`);
 }
 
@@ -710,7 +713,7 @@ const PROBLEM: Readonly<Record<string, string>> = {
   folder_insecure: 'the personal folder is accessible to others; nothing was opened',
   key_missing: 'the history is there but its key file (personal\\key.dpapi) is gone, so nothing was opened or changed. Restore the key file from a backup; or, to start again without the old history: a2a.js personal delete --all',
   key_unavailable: 'the encryption key could not be created or unlocked (Windows DPAPI)',
-  store_unavailable: 'the history file could not be opened (another key, or damaged)',
+  store_unavailable: 'the history file could not be opened (made by a newer A2A, another key, or damaged)',
   viewer_unavailable: 'the local viewer could not start',
 };
 

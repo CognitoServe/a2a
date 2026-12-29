@@ -13,6 +13,7 @@
 
 import { isAbsolute } from 'node:path';
 
+import { showToast } from './notify.js';
 import { startReporter, type DeliveryOptions, type TeamDeliveryOptions } from './reporter.js';
 import { DEFAULT_SERVER_URL, isValidToken, parseServerUrl } from './sender.js';
 
@@ -42,7 +43,7 @@ if (args.length === 2 && args[0] === '--root' && args[1] !== undefined && isAbso
 }
 
 let stop = (): void => undefined;
-const started = await startReporter({ discoverAgents: true, onStopRequest: () => stop(), ...(root === undefined ? {} : { root }), ...(delivery === undefined ? {} : { delivery }) });
+const started = await startReporter({ discoverAgents: true, showNotification: showToast, onStopRequest: () => stop(), ...(root === undefined ? {} : { root }), ...(delivery === undefined ? {} : { delivery }) });
 if (!started.ok) {
   const { code, cause } = started.error;
   process.stderr.write(`a2a-reporter: start-up failed (${code}${cause === undefined ? '' : `: ${cause}`})\n`);

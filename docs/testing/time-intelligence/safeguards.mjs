@@ -1,0 +1,22 @@
+// The two safeguards of D-092 in a real test build (desktop/scripts/build-test.mjs): it refuses to run without its own
+// folders, and with them it says that a history made by a newer A2A cannot be opened. Invented data only; no notification
+// is shown on the screen.   node safeguards.mjs <empty folder>
+import { spawn, spawnSync } from 'node:child_process'; import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'; import { DatabaseSync } from 'node:sqlite'; import { join, resolve } from 'node:path'; import { fileURLToPath } from 'node:url';
+const base = resolve(process.argv[2]); const release = fileURLToPath(new URL('../../../desktop/src-tauri/target-test/release/', import.meta.url)); const app = join(release, 'A2ATest.exe'); const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const own = { A2A_DESKTOP_ROOT: join(base, 'a2a'), CLAUDE_CONFIG_DIR: join(base, 'claude'), CODEX_HOME: join(base, 'codex'), A2A_ANTIGRAVITY_DIR: join(base, 'antigravity') }; const plain = { ...process.env }; for (const k of Object.keys(own)) delete plain[k];
+const refused = (name, env) => { const t = Date.now(); const r = spawnSync(app, ['--hidden'], { env, timeout: 15000, windowsHide: true }); console.log(`${name}: ${r.status === 3 ? 'refused' : `NOT REFUSED (${r.status}, ${r.signal})`}, ${Date.now() - t} ms`); if (r.status !== 3) process.exitCode = 1; };
+refused('as at sign-in, without folders', plain); refused('with three of the four', { ...plain, ...own, CODEX_HOME: '' }); refused('pointed at the real folder', { ...plain, ...own, A2A_DESKTOP_ROOT: join(process.env.USERPROFILE, '.a2a') });
+for (const d of Object.values(own)) mkdirSync(d, { recursive: true }); const env = { ...plain, ...own, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: '--remote-debugging-port=9345' };
+const cli = (...args) => { const r = spawnSync(join(release, 'runtime/node/node.exe'), [join(release, 'runtime/reporter/dist/src/a2a.js'), ...args, '--root', own.A2A_DESKTOP_ROOT], { env, encoding: 'utf8', windowsHide: true, timeout: 60000 }); return (r.stdout + r.stderr).trim(); };
+cli('local-only', 'on', '--yes'); writeFileSync(join(own.A2A_DESKTOP_ROOT, 'notifications.json'), JSON.stringify({ enabled: false, kinds: { not_recording: false } })); cli('start'); cli('personal', 'on', '--yes'); cli('stop');
+const db = new DatabaseSync(join(own.A2A_DESKTOP_ROOT, 'personal/history.db')); db.prepare("UPDATE meta SET v = CAST('99' AS BLOB) WHERE k = 'schema'").run(); db.close();
+const run = spawn(app, [], { env, stdio: 'ignore' }); let page; for (let i = 0; i < 60 && !page; i++) { await sleep(500); page = await fetch('http://127.0.0.1:9345/json').then((r) => r.json()).then((l) => l.find((x) => x.type === 'page')).catch(() => undefined); }
+const ws = new WebSocket(page.webSocketDebuggerUrl); await new Promise((ok) => (ws.onopen = ok)); let n = 0; const w = new Map(); ws.onmessage = (m) => { const d = JSON.parse(m.data); w.get(d.id)?.(d.result); }; const send = (method, params = {}) => new Promise((ok) => { w.set(++n, ok); ws.send(JSON.stringify({ id: n, method, params })); });
+const text = async () => (await send('Runtime.evaluate', { expression: 'document.body.innerText', returnByValue: true })).result.value; let seen = '';
+// A person who finished the set-up sees the main page.
+await sleep(3000); await send('Runtime.evaluate', { expression: "localStorage.setItem('a2a-setup', JSON.stringify({ done: true })); location.reload()" }); await sleep(3000);
+for (let i = 0; i < 100 && !/not been recorded/.test(seen); i++) { await sleep(1000); seen = await text(); }
+console.log('the window:', seen.split('\n').find((l) => /not been recorded/.test(l)) ?? `NOTHING: ${seen.slice(0, 300)}`); writeFileSync(join(base, 'window.png'), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).data, 'base64'));
+console.log(cli('status').split('\n').filter((l) => /Personal history|Reporter:/.test(l)).join('\n')); console.log('reason noted:', JSON.parse(readFileSync(join(own.A2A_DESKTOP_ROOT, 'reporter/alive.json'), 'utf8')).history_closed?.problem);
+// A gap is noted from one minute on.
+const since = Date.parse(JSON.parse(readFileSync(join(own.A2A_DESKTOP_ROOT, 'reporter/alive.json'), 'utf8')).history_closed.since); await sleep(Math.max(0, since + 65000 - Date.now())); cli('stop'); console.log('after the stop:', JSON.parse(readFileSync(join(own.A2A_DESKTOP_ROOT, 'reporter/gaps.json'), 'utf8')).map((g) => g.reason).join(', ')); run.kill(); await sleep(500); process.exit();

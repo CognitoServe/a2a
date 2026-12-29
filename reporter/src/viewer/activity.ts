@@ -45,7 +45,7 @@ const filter = newFilter();
 function draw(body: HTMLElement, a, st) {
   const panel = (name: string | null, ...children: (Node | string | null)[]) => { const s = el('section', 'task'); if (name) s.append(el('h2', null, name)); s.append(...children.filter((c) => c !== null)); body.append(s); };
   const kept = keptNote(filter, st.retention_days);
-  const missed = a.not_recording_ms >= 60_000 ? el('p', 'muted small', 'A2A was not recording for ' + dur(a.not_recording_ms) + ' of this period, nights and other quiet hours included: it was not running, the computer slept, or recording was paused. What happened then is unknown, not idle.') : null;
+  const missed = a.not_recording_ms >= 60_000 ? el('p', 'muted small', 'A2A was not recording for ' + dur(a.not_recording_ms) + ' of this period, nights and other quiet hours included: it was not running, the computer slept, your history could not be opened, or recording was paused. What happened then is unknown, not idle.') : null;
   if (!a.session_count) { panel(null, el('p', null, 'No activity recorded for this choice.'), missed, kept); return; }
 
   const c = a.counts; const failures = c.tool_failures + c.turn_failures;
@@ -96,7 +96,7 @@ function draw(body: HTMLElement, a, st) {
   line('Calculated', 'Working: from a prompt to the end of its turn. If a turn has no recorded end, the time after its last event counts for at most 5 minutes. Waiting for approval: from the request to the next event, so it includes the run of the approved command when the agent does not report its start.');
   line('Calculated', 'Waiting for you: from the end of a turn to your next prompt, if that came within 30 minutes. After longer waits you were probably away, and that time is idle. Idle: the rest between the first and the last activity of each day.');
   line('Calculated', 'Totals count every minute once, as work if any session worked, else as a wait for approval, else as a wait for you. The rows of a table can add up to more, because sessions overlap.');
-  line('Unavailable', 'Whether you were at the computer, and what an agent did while it sent no events. Antigravity does not report permission requests, so its waits for approval count as work. A2A keeps the last 50 times it was not running and the last 50 pauses; pauses before version 0.2.10 are not known. The model of a turn comes from its token usage, so it is “Not reported” where usage is.');
+  line('Unavailable', 'Whether you were at the computer, and what an agent did while it sent no events. Antigravity does not report permission requests, so its waits for approval count as work. A2A keeps the last 50 times it was not running or could not open your history, and the last 50 pauses; pauses before version 0.2.10 are not known. The model of a turn comes from its token usage, so it is “Not reported” where usage is.');
   body.append(about);
 }
 

@@ -2339,4 +2339,15 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   agent settings and keys the same. *Activity* equals the database for five questions (0.14 to 1.0 s), *Token usage* for six (`installed.mjs`: yes or no only). The page was asked through its own interface, not photographed.
 - **Found while updating:** the separate test build of 2026-12-28 was still set to start at sign-in, while the real app's own entry was switched off. Started that way, without `A2A_DESKTOP_ROOT`, it used the real data
   folder with an older reporter. That one refused the newer history (schema 8), as it should, but recorded nothing for about an hour that morning; the page cannot show that hour as unknown. Nothing was damaged.
-  The test program is deleted; with the owner's approval its sign-in entry is gone too and the real app's is switched on (read back, not yet seen at a sign-in). Open: a test build that refuses to run without its own folder, and noting the times when the history could not be opened.
+  The test program is deleted; with the owner's approval its sign-in entry is gone too and the real app's is switched on (read back, not yet seen at a sign-in). Both weaknesses behind it: EXP-4.77.
+
+## EXP-4.77 — Two safeguards against silent gaps (2026-12-29)
+- **Question:** does a test build now stay away from the real data (D-092), and does A2A say so when it runs but cannot open the history?
+- **In a real test build** (`docs/testing/time-intelligence/safeguards.mjs`): started as Windows does at sign-in, with three of the four folders, and pointed at the real folder: refused each time, within 0.1 s once Windows had checked
+  the new program. The real settings, hooks and keys were the same afterwards.
+- **With its own folders and a history marked as made by a newer version:** the window, `a2a status` with the reason, the note in the sign of life, and the gap after the stop were all there. Picture: `history-closed.png`.
+- **Unit and reporter tests:** the gap over a sleep, a crash, a stop and a second try; one notification for repeated tries, also with notifications off; none when that kind is off, none on the screen in quiet hours; a missing key
+  file with a running reporter.
+- **Found in the review and changed:** reporters started by tests could have shown this warning as a real notification on the developer's screen. Only the reporter program itself gives a way to show one now.
+- **Not checked:** a real notification of this kind on the screen; it uses the same function as the others.
+- **Suites:** reporter 802 of 803 (1 skipped: real registry), dashboard 108, server 445, desktop app 6. The check in the real test build was repeated with the final code.

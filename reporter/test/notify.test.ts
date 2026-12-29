@@ -37,6 +37,29 @@ describe('notifications', () => {
     assert.equal(parseNotifySettings('x'), undefined);
   });
 
+  it('say that A2A cannot record even when notifications are off, once, unless that kind is off or the hours are quiet (D-092)', async () => {
+    const off = harness({ enabled: false });
+    off.notifier.recording(true);
+    off.notifier.event({ provider: 'codex', sessionRef: REF, type: 'permission_request' });
+    off.notifier.recording(false);
+    off.notifier.recording(false);
+    await off.flush();
+    assert.equal(off.shown.length, 1);
+    assert.match(off.shown[0] as string, /your personal history is not being recorded/);
+    off.advance(10 * 60_000);
+    off.notifier.recording(true);
+    off.notifier.recording(false);
+    await off.flush();
+    assert.equal(off.shown.length, 2, 'again after it had worked in between');
+    const unwanted = harness({ enabled: true, kinds: { ...DEFAULT_SETTINGS.kinds, not_recording: false } });
+    unwanted.notifier.recording(false);
+    const quiet = harness({ enabled: false, quiet: { from: '09:00', to: '11:00' } });
+    quiet.notifier.recording(false);
+    await quiet.flush();
+    assert.deepEqual([unwanted.shown.length, quiet.shown.length, quiet.history().map((e) => e.outcome)], [0, 0, ['quiet_hours']]);
+    assert.equal(parseNotifySettings({ kinds: { finished: false } })?.kinds.not_recording, true, 'settings saved before this kind existed');
+  });
+
   it('quiet hours cross midnight', () => {
     const q = { from: '22:00', to: '07:00' };
     assert.equal(inQuietHours(q, new Date('2026-12-24T23:30:00')), true);
