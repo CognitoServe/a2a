@@ -255,7 +255,14 @@ describe('Antigravity usage, from the hooks and the export to the history', () =
     assert.ok(!lines.join('\n').includes(token), 'the secret is never printed');
     let at = await port();
     const send = async (logs: unknown[], resource = APP) => {
-      const answer = await fetch(`http://127.0.0.1:${at}/${token}/v1/logs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body(logs, resource)) });
+      const post = () => fetch(`http://127.0.0.1:${at}/${token}/v1/logs`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body(logs, resource)) });
+      // Turning usage on opens the history a second time, seconds later on a slow computer. The first receiver works until then (D-093)
+      // and the next one has another port, but only here: `personalUsagePort: 0`. A2A itself always uses the same one.
+      const answer = await post().catch(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        at = await port();
+        return post();
+      });
       assert.equal(answer.status, 200);
       await new Promise((resolve) => setTimeout(resolve, 100));
     };

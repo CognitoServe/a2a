@@ -2400,3 +2400,6 @@ Test build, own folders, invented data. Scripts: `docs/testing/beta-release/`.
 - **Again on this build:** `installed.mjs`, `journey.mjs` (15 s) and `upgrade.mjs`: all passed.
 - **Not tried:** the release workflow, a second computer, a real restart, the tray menu by hand, Windows' warning for a downloaded file.
 - **GitHub's first run** stopped at the secret scan: an invented key in a test of `main.rs` (`0123456789abcdef`, four times). Looked at and entered in `.gitleaksignore`; the whole history is clean otherwise.
+- **The same run, two reporter tests of 811 failed** on GitHub's slower computer; both passed here. (1) The Antigravity usage test sent to a receiver that had just moved to another port. Since D-093 the first receiver works until the
+  history is opened a second time, seconds later when Windows is slow; only tests use a changing port. Reproduced by slowing the key down: 2 of 2 fail as it was, 2 of 2 pass with the corrected test. (2) One event after a start was not answered
+  within 1 s; not reproduced, seen as slowness, and that test waits longer now. The program itself did not change.

@@ -931,7 +931,8 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
       assert.deepEqual(outcome.idle.frames, [], 'closed by the reporter at ready, not by the 60 s request timeout');
       assert.ok(outcome.idle.after < outcome.ready + 2_000, `closed after ${outcome.idle.after} ms, ready after ${outcome.ready} ms`);
       assert.deepEqual(rejected(outcome.started.reporter.counters()), {}, 'start-up connections are not counted');
-      assert.deepEqual(await sendEvent(event(), { root }), { ok: true, duplicate: false });
+      // Not the usual 1 s: a busy computer missed it once (EXP-4.80), and how fast it answers is not the question here.
+      assert.deepEqual(await sendEvent(event(), { root, timeoutMs: 15_000 }), { ok: true, duplicate: false });
     });
 
     it('when the pipe name is already taken by another process', async () => {
