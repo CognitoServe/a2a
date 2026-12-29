@@ -865,7 +865,7 @@ Proposed technology choices are never recorded as Accepted.
   limit left a hole, the first new event marks it, and no report counts the hole as work or waiting.
 - **The page keeps its address and key while the history is opened again** (as when token usage is switched). It gets new ones when A2A starts, when the history is turned on, when it is locked, and with age, as before.
 - **Limits:** without the history there is no dashboard, because it is made from it; the history stays the person's choice. `a2a personal open` still opens the page in a browser, where the app's switches are missing.
-- **Status:** Implemented (EXP-4.79); the interface awaits the owner's approval.
+- **Status:** Implemented (EXP-4.79) and approved by the owner on 2026-12-29.
 
 ## D-093 — Nothing is lost while the history opens (2026-12-29)
 - **Context:** walking through the first-time setup in the real app, the first conversation was missing from the history although the app said "Reporting". The history was closed first and then checked

@@ -1,38 +1,45 @@
 # A2A
 
-**See what your AI coding agents are doing, without getting in their way.**
+**See what all your AI coding agents are doing, in one private dashboard on your own computer.**
 
-A2A watches Claude Code, Codex and Google Antigravity on your Windows computer. It shows which session is working, which one
-needs your approval and which one has finished. If you want, it also keeps a private, encrypted history of your conversations.
-Teams can run their own server to see who is working on what, as far as each person shares it.
+> **Beta, version 0.2.12, Windows 11.** The installer is **not code-signed**, so Windows will warn you about it. Security was tested by the
+> developer, not by an independent auditor. A2A is not related to the Agent2Agent (A2A) protocol, and not affiliated with Anthropic, OpenAI or Google.
 
-A2A only watches. It cannot start, stop, instruct or approve anything for an agent.
+![Overview: one session needs approval, one failed, three are working](docs/testing/unified-dashboard/screenshots/01-overview.png)
+*All pictures show invented data.*
 
-> **Status: preview, version 0.2.11.** Windows only. There is no ready-made download yet: you build it yourself, and the
-> result is not code-signed. Security was tested by the developer, not by an independent auditor.
->
-> A2A is not related to the Agent2Agent (A2A) protocol, and not affiliated with Anthropic, OpenAI or Google.
+## Why
 
-![Today page: sessions that need you, sessions at work and numbers since midnight](docs/testing/workspace-expansion/screenshots/viewer-today.png)
-*Personal history, with made-up data.*
+If you run Claude Code, Codex and Google Antigravity side by side, you know these:
+- An agent has been waiting for your approval for twenty minutes, in a window you were not looking at.
+- You know you solved this last week, but not in which agent, or in which session.
+- You cannot say how many tokens a day or a project took.
+
+A2A answers them in one place. **It only watches:** it cannot start, stop, instruct or approve anything for an agent.
 
 ## What you get
 
-**On your own computer, no account or server needed**
-- **Today:** what needs you, what is working, what has finished
-- **Conversations:** your prompts and the agents' final answers, with search, bookmarks, replay and export
-- **Projects and reports** across all three agents, and a library for what you want to keep
-- **Token usage:** what Claude Code, Codex and Antigravity report, by time, model, project and session, with an estimate at API list prices and budgets (off until you turn it on)
-- **Notifications** in Windows, and in Slack, Discord or a webhook if you add one
-- **GitHub:** pull requests, issues and checks of repositories you choose, read-only
+- **One monitor for all agents:** who is working, who needs you, who has finished or failed, with Windows notifications if you want them
+- **Conversation history:** your prompts and the agents' final answers, with search, bookmarks, replay and export
+- **Token usage:** by time, agent, model, project and session, with an estimate at API list prices, and budgets
+- **Projects:** the work of all agents on one project, with branches, a timeline and reports; GitHub pull requests and checks if you connect it, read-only
+- **Parallel activity:** when several agents worked at the same time
+- **Local first:** no account, no cloud, no server. History and token usage are off until you tick them.
 
-**With a team server, optional**
-- **Live overview** of sessions on all your computers
-- **Workspaces** with invitations and roles; each person chooses what to share
-- **Handoffs, notes and standup** for work that passes from one person to another
+| Live agents | Token usage |
+|---|---|
+| ![Live agents, grouped by what they need](docs/testing/unified-dashboard/screenshots/02-live.png) | ![Tokens per day by agent](docs/testing/unified-dashboard/screenshots/03-usage.png) |
+| **Parallel activity** | **Conversations** |
+| ![One line per session over a day](docs/testing/unified-dashboard/screenshots/04-parallel.png) | ![A conversation with its prompt and state](docs/testing/unified-dashboard/screenshots/05-convos.png) |
 
-![Team server overview: one session needs approval, one failed, three are working](docs/testing/design-block-1/after-overview.png)
-*Team server, with made-up data.*
+## Install
+
+1. Get the installer from [Releases](https://github.com/CognitoServe/a2a/releases). If none is listed yet, [build it yourself](docs/DEVELOPMENT.md).
+2. Check it and run it as the [installation guide](docs/INSTALLATION.md) describes. It needs no administrator rights and no other software.
+3. Tick the agents to connect, and whether to keep a history and token usage.
+4. Start a **new** agent session. Sessions that were already open may not report.
+
+Removing A2A takes its entries out of your agents' settings again.
 
 ## Supported agents
 
@@ -43,103 +50,62 @@ A2A only watches. It cannot start, stop, instruct or approve anything for an age
 | Final answers | Yes | Yes | No |
 | Shows when approval is needed | Yes | Yes | No |
 | Shows a failed turn | Yes | No | Not verified |
-| Token usage | Yes | Yes | Yes (Windows, 2.39.0 or newer) |
+| Token usage | Yes | Yes | Yes (2.39.0 or newer) |
 
 "No" means the agent does not tell A2A. Codex asks you once to trust the hooks: enter `/hooks` in Codex.
 
 ## Your data
 
-| What | Where it is |
-|---|---|
-| Prompts, final answers, conversation titles, library | Only on your computer, encrypted, and only if you turn history on |
-| Times, tool categories, project and model names in your history | Only on your computer, not encrypted, in a folder limited to your Windows account |
-| Activity such as "started a tool" or "finished", agent versions, and names you give to sessions, folders and computers | On your team server, if you connect to one |
-| Commands, tool output, file contents, agents' transcripts | Not collected |
+- Prompts, answers, titles and your library are **encrypted on your computer**. Times, token counts, and project and model names are not
+  encrypted, in a folder limited to your Windows account.
+- A2A sends nothing to its developer. Data leaves your computer only through services you add: Slack, Discord, a webhook, GitHub or a team server.
+- Commands, their output, file contents and the agents' transcript files are never recorded.
+- **Any program running under your Windows account can read your history.** Encryption cannot prevent that.
 
-- Your conversations are never sent to the team server. A handoff or note contains what you write in it.
-- There is no A2A cloud, and A2A sends nothing to its developer.
-- Slack, Discord and webhooks get only the notifications you choose and the reports you send.
-- Any program running under your Windows account can read your history. Encryption cannot prevent that.
+Everything in detail: [PRIVACY.md](PRIVACY.md).
 
-More: [personal history guide](docs/PERSONAL_GUIDE.md).
+## Personal and team
 
-## Install
+**The beta is for one person.** The app works on your computer alone and offers no team features.
 
-You need Windows 11 (x64), [Node.js 24](https://nodejs.org), Rust with the MSVC toolchain, and the Visual Studio C++ build
-tools. Windows 10 should work but is untested.
+This repository also contains a team server from earlier work: a separate dashboard where people see each other's agent status, as far as
+each one shares it. It needs Docker and an account, and never receives prompts, answers or token usage. It is not part of the beta and is
+not being developed at the moment ([deployment guide](docs/DEPLOYMENT.md)).
 
-```powershell
-git clone https://github.com/CognitoServe/a2a.git
-cd a2a
-npm --prefix reporter ci
-npm --prefix reporter run build
-npm --prefix desktop ci
-npm --prefix desktop run build
-```
+## Known limits
 
-1. Run the installer from `desktop\src-tauri\target\release\bundle\nsis`. It needs no administrator rights.
-2. Choose *Just this computer*, or *With a team* if you have a server.
-3. Choose the agents to connect, and whether to keep a private history.
-4. Start a **new** agent session. Sessions that were already open may not report.
+- Windows 11 x64 only. Windows 10 should work but is untested.
+- No automatic updates. The installer is unsigned, and Windows can block it.
+- The Codex desktop app and editor extensions are not verified.
+- Slack, Discord and private GitHub repositories are built, but not tested with real accounts.
+- Search finds whole words only.
 
-**Something missing?** A2A's window shows whether each agent is connected and when it last reported.
-
-**Remove it** under *Settings > Apps* in Windows. That takes A2A's hooks out of your agents' settings. Your history stays
-unless you tick *Also delete my A2A data*.
-
-## Team server
-
-The server runs in Docker with its own PostgreSQL database. With a certificate in `deploy/tls`, start it from this folder:
-
-```powershell
-docker compose up -d --build --wait
-```
-
-If the server runs on your own computer, *Start monitoring* starts Docker and the server and opens the dashboard.
-
-By default only the same computer can reach it. Certificate, first account, backups and updates:
-[deployment guide](docs/DEPLOYMENT.md). For a server on the internet: [hosting guide](docs/HOSTING.md), not yet tried on a real host.
+The full list: [known limitations](docs/testing/beta-release/KNOWN_LIMITATIONS.md).
 
 ## How it works
 
 ```
-Claude Code ─┐                                 ┌─▶ encrypted history, on your computer
-Codex ───────┼─ hooks ─▶ reporter (background) ┤
-Antigravity ─┘                                 └─▶ your team server, if you have one ─▶ dashboard
+Claude Code ─┐
+Codex ───────┼─ hooks ─▶ reporter (background) ─▶ history on your computer ─▶ dashboard
+Antigravity ─┘
 ```
 
-Each agent calls a small hook when something happens. The hook hands the event to the reporter and ends, after two seconds at
-most, whether or not A2A is working. If the reporter is not running after a crash, events wait on disk. If you stopped A2A
-yourself, nothing is recorded. Times without monitoring are shown, never filled in.
+Each agent calls a small hook when something happens. The hook hands the event over and ends, after two seconds at most, whether or not
+A2A is working. Times without monitoring are shown, never filled in.
 
 | Folder | Contents |
 |---|---|
-| `reporter/` | Hooks, background reporter, personal history, command line |
+| `reporter/` | Hooks, background reporter, history, dashboard |
 | `desktop/` | Windows app and installer (Tauri) |
-| `server/` | Team server (Fastify, PostgreSQL) |
-| `dashboard/` | Team dashboard (React) |
-| `deploy/` | Backup, certificate and database scripts |
+| `server/`, `dashboard/`, `deploy/` | Team server, its dashboard, its scripts |
 | `docs/` | Guides, decisions and test evidence |
 
-## Known limits
+## Take part
 
-- Windows only for the app; the server is tested with Docker Desktop only.
-- The Codex desktop app and its editor extensions are not verified.
-- Sign-in with Google and GitHub, mail, Slack, Discord and private GitHub repositories are built, but not yet tested with real accounts.
-- Search finds whole words only.
-- There are no automatic updates.
-
-## Development
-
-[Development guide](docs/DEVELOPMENT.md) · [Architecture](docs/ARCHITECTURE.md) · [Packaging](docs/PACKAGING.md) ·
-[Decisions](docs/DECISIONS.md) · [Progress](docs/PROGRESS.md)
-
-Run `npm test` in `reporter`, `server` and `dashboard`. The server tests need PostgreSQL 18 programs on `PATH`.
-
-## Security problems
-
-Please do not open a public issue for a security problem. A private way to report one is not set up yet.
+Tell us how it went: [open an issue](https://github.com/CognitoServe/a2a/issues/new/choose). Issues are public, so leave out private text.
+Code: [CONTRIBUTING.md](CONTRIBUTING.md) and the [development guide](docs/DEVELOPMENT.md). Help: [SUPPORT.md](SUPPORT.md).
+Security problems: [SECURITY.md](SECURITY.md), not a public issue. What changed: [CHANGELOG.md](CHANGELOG.md).
 
 ## Licence
 
-[Apache License 2.0](LICENSE). The programs A2A is built with keep their own licences.
+[Apache License 2.0](LICENSE). The programs A2A is built with keep their own licences; the installer brings the list.

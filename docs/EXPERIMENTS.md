@@ -2388,3 +2388,14 @@ Invented data in folders of their own, except the last part. Scripts and picture
   yes or no and times, never content.
 - **Not checked:** the tray menu by hand; token usage arriving in the test build, because the owner's A2A holds the port; the owner's app without its server, which it still reports to.
 - **Known, not changed:** when an agent goes on by itself after its final message (a command in the background ended), the live view says *Your turn* until its next prompt.
+
+## EXP-4.80 — Beta preparation: the instructions tried out (2026-12-29)
+Test build, own folders, invented data. Scripts: `docs/testing/beta-release/`.
+- **Updating by clicking through** (`upgrade-by-hand.ps1`, 0.2.11 to 0.2.12, every choice left as proposed): Tauri's installer proposes *Uninstall before installing*. Reproduced: the uninstaller ran and the agent was
+  disconnected; the key stayed. All earlier upgrade tests were silent and never saw that page. Now *Update* is proposed and both choices say what they do: hooks, key and settings the same, the program newer.
+  For the same version the proposal stays *Add/Reinstall*, because the second choice there is *Uninstall*.
+- **Privacy text against the database:** *Settings* said that token usage is encrypted. The columns are plain numbers, as `PRIVACY.md` says. The text was wrong and is corrected; what is stored did not change.
+- **Other promises of the guide** (`documented.mjs`): a named folder gives its sessions a project; what is sent during a pause is not kept; deleting one conversation leaves the others; 90 days instead of 30 loses nothing.
+  A change that does not come from the dashboard's own page is refused (403), as intended.
+- **Again on this build:** `installed.mjs`, `journey.mjs` (15 s) and `upgrade.mjs`: all passed.
+- **Not tried:** the release workflow, a second computer, a real restart, the tray menu by hand, Windows' warning for a downloaded file.

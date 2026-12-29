@@ -607,7 +607,7 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 
 - V1 completion, part 2 (EXP-4.21, D-039): `a2a.js` sets a device up and removes it with one command, for Claude Code and
   Codex; enrolling on a new computer fixed; validated with real agents, a browser and a fresh Docker deployment.
-  Readiness, compatibility, limits and blockers: `docs/RELEASE.md`. V1 is **not** complete.
+  Readiness, compatibility, limits and blockers: `docs/V1_RELEASE.md`. V1 is **not** complete.
 
 - Decisions of 2026-12-21: alerts (19–21), task descriptions and "full detail" sharing move to V1.1 or later. Developer
   identity and optional repository/branch labels, all-projects installation and interactive Codex stay in V1.
@@ -766,18 +766,17 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   project, session and day, with the filters of *Token usage*. Clock time, nothing counted twice, no scores, no new data except when recording was paused. Installed as 0.2.10 the same day, after a backup; every row kept. Not pushed.
 - **Safeguards against silent gaps on 2026-12-29 (D-092, EXP-4.77):** a test build refuses to run on the real data, and A2A says and notes when it runs but cannot open the personal history. Installed as 0.2.11 the same day, after a backup, and pushed with approval.
 - **One dashboard for personal use on 2026-12-29 (D-094, EXP-4.79):** the owner's correction to Block 7. The A2A window opens directly in one dashboard with ten pages; no team server, account, browser tab or second window. Team code is hidden,
-  not removed. Installed as 0.2.12 after an encrypted backup; every row kept. Committed locally, not pushed. **Awaits the owner's approval of the interface.**
-- **Block 7, beta preparation: PAUSED at about 60% (2026-12-29)** until the owner approves the dashboard. Release candidate 0.2.12, because the code changed after 0.2.11. Not pushed.
-  - Done: baseline; server update; sealed copies of the old dumps; setup, uninstall and history fixes (D-093, EXP-4.78); licence notices, manifest, checksums (`npm run release`); draft-only release workflow (never run yet);
-    `SECURITY.md`, `PRIVACY.md`, `SUPPORT.md`, `CONTRIBUTING.md`, issue templates.
-  - Left: `README.md` (it still describes the separate history window) with new pictures, `CHANGELOG.md`, `docs/INSTALLATION.md` (`SUPPORT.md` links to it), new `docs/RELEASE.md`, `docs/releases/v0.2.12.md` (the workflow needs it), in `docs/testing/beta-release/`: RELEASE_CHECKLIST, BETA_TEST_PLAN, TESTER_FEEDBACK_TEMPLATE, RELEASE_READINESS, CODE_SIGNING_OPTIONS, known limits, pictures; privacy check of the final
-    files; full suites on the final code; final build.
+  not removed. Installed as 0.2.12 after an encrypted backup; every row kept. Committed locally, not pushed. **Approved by the owner on 2026-12-29.**
+- **Block 7, beta preparation: everything that can be done on this computer is DONE (2026-12-29).** Release candidate 0.2.12. Not pushed, not released, not tried by anyone else.
+  - Done: setup, uninstall and history fixes (D-093, EXP-4.78); the installer proposes *Update* and a wrong privacy text is corrected (EXP-4.80); licence notices, manifest, checksums; draft-only release workflow; README, INSTALLATION,
+    RELEASE, CHANGELOG, privacy, security, support, contributing, issue templates; `docs/testing/beta-release/` (checklist, test plan, feedback, readiness, signing, limits). The V1 record is now `docs/V1_RELEASE.md`.
+  - Open: push and green checks, rehearsal of the workflow, a second computer, a real restart, real testers (`RELEASE_CHECKLIST.md`). The owner's own app has an earlier build of 0.2.12, without EXP-4.80's two corrections.
   - Signing, read on 2026-12-29: Microsoft's Artifact Signing takes individuals only in the USA and Canada. From India: SignPath Foundation (free, needs a published release and its approval), Certum Open Source in the
     cloud (49 euros), an OV certificate (150 to 300 dollars a year), or the Microsoft Store (free signing for MSIX only). None removes SmartScreen's warning at once except the Store.
   - Parallel activity: a page since D-094, asked for in the owner's list.
   - Owner, in GitHub's settings: private vulnerability reporting, secret scanning and push protection are off; description and topics are empty.
 
 ## Next step
-The owner decides on: the dashboard (D-094); whether their own computer stops sending agent states to the local server (*Settings*); deleting the eleven old readable database dumps. Then Block 7 continues.
+The owner decides on: pushing 0.2.12 to GitHub; GitHub's settings (`docs/RELEASE.md`); releasing unsigned or signing first; whether their own computer stops sending agent states to the local server; deleting the eleven old readable database dumps.
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on each push and on releasing.

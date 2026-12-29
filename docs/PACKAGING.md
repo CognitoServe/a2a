@@ -39,8 +39,7 @@ Electron's real advantage is one language and one bundled Node.js. It lost on ha
 
 ## Behaviour
 - Closing a window never stops monitoring. **Exit A2A** (window or tray) stops the reporter and the app.
-- First run: *Just this computer* or *With a team* (approved in the browser, D-070), then which agents to connect, then a
-  check. Hooks and private history are separate choices; history is off unless ticked. It is recording before hooks are
+- First run: which agents to connect, then a check. The team choice (D-070) is hidden since D-094. Hooks and private history are separate choices; history is off unless ticked. It is recording before hooks are
   added, so the first turn is not missed. An interrupted setup resumes where it stopped.
 - **A server on this computer** (address `localhost`) is started with monitoring: Docker Desktop if it is off, then the server (D-086).
   A2A never stops it. Docker Desktop must be installed and the server set up once (`docs/DEPLOYMENT.md`).
@@ -82,7 +81,7 @@ the bundled files changed, `npm run stage` and `npx tauri bundle` repackage with
    (certificate in your store, key on a token) or `A2A_SIGN_TOOL` (a script for a cloud service) is set. Keys and accounts
    never go into the repository. `npm run verify -- --require-signed` refuses a release with an unsigned program.
 3. **Publisher identity.** "A2A" and `app.a2a.desktop` are placeholders. Changing the identifier later breaks upgrades.
-4. **Licence and privacy notice.** The installer shows neither yet.
+4. **Licence and privacy notice.** The installer shows neither; the setup says what is recorded, and `PRIVACY.md` the rest.
 
 ## Releasing
 Who can publish decides who can run programs on everyone's computer, so (proposal, nothing of it is set up; PR-07):
@@ -105,7 +104,7 @@ host that a computer runs A2A, so it should be a visible setting.
 
 ## Hosting a team server for non-technical teams
 See `docs/HOSTING.md`. The desktop client works with any A2A server. A self-signed
-server certificate is not accepted by *With a team*; use a publicly trusted one, or `a2a.js setup --ca`.
+server certificate is not accepted by the app's team sign-in (hidden since D-094); use a publicly trusted one, or `a2a.js setup --ca`.
 
 ## Security notes
 - **Pages have little power.** The dashboard comes from the reporter on 127.0.0.1 and shows conversations. It may ask the app

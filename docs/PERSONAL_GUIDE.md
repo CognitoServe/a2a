@@ -1,23 +1,23 @@
-# The A2A dashboard and your history: guide, limits and release notes
+# The A2A dashboard and your history: guide and limits
 
 A2A keeps your own Claude Code, Codex and Antigravity conversations on your computer, encrypted, and makes its dashboard from
 them. Opening A2A opens the dashboard. It needs no server, no Docker and no account, and nothing of it is sent anywhere.
 
-Without the app, the same pages open in a browser. The commands below are for that; they run in the A2A folder as
-`node reporter/dist/src/a2a.js …` (shortened to `a2a …`).
+To install the app: [INSTALLATION.md](INSTALLATION.md). Without the app, the same pages open in a browser. The commands below are for that;
+they run in the A2A folder as `node reporter/dist/src/a2a.js …` (shortened to `a2a …`).
 
 ## Requirements and compatibility
 
 | | Supported | Notes |
 |---|---|---|
-| OS | Windows 10/11 | Key protected with DPAPI; notifications use Windows toasts. Other systems: not tested. |
-| Node.js | 24.x (tested 24.5) | Uses the built-in `node:sqlite`. |
+| OS | Windows 11 (10 untested) | Key protected with DPAPI; notifications use Windows toasts. Other systems: not tested. |
+| Node.js | 24.x (the app brings its own) | Uses the built-in `node:sqlite`. |
 | Claude Code | CLI 2.x with hooks | Prompts, final messages, activity, approvals. Usage via its OpenTelemetry export. |
 | Codex | CLI with hooks (trusted in `/hooks`) | Prompts, final messages, activity. Usage via `[otel]`. The desktop app's hook trust is the owner's step. |
 | Antigravity | App 2.33.0 or CLI 1.5.22, or newer | Prompts, model and activity. Token counts with `usage enable` (app 2.39.0 or newer). It gives A2A no replies or permission requests. |
 | Browser | Any current Chromium, Firefox or Edge | The page is served on 127.0.0.1 only. |
 
-## Install and quick start
+## Quick start without the app
 
 1. Build once: `cd reporter && npm ci && npm run build` (reproducible: `package-lock.json` is committed; `npm ci`
    installs exactly it; no runtime dependencies beyond Node).
@@ -90,12 +90,12 @@ it); Notifications settings and history; export; deletion.
 ## Upgrade
 
 `git pull`, `npm ci && npm run build` in `reporter/`, `a2a stop`, `a2a start`. The store migrates in place
-(schema 1 → 5 so far); copy `history.db` first, as above. A downgrade cannot open a newer store.
+(schema 8 in 0.2.12); copy `history.db` first, as above. A downgrade cannot open a newer store.
 
 ## Uninstall
 
 `a2a personal delete --all --yes` (history and its key), `a2a usage disable --yes` if enabled, `a2a notify off`,
-then `a2a remove --yes` for hooks and the reporter (see `docs/RELEASE.md`).
+then `a2a remove --yes` for hooks and the reporter (see `docs/V1_RELEASE.md`).
 
 ## Troubleshooting
 
@@ -107,30 +107,11 @@ then `a2a remove --yes` for hooks and the reporter (see `docs/RELEASE.md`).
 | No notification | `a2a notify status`, quiet hours, Windows Focus / notification settings for PowerShell. |
 | Search misses a word | Search matches whole words only (the index stores hashed words, not text). |
 
-## Release notes (local, unpublished)
-
-- Blocks 1–3: full conversation view; summaries; names and projects.
-- Block 4: token usage from the agents' own telemetry (opt-in; plan limits unavailable).
-- Block 5: desktop notifications (off by default).
-- Block 6: search with filters, bookmarks, jump-to-turn.
-- Block 7: activity analytics (no scores).
-- Time on the Activity page (D-091): clock time without double counting, slowest turns, filters, unknown time apart.
-- Block 8: narrow-screen layout fixes; Block 9: baselines and a test-timing fix; Block 10: review fixes.
-
 ## Known issues
 
 - Whole-word search only; no fuzzy or prefix search.
 - Sessions recorded before the activity timeline existed show no activity analytics.
 - Writes take ~5.5 ms each; fine for hooks, slow for bulk import (none exists).
-- The team dashboard was not checked visually in this round (self-signed certificate in the test browser).
-- Toasts were shown by PowerShell without error; whether Windows displayed them needs the owner's eyes.
 - Not tested on macOS or Linux.
 
-## Release checklist
-
-- [ ] `npm test` in `reporter/` and `npx vitest run` in `dashboard/` pass.
-- [ ] Staged diff scanned for personal identifiers and secrets.
-- [ ] `history.db` backed up before upgrading a real install.
-- [ ] Manual check: page opens, search finds a known word, a turn jump works, Activity and Usage render.
-- [ ] `a2a notify test` shows a toast.
-- [ ] Owner decisions recorded: usage export, notifications default.
+What changed in each version: [CHANGELOG.md](../CHANGELOG.md). Everything known: [known limitations](testing/beta-release/KNOWN_LIMITATIONS.md).

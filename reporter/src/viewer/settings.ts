@@ -32,7 +32,7 @@ export async function settingsView() {
     panel('Server', el('p', null, 'This computer also sends agent states to ' + host + ': which agent works, waits or failed, the kind of work, and names you gave to sessions, folders and this computer. Never prompts, answers, file names or token usage. Nothing on these pages needs the server.'), unlink);
   }
 
-  panel('Privacy', el('p', null, 'Your prompts, the agents’ answers and token usage are encrypted on this computer with a key that only your Windows account can use. They are never sent to a server.'),
+  panel('Privacy', el('p', null, 'Your prompts and the agents’ answers are encrypted on this computer with a key that only your Windows account can use. Token counts, times, and model and project names are not encrypted, but their folder is limited to your account. Prompts, answers and token usage are never sent to a server.'),
     el('p', 'muted small', inApp ? 'Lock hides these pages until you open them again.' : 'Anyone using this browser can open this page until you lock it. It locks by itself after 12 hours without use.'),
     (() => { const row = el('div', 'inline'); row.append(button('Lock now', lock), button('Delete all history', deleteAll, 'danger')); return row; })());
 

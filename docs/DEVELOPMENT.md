@@ -1,4 +1,25 @@
-# Local development stack (Stage 4.2)
+# Development
+
+## Build the app
+You need Windows 11 (x64), [Node.js 24](https://nodejs.org), Rust with the MSVC toolchain, and the Visual Studio C++ build tools.
+
+```powershell
+git clone https://github.com/CognitoServe/a2a.git
+cd a2a
+npm --prefix reporter ci
+npm --prefix reporter run build
+npm --prefix desktop ci
+npm --prefix desktop run build
+```
+
+The installer is then in `desktop\src-tauri\target\release\bundle\nsis`. Install it as in [INSTALLATION.md](INSTALLATION.md). More about the
+build, the test build and signing: [PACKAGING.md](PACKAGING.md). Releasing: [RELEASE.md](RELEASE.md).
+
+To see the dashboard with invented data and without installing: `node docs/testing/unified-dashboard/demo.mjs`.
+
+The rest of this page is about the team server, which is not part of the beta, and about checks.
+
+## Local development stack (Stage 4.2)
 
 Runs a throwaway PostgreSQL cluster, the A2A server, the reporter and the dashboard proxy together on this
 machine, for manual testing of the live dashboard. Windows only (the reporter's storage protection is).
@@ -106,7 +127,7 @@ With the local stack running, add the hooks to one project (`--user` for all; wi
 node reporter/dist/src/a2a.js hooks install --codex --project D:\path\to\project --root "$env:USERPROFILE\.a2a\local\reporter" --yes
 ```
 Codex runs them after you trust the project and review the hooks (`/hooks` in Codex). `uninstall` removes them. What is
-verified: `docs/RELEASE.md`. Codex sessions never show Failed (Codex has no failure hook).
+verified: `docs/V1_RELEASE.md`. Codex sessions never show Failed (Codex has no failure hook).
 
 ## Team mode (D-037)
 To deploy with Docker, see `docs/DEPLOYMENT.md`; this section explains the settings and everyday use.
@@ -135,7 +156,7 @@ The server test suite's team-mode process test also needs `dashboard/dist`.
 Reporting from a device to a team server:
 1. In the dashboard, open “Devices” → “Enroll a device”; it shows a command with a single-use code (15 minutes).
 2. On the device (reporter built), run it, adding `--ca <file>` if the server uses a private CA. It shows what it will do;
-   `--yes` does it. Details, status and removal: `docs/RELEASE.md`.
+   `--yes` does it. Details, status and removal: `docs/V1_RELEASE.md`.
 3. A revoked device keeps its events queued until it is enrolled again (`a2a.js status` shows it).
    Events recorded before a device joins a team (or for another team or user) are deleted unsent: the command asks
    first, or takes `--keep-queued` or `--discard-queued`. Enrolling again for the same team and user keeps them.

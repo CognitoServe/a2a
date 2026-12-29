@@ -1,0 +1,36 @@
+# Changelog
+
+What changed for a person who uses A2A. Why and how it was tested: [decisions](docs/DECISIONS.md), [experiments](docs/EXPERIMENTS.md).
+
+## 0.2.12 (beta, not released yet)
+**New**
+- One dashboard in one window, opened directly by the app: Overview, Live agents, Token usage, Parallel activity, Conversations, Projects,
+  Activity history, Library, Devices and connections, Settings. No server or account.
+- *Parallel activity*: when several agents worked at the same time.
+- Token usage can be turned on during setup and under *Devices and connections*.
+
+**Fixed**
+- The first conversation after setup, and events in the first seconds after a start, were missing from the history.
+- Sessions with more than 5,000 events stood still in the live view.
+- Updating by clicking through the installer proposed to uninstall first, which disconnected the agents. It proposes *Update* now.
+- *Settings* said that token usage is encrypted. It is not, and says so now.
+- Uninstalling could leave program files behind.
+
+**Changed**
+- Team features are no longer offered in the app. A computer that is connected to a team server stays connected; *Settings* can stop it.
+- Overview loads about twice as fast.
+
+## Before the beta
+These versions were never released. Only the maintainer used them.
+
+| Version | Main change |
+|---|---|
+| 0.2.11 | A2A says when it cannot record; test builds keep away from real data |
+| 0.2.10 | Where the time went: working, waiting, idle, not recorded |
+| 0.2.9 | Token usage page with filters, estimated cost and coverage |
+| 0.2.8 | Token usage of Antigravity |
+| 0.2.6, 0.2.7 | Starts a team server on the same computer; Apache 2.0 licence |
+| 0.2.4, 0.2.5 | Fixes from a security review by the developer |
+| 0.2.2, 0.2.3 | Antigravity, projects, library, GitHub, notifications to Slack and Discord. Corrects a mistake: up to 0.2.1, histories were encrypted with a fixed key |
+| 0.2.1 | New design |
+| 0.1.0 to 0.2.0 | Windows app and installer; accounts and workspaces on the team server |

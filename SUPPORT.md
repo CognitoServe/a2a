@@ -1,6 +1,6 @@
 # Getting help
 
-1. Look at **Details** in A2A's window: it says for each agent whether it is connected and when it last reported.
+1. Open **Devices and connections** in A2A: it says for each agent whether it is connected and when it last reported. *Settings → Details* says more.
 2. Read [Something does not work](docs/INSTALLATION.md#something-does-not-work) and the [known limits](docs/INSTALLATION.md#known-limits).
 3. Still stuck? [Open an issue](https://github.com/CognitoServe/a2a/issues/new/choose). For security problems use [SECURITY.md](SECURITY.md) instead.
 

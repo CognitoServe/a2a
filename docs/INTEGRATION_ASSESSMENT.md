@@ -33,7 +33,7 @@ manually (`incremental-development` has `disable-model-invocation`); Windows fir
    throwaway TLS team server, enrolled test devices, real Claude Code and Codex runs, a search of every database table for
    paths and prompts, and clean-up. Make that one reviewed script in `server/test/live/`, and the skill the way to run it.
 2. **`/a2a-release-check`, a project skill, no code.** Our pre-push routine, written down once: split suites, secret and
-   file scan of the commits to be pushed, Docker deployment check, release notes in `docs/RELEASE.md`.
+   file scan of the commits to be pushed, Docker deployment check, release notes in `docs/V1_RELEASE.md`.
 3. **`/a2a-design-review`, a project skill adapted from the idea of `/plan-eng-review`**, written by us, read-only like
    `a2a-security-review`: data flow, privacy boundary, failure isolation, schema and migration effects, test plan. Used
    before a step is approved.

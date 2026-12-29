@@ -13,6 +13,8 @@
 ; - A2A_DESKTOP_ROOT (an absolute data folder, for isolated tests) is passed on as --root.
 
 Var A2AStoppedForUpgrade
+; Propose updating, not uninstalling, when another version is installed. The function is in nsis/English.nsh.
+!define MUI_CUSTOMFUNCTION_GUIINIT A2AProposeUpdate
 
 ; Without the files' dates, the same source gives the same installer (docs/PACKAGING.md, "Reproducible").
 SetDateSave off
