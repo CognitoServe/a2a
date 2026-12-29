@@ -1,6 +1,6 @@
 {
   "name": "a2a-desktop",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "private": true,
   "type": "module",
   "description": "A2A desktop client for Windows: tray, window and the bundled reporter (Tauri 2, D-067)",
@@ -8,7 +8,7 @@
     "stage": "node scripts/stage-runtime.mjs",
     "build": "npm run stage && node scripts/build-release.mjs && npm run verify",
     "verify": "node scripts/check-release.mjs",
-    "checksums": "node scripts/checksums.mjs",
+    "release": "node scripts/release-files.mjs",
     "tauri": "tauri",
     "build:test": "node scripts/build-test.mjs"
   },

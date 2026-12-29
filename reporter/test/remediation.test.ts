@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { after, describe, it } from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
@@ -323,6 +324,7 @@ describe('the key of personal history (PR-14, PR-24)', () => {
       return lines.join('\n');
     };
     assert.equal((JSON.parse(await tell('status', '--json')) as { history_closed: { problem: string } }).history_closed.problem, 'key_missing');
+    assert.equal((JSON.parse(await tell('status', '--json')) as { usage: boolean }).usage, false);
     assert.match(await tell('status'), /Personal history: on, but not recording since .*key file/);
     assert.deepEqual([shown.length, /not being recorded/.test(shown[0] as string)], [1, true]);
     assert.equal((await status())['problem'], 'key_missing');
@@ -336,6 +338,46 @@ describe('the key of personal history (PR-14, PR-24)', () => {
     writeAtomically(directory, 'key.dpapi', key.toString());
     await start(root);
     await until('the history opens again', async () => (await status())['open'] === true);
+  });
+
+  it('records from the first moment, and while the history is opened again, as when token usage is turned on (D-093)', async () => {
+    let slow = 4_000;
+    const root = fresh();
+    await (await start(root)).close();
+    const directory = join(root, 'personal');
+    const { protectionFor } = await import('../src/key-store.js');
+    const { openReporterDirectory } = await import('../src/reporter.js');
+    assert.ok(openReporterDirectory(root, directory, protectionFor('win32')!));
+    writeAtomically(directory, 'settings.json', serializeSettings({ ...DEFAULT_SETTINGS, enabled: true }));
+    // Windows can take its time with the key. What agents send from the first moment on is there afterwards.
+    const reporter = await start(root, { personalKeyProtector: { ...fakeProtector, unprotect: async (text) => (await sleep(slow), fakeProtector.unprotect(text)) } });
+    const status = async () => {
+      const answer = await requestPersonal('status', { root });
+      return answer.ok ? answer.status : {};
+    };
+    const early = randomUUID();
+    await hook(root, 'UserPromptSubmit', early, { prompt: 'an early question' });
+    await hook(root, 'Stop', early, { last_assistant_message: 'an early answer' });
+    assert.equal((await status())['open'], false, 'this test sends before the history is open');
+    await until('the history is open', async () => (await status())['open'] === true);
+    assert.equal((await status())['conversations'], 1);
+    slow = 400;
+    let more = true;
+    const reopening = (async () => {
+      while (more) {
+        await requestPersonal('reload', { root });
+        await sleep(150);
+      }
+    })();
+    const sessions = Array.from({ length: 8 }, () => randomUUID());
+    for (const session of sessions) await hook(root, 'UserPromptSubmit', session, { prompt: 'an invented question' });
+    more = false;
+    await reopening;
+    await until('every conversation is there', async () => (await status())['conversations'] === sessions.length + 1, 5_000);
+    await reporter.close();
+    const store = new DatabaseSync(join(directory, 'history.db'), { readOnly: true });
+    assert.equal(store.prepare('SELECT count(*) AS n FROM turns WHERE prompt IS NOT NULL AND response IS NOT NULL').get()?.['n'], 1, 'the early question and its answer');
+    store.close();
   });
 
   it('never puts the key in the helper’s environment or command line, and still opens keys made before', async () => {

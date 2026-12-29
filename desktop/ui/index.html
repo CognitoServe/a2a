@@ -66,6 +66,7 @@
       </ul>
     </div>
     <label class="check"><input type="checkbox" id="personal"><span>Also keep a private history of my prompts and the agents' answers <b>on this computer</b> (encrypted, 30 days; you can change this any time)</span></label>
+    <label class="check"><input type="checkbox" id="usage-first"><span>Also record token usage in that history. This adds an address on this computer to the telemetry settings of the agents you tick (for Antigravity: environment variables of your Windows account). A2A keeps the numbers, model and time, not the text</span></label>
     <label class="check"><input type="checkbox" id="autostart-first" checked> Start A2A when I sign in to Windows</label>
     <div class="row"><button id="agents-next" class="primary">Agree and connect</button><button id="agents-skip">Not now</button></div>
   </section>
@@ -87,6 +88,7 @@
     </div>
     <h2>Agents</h2>
     <div id="agents"></div>
+    <label class="check" hidden><input type="checkbox" id="usage"> Record token usage of the connected agents</label>
     <label class="check"><input type="checkbox" id="autostart"> Start A2A when I sign in to Windows</label>
     <p class="small muted">Closing this window keeps monitoring in the background (A2A icon in the taskbar's notification area). To stop everything use <button id="exit" class="link">Exit A2A</button>.</p>
     <p class="small muted" id="team-line"></p>

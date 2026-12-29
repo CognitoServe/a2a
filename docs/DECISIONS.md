@@ -848,6 +848,15 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-093 — Nothing is lost while the history opens (2026-12-29)
+- **Context:** walking through the first-time setup in the real app, the first conversation was missing from the history although the app said "Reporting". The history was closed first and then checked
+  (permissions, key), which takes seconds; what arrived meanwhile was dropped without a sign. The same happened for about a second after every start.
+- **Decision:** an open history goes on recording during the checks and is closed only for the swap. While none is open yet, up to 200 events wait in memory and are written when it opens. Turning token usage off
+  still closes its receiver at once. Ending A2A meanwhile writes what waits and leaves nothing open.
+- **Also:** token usage could be turned on only with a command that the installer does not provide. The setup and the main page have a tick box for it now, using the existing command.
+- **Uninstalling** tries again for up to 30 seconds when something has the program file open, and says so if it stays.
+- **Status:** Implemented (EXP-4.78). Not installed on the owner's computer, not pushed.
+
 ## D-092 — Test builds keep off the real data, and A2A says when it cannot record (2026-12-29)
 - **Context:** a test build was started by Windows at sign-in, without the variables that give it its own folders. It ran on the real data folder with an older reporter, which could not open the
   newer history. For about an hour nothing was recorded, and nothing said so.

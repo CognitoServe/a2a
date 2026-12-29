@@ -4,3 +4,4 @@ src-tauri/target-test/
 src-tauri/runtime/
 src-tauri/gen/
 .node-cache/
+release/

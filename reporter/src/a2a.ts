@@ -435,6 +435,8 @@ async function statusJson(io: Io, root: string): Promise<number> {
       delivery_failures: typeof stats?.['consecutive_failures'] === 'number' ? stats['consecutive_failures'] : 0,
       agents: [agent('claude-code', hooks.claude_code), agent('codex', hooks.codex), agent('antigravity', hooks.antigravity)],
       personal: readPersonalSettings(root)?.enabled === true,
+      // The secret of the usage address exists exactly while an agent sends its token usage here.
+      usage: readUsageToken(join(root, PERSONAL_DIRECTORY_NAME)) !== undefined,
       // Whether anything was missed (D-085): the last 7 days.
       events_lost: lost.count,
       events_kept: lost.kept,

@@ -1,0 +1,41 @@
+name: Something does not work
+description: A2A does something wrong, or not at all
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This page is public.** Please leave out prompts, replies, tokens, server addresses and private folder names.
+        Security problem? Please use *Report a vulnerability* in the Security tab instead.
+  - type: textarea
+    id: what
+    attributes: { label: "What happened, and what did you expect?", placeholder: "One or two sentences are fine." }
+    validations: { required: true }
+  - type: textarea
+    id: steps
+    attributes: { label: "How can someone else see it?", placeholder: "1. …\n2. …" }
+  - type: input
+    id: version
+    attributes: { label: "A2A version", description: "Top right in A2A's window", placeholder: "0.2.12" }
+    validations: { required: true }
+  - type: input
+    id: windows
+    attributes: { label: "Windows version", placeholder: "Windows 11 24H2" }
+    validations: { required: true }
+  - type: checkboxes
+    id: agents
+    attributes:
+      label: Which agents?
+      options: [{ label: "Claude Code" }, { label: "Codex" }, { label: "Antigravity" }, { label: "None of them" }]
+  - type: input
+    id: agent-version
+    attributes: { label: "Version of that agent", description: For example from "claude --version" }
+  - type: dropdown
+    id: mode
+    attributes: { label: "How do you use A2A?", options: [Just this computer, With a team] }
+  - type: textarea
+    id: details
+    attributes:
+      label: Text under "Details" in A2A's window (optional)
+      description: It contains your Windows user name and folder paths. Please remove them first.
+      render: text

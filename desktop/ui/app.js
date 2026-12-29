@@ -6,6 +6,7 @@ const { listen } = window.__TAURI__.event;
 const $ = (id) => document.getElementById(id);
 const AGENTS = { 'claude-code': 'Claude Code', codex: 'Codex', antigravity: 'Antigravity' };
 const CONNECT = { 'claude-code': 'connect_claude', codex: 'connect_codex', antigravity: 'connect_antigravity' };
+const USAGE = { 'claude-code': 'usage_claude', codex: 'usage_codex', antigravity: 'usage_antigravity' };
 
 // Where setup stopped, so that closing the window or restarting resumes there. What is really configured always comes
 // from the reporter; this only remembers the person's choices.
@@ -124,6 +125,7 @@ function notice(text, label, action) {
   return box;
 }
 
+let usageChosen = false;
 let forced; // a page the person asked for, until the next choice
 function show(name) { forced = name; render(); }
 
@@ -143,7 +145,13 @@ function render() {
   const workspace = s.server && s.server.workspace;
   $('connected-to').hidden = !workspace;
   $('connected-to').textContent = 'This computer is connected to “' + workspace + '”.';
-  if (name === 'agents') { renderAgents($('agent-choices'), 'choose'); $('personal').closest('label').hidden = s.personal; }
+  if (name === 'agents') {
+    renderAgents($('agent-choices'), 'choose');
+    $('personal').closest('label').hidden = s.personal;
+    // Usage is part of the history; the person's tick survives a refresh.
+    $('usage-first').disabled = !s.personal && !$('personal').checked;
+    if (!usageChosen) $('usage-first').checked = s.usage;
+  }
   if (name === 'check') {
     renderAgents($('agent-checks'), 'status');
     const connected = s.agents.filter((a) => a.hooks !== 'none');
@@ -158,6 +166,8 @@ function render() {
   $('dashboard').hidden = s.mode !== 'team';
   $('history').textContent = s.personal ? 'Open personal history' : 'Turn on personal history';
   $('autostart').checked = state.autostart;
+  $('usage').checked = s.usage;
+  $('usage').closest('label').hidden = !s.usage && !(s.personal && s.agents.some((a) => a.hooks !== 'none'));
   renderAgents($('agents'), 'status');
 
   const notices = [];
@@ -227,17 +237,20 @@ listen('link', ({ payload: step }) => {
 $('agents-next').onclick = () => {
   const chosen = [...$('agent-choices').querySelectorAll('input:checked')].map((i) => i.value);
   const history = $('personal').checked;
+  const usage = $('usage-first').checked && !$('usage-first').disabled;
   const atSignIn = $('autostart-first').checked;
   if (chosen.length === 0 && !history) { say('Tick an agent to connect, or choose Not now.'); return; }
   run('Connecting. This can take a minute', async () => {
     // History first: a turn that arrives while it is still opening would not be recorded.
     if (history) await invoke('action', { name: 'personal_on' });
     for (const provider of chosen) await invoke('action', { name: CONNECT[provider] });
+    const left = usage ? await usageOn(chosen) : '';
     await invoke('set_autostart', { on: atSignIn });
     const connectedAt = { ...saved.connectedAt };
     for (const provider of chosen) connectedAt[provider] = Date.now();
     save({ connectedAt, skipped: chosen.length === 0, done: false });
     forced = undefined;
+    return left;
   });
 };
 $('agents-skip').onclick = () => run('Saving', async () => { await invoke('set_autostart', { on: $('autostart-first').checked }); save({ skipped: true, done: true }); forced = undefined; });
@@ -254,6 +267,23 @@ $('history').onclick = () => state.status.personal
   ? run('Opening personal history', () => invoke('open_history'))
   : run('Turning on personal history. It stays on this computer', async () => { await invoke('action', { name: 'personal_on' }); return 'Personal history is on. New conversations are kept on this computer only.'; });
 $('autostart').onchange = (e) => run('Saving', async () => { await invoke('set_autostart', { on: e.target.checked }); return 'Saved.'; });
+$('personal').onchange = render;
+$('usage-first').onchange = () => { usageChosen = true; };
+/** Points the agents' own usage numbers at A2A; says which agent was left alone because its telemetry goes elsewhere. */
+async function usageOn(providers) {
+  const said = [];
+  for (const provider of providers) said.push(await invoke('action', { name: USAGE[provider] }));
+  const alone = providers.filter((_, i) => /: (left alone|cannot be read|not available)/.test(said[i])).map((p) => AGENTS[p]);
+  return alone.length ? 'Token usage of ' + alone.join(' and ') + ' is not recorded: its telemetry settings are already used for something else, or could not be read. A2A left them as they were.' : '';
+}
+$('usage').onchange = (e) => {
+  const on = e.target.checked;
+  run('Saving', async () => {
+    if (!on) { await invoke('action', { name: 'usage_off' }); return 'Token usage is no longer recorded. What was recorded stays in your history.'; }
+    const connected = state.status.agents.filter((a) => a.hooks !== 'none').map((a) => a.provider);
+    return (await usageOn(connected)) || 'Token usage is recorded from each agent\u2019s next new session.' + (connected.includes('antigravity') ? ' Close Antigravity completely and open it again.' : '');
+  });
+};
 $('exit').onclick = () => invoke('exit_app');
 $('details').ontoggle = () => { if ($('details').open) refresh(); };
 

@@ -57,7 +57,7 @@ Needs Windows x64, Node.js 24, Rust (MSVC) and the Visual Studio C++ build tools
 
 ```powershell
 cd reporter; npm ci; npm run build
-cd ..\desktop; npm ci; npm run build; npm run checksums
+cd ..\desktop; npm ci; npm run build; npm run release
 ```
 Two builds of one commit give the same bundled files; the program and the installer differ in time stamps.
 
@@ -88,7 +88,7 @@ the bundled files changed, `npm run stage` and `npx tauri bundle` repackage with
 Who can publish decides who can run programs on everyone's computer, so (proposal, nothing of it is set up; PR-07):
 1. All checks green on one commit (`.github/workflows/ci.yml`), then a tag on that commit.
 2. Build that tag on one trusted computer, signed. `npm run build` ends with `npm run verify`: only expected files, nothing
-   private, no folder name of the build computer. Then `npm run verify -- --require-signed` and `npm run checksums`.
+   private, no folder name of the build computer. Then `npm run verify -- --require-signed` and `npm run release`.
 3. Publish installer and checksums from an account with two-factor sign-in, on one address that the documentation names.
    Checksums on the same page find damage, not an attacker who can change the page: only the signature does.
 4. People check *Properties, Digital Signatures* or `Get-AuthenticodeSignature <file>`: *Valid* and the publisher's name.

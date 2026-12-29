@@ -4,6 +4,7 @@ name: checks
 on:
   push: { branches: [main] }
   pull_request:
+  workflow_call: # release.yml: nothing is packaged before all of this passed
   schedule: [{ cron: "17 5 * * 1" }] # new vulnerabilities appear in old code: once a week
 
 permissions:
@@ -170,4 +171,7 @@ jobs:
       - name: Install on this empty machine, compare, uninstall
         shell: pwsh
         run: ./desktop/scripts/check-installer.ps1 -OnThisMachine
-      # The result is thrown away on purpose: it is unsigned, and an unsigned program is not for handing out (PR-07).
+      - name: The files of a release, and that they say they are unsigned
+        run: npm run release
+        working-directory: desktop
+      # The result is thrown away on purpose: only release.yml keeps one, from a tag, after every job here (docs/RELEASE.md).

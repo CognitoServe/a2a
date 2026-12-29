@@ -18,6 +18,8 @@ import type { Viewer } from './personal-viewer.js';
 import { createWebhooks, type Note, type Post } from './webhooks.js';
 
 const PURGE_INTERVAL_MS = 60 * 60 * 1000;
+/** Enough for several busy agents while Windows takes its time with the key; more is not worth the memory. */
+const MAX_HELD = 200;
 
 export interface PersonalStatus {
   readonly enabled: boolean;
@@ -50,6 +52,8 @@ export interface ContentInput {
 
 export interface PersonalController {
   isOpen(): boolean;
+  /** Whether events are taken: the history is open, or is being opened. */
+  accepts(): boolean;
   /** Reads the settings again and opens or closes the store to match. */
   reload(): Promise<PersonalStatus>;
   status(): PersonalStatus;
@@ -99,6 +103,14 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
   let purgeTimer: NodeJS.Timeout | undefined;
   let problem: PersonalStatus['problem'];
   let pending: Promise<PersonalStatus> | undefined;
+  let closed = false;
+  /** What arrives while the history opens (about a second, longer on a busy computer) waits here, in memory only (D-093). */
+  const held: (() => void)[] = [];
+  const hold = (input: () => void): boolean => {
+    if (store !== undefined || pending === undefined || held.length >= MAX_HELD || !isRecording(readPersonalSettings(options.root))) return false;
+    held.push(input);
+    return true;
+  };
   // Addresses are in the encrypted store, so nothing can be sent while it is closed.
   const webhooks = createWebhooks({ store: () => store, ...(options.post === undefined ? {} : { post: options.post }) });
 
@@ -144,29 +156,31 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       await shut();
       return status();
     }
-    if (store !== undefined) {
-      await shut(); // limits may have changed
+    if (readUsageToken(directory) === undefined) {
+      await usage?.close(); // turned off: at once
+      usage = undefined;
     }
+    // While these checks run, which can take seconds, an open history goes on recording (D-093).
+    const fail = async (code: PersonalStatus['problem']) => {
+      await shut();
+      problem = code;
+      return status();
+    };
     const present = [SETTINGS_FILE_NAME, PERSONAL_KEY_FILE_NAME, HISTORY_FILE_NAME, USAGE_TOKEN_FILE_NAME].map((name) => join(directory, name)).filter((path) => existsSync(path));
     // Never blocks the reporter while it serves hooks (EXP-4.33).
     const verdict = options.protection.verifyAllAsync === undefined ? options.protection.verifyAll(directory, present) : await options.protection.verifyAllAsync(directory, present);
-    if (verdict !== 'ok') {
-      problem = 'folder_insecure';
-      return status();
-    }
+    if (verdict !== 'ok') return fail('folder_insecure');
     const key = await loadOrCreatePersonalKey(directory, options.protector, (name, content) => options.write(directory, name, content));
-    if (key === undefined || key === 'missing') {
-      problem = key === 'missing' ? 'key_missing' : 'key_unavailable';
-      return status();
-    }
+    if (key === undefined || key === 'missing') return fail(key === 'missing' ? 'key_missing' : 'key_unavailable');
     const { openPersonalStore } = await import('./personal-store.js');
+    if (closed && held.length === 0) return status();
+    // Limits or the usage address may have changed. Closing and opening follow each other without a moment for events in between.
+    await shut();
     store = await openPersonalStore(join(directory, HISTORY_FILE_NAME), key, { retentionDays: settings.retentionDays, maxBytes: settings.maxMegabytes * 1024 * 1024 });
     key.fill(0);
-    if (store === undefined) {
-      problem = 'store_unavailable';
-      return status();
-    }
+    if (store === undefined) return fail('store_unavailable');
     noted(isRecording(settings));
+    for (const add of held.splice(0)) add();
     insights = await import('./personal-insights.js');
     const { startViewer } = await import('./personal-viewer.js');
     const withArrivals = () => {
@@ -223,17 +237,25 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     return status();
   };
 
-  return {
+  const controller: PersonalController = {
     isOpen: () => store !== undefined,
+    accepts: () => store !== undefined || pending !== undefined,
     reload() {
       // One reload at a time; a second request waits for the first.
       const tell = () => options.onOpened?.(store !== undefined || readPersonalSettings(options.root)?.enabled === false ? undefined : (problem ?? 'store_unavailable'));
-      const next = (pending ?? Promise.resolve(status())).then(open, open).finally(tell);
+      const next = (pending ?? Promise.resolve(status())).then(open, open).finally(async () => {
+        if (closed) return shut(); // A2A ended meanwhile: nothing may stay open
+        tell();
+        if (pending !== next) return; // another one is waiting
+        pending = undefined;
+        held.length = 0;
+      });
       pending = next;
       return next;
     },
     status,
     content(input) {
+      if (hold(() => controller.content(input))) return 'stored';
       if (store === undefined || !isRecording(readPersonalSettings(options.root))) return 'off';
       try {
         if (input.kind === 'closing_prompt') return input.text === null ? 'failed' : store.confirmPrompt({ sessionRef: input.sessionRef, at: input.at, text: input.text, truncated: input.truncated });
@@ -247,6 +269,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       }
     },
     event(input) {
+      if (hold(() => controller.event(input))) return;
       // Nothing is kept while recording is off or paused, not even metadata (EXP-4.37: counts were kept while paused).
       if (store === undefined || !isRecording(readPersonalSettings(options.root))) return;
       try {
@@ -264,6 +287,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       }
     },
     deleteAll(everything = false) {
+      held.length = 0;
       try {
         if (store !== undefined) {
           store.deleteAll(everything);
@@ -277,9 +301,12 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         return false;
       }
     },
-    close() {
+    async close() {
+      closed = true;
       webhooks.close();
-      return shut();
+      if (held.length > 0) await pending; // what waits is written first
+      await shut();
     },
   };
+  return controller;
 }

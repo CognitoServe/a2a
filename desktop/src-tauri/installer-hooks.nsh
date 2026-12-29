@@ -8,9 +8,14 @@
 ;   everything as it was, not half removed.
 ; - If the hooks cannot be removed (an unreadable settings file), uninstalling stops unless the person chooses to go on:
 ;   deleting node.exe under live hooks would leave the agents calling a missing program. Silent uninstalls stop.
+; - A program file that something else has open for a moment (a virus scanner, for instance) cannot be deleted. Tauri's
+;   uninstaller tries once and says nothing, so afterwards it is tried again for up to 30 seconds (EXP-4.78).
 ; - A2A_DESKTOP_ROOT (an absolute data folder, for isolated tests) is passed on as --root.
 
 Var A2AStoppedForUpgrade
+
+; Without the files' dates, the same source gives the same installer (docs/PACKAGING.md, "Reproducible").
+SetDateSave off
 
 !macro A2A_CLI ARGS
   ReadEnvStr $R9 "A2A_DESKTOP_ROOT"
@@ -79,5 +84,29 @@ Var A2AStoppedForUpgrade
     MessageBox MB_YESNO|MB_ICONEXCLAMATION|MB_DEFBUTTON2 "A2A could not take its hooks out of your Claude Code or Codex settings. Your data was kept.$\n$\nIf you continue, those agents may show an error for a program that no longer exists.$\n$\nUninstall anyway?" /SD IDNO IDYES a2a_uninstall_anyway
       Abort "Uninstalling stopped: A2A's hooks are still in your agents' settings."
     a2a_uninstall_anyway:
+  ${EndIf}
+!macroend
+
+!macro NSIS_HOOK_POSTUNINSTALL
+  ${If} $UpdateMode <> 1
+    StrCpy $R7 0
+    ${While} $R7 < 60
+      ${IfNot} ${FileExists} "$INSTDIR\${MAINBINARYNAME}.exe"
+      ${AndIfNot} ${FileExists} "$INSTDIR\runtime\node\node.exe"
+        ${Break}
+      ${EndIf}
+      Sleep 500
+      Delete "$INSTDIR\${MAINBINARYNAME}.exe"
+      Delete "$INSTDIR\runtime\node\node.exe"
+      IntOp $R7 $R7 + 1
+    ${EndWhile}
+    ${If} $R7 > 0
+      RMDir "$INSTDIR\runtime\node"
+      RMDir "$INSTDIR\runtime"
+      RMDir "$INSTDIR"
+    ${EndIf}
+    ${If} $R7 = 60
+      MessageBox MB_OK|MB_ICONINFORMATION "A2A is uninstalled and your agents no longer call it, but another program still has one of its files open.$\n$\nYou can delete this folder after a restart: $INSTDIR" /SD IDOK
+    ${EndIf}
   ${EndIf}
 !macroend

@@ -1,0 +1,29 @@
+name: Beta feedback
+description: You tried the beta (5 minutes)
+labels: [beta feedback]
+body:
+  - type: markdown
+    attributes: { value: "**This page is public.** Please leave out prompts, replies and private names. Short answers are fine." }
+  - type: textarea
+    id: worked
+    attributes: { label: "What worked?" }
+  - type: textarea
+    id: confusing
+    attributes: { label: "What was confusing?" }
+    validations: { required: true }
+  - type: textarea
+    id: bugs
+    attributes: { label: "Which bugs did you meet?" }
+  - type: textarea
+    id: useful
+    attributes: { label: "Which features were actually useful, and which did you never open?" }
+  - type: dropdown
+    id: daily
+    attributes: { label: "Would you use A2A every day?", options: ["Yes", "Maybe", "No"] }
+    validations: { required: true }
+  - type: input
+    id: why
+    attributes: { label: "Why, or what is missing for that?" }
+  - type: input
+    id: setup
+    attributes: { label: "Version, Windows version, agents, minutes from download to the first session shown", placeholder: "0.2.12, Windows 11, Claude Code, 4 minutes" }

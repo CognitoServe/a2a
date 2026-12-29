@@ -281,6 +281,11 @@ async fn action(app: AppHandle, name: String) -> Result<String, String> {
         "unlink" => vec![vec!["unlink", "--yes"]],
         "personal_on" => vec![vec!["personal", "on", "--yes"]],
         "personal_off" => vec![vec!["personal", "off"]],
+        // Only for agents the person connected: each changes that agent's telemetry settings (D-061, D-089).
+        "usage_claude" => vec![vec!["usage", "enable", "--claude", "--yes"]],
+        "usage_codex" => vec![vec!["usage", "enable", "--codex", "--yes"]],
+        "usage_antigravity" => vec![vec!["usage", "enable", "--antigravity", "--yes"]],
+        "usage_off" => vec![vec!["usage", "disable", "--yes"]],
         _ => return Err("unknown action".into()),
     };
     blocking(move || {

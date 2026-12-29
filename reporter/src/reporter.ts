@@ -830,7 +830,7 @@ function createService(options: ServiceOptions) {
         if (stored.duplicate) return;
         options.onEnqueued();
         if (!late) options.notifier?.event({ provider, sessionRef, type, project });
-        if (options.personal?.isOpen() === true) {
+        if (options.personal?.accepts() === true) {
           options.personal.event({ provider, sessionRef, at: observed, type, ...(model === undefined ? {} : { model: model as string }), ...(activity === undefined ? {} : { activity: activity as string }), ...(project === undefined ? {} : { project }), ...(onBranch === undefined ? {} : { branch: onBranch }) });
         }
       },
@@ -1004,7 +1004,7 @@ function createService(options: ServiceOptions) {
 
     function handleContent(request: Record<string, unknown>): void {
       const personal = options.personal;
-      if (personal === undefined || !personal.isOpen()) return answer({ type: 'result', ok: false, code: 'unavailable' });
+      if (personal === undefined || !personal.accepts()) return answer({ type: 'result', ok: false, code: 'unavailable' });
       const { hook_event_name: hookEventName, session_id: sessionId, turn, at, text_b64: encoded, truncated } = request;
       const kind = typeof hookEventName === 'string' ? CONTENT_EVENTS[hookEventName] : undefined;
       const now = new Date();

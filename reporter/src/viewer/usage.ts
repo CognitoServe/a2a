@@ -56,7 +56,7 @@ function draw(body: HTMLElement, u, st) {
   const panel = (name: string | null, ...children: (Node | string | null)[]) => { const s = el('section', 'task'); if (name) s.append(el('h2', null, name)); s.append(...children.filter((c) => c !== null)); body.append(s); };
   const partial = coverage(u, st.retention_days);
   if (!u.choices.models.length) {
-    panel('No usage recorded yet', el('p', null, st.usage_port ? 'A2A is listening for usage on 127.0.0.1:' + st.usage_port + '. Claude Code and Codex send it from their next new session, Antigravity after it was closed and opened again.' : 'A2A is not listening for usage. Run "a2a usage enable" in a terminal to see the change it makes to the agents\' settings, then add --yes to apply it. If you did that already, its port may be in use.'), partial);
+    panel('No usage recorded yet', el('p', null, st.usage_port ? 'A2A is listening for usage on 127.0.0.1:' + st.usage_port + '. Claude Code and Codex send it from their next new session, Antigravity after it was closed and opened again.' : 'A2A is not listening for usage. Tick “Record token usage” in the A2A window (its icon is in the taskbar\'s notification area). If it is ticked already, another program may be using its port.'), partial);
     return;
   }
   if (!u.total.requests) { panel(null, el('p', null, 'No agent reported usage for this choice.'), partial); return; }

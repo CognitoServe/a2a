@@ -2353,3 +2353,14 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **Suites:** reporter 802 of 803 (1 skipped: real registry), dashboard 108, server 445, desktop app 6. The check in the real test build was repeated with the final code.
 - **On the owner's computer (0.2.11, 2026-12-29, with approval):** installed after an encrypted, verified backup with the server's database. Installed files equal the build; no row gone; hooks, settings and keys the same;
   *Activity* and *Token usage* equal the database; the history is open and no problem is noted; the real app's sign-in entry is still on.
+
+## EXP-4.78 — Beta preparation: setup, uninstall, upgrade, build (2026-12-29)
+All in the test build with its own folders and invented conversations (`docs/testing/beta-release/`, `desktop/scripts/check-uninstall-in-use.ps1`).
+- **Setup** (`journey.mjs`), with no Node.js, Docker, Python, Rust or Git on `PATH`: at first the first conversation was lost (D-093). After the fix all steps pass; 15 to 17 s from installer to the first
+  recorded conversation, without the time a person reads. Also after ending everything by force and starting as at sign-in. Antigravity's usage setting was left out: it belongs to the whole Windows account.
+- **Uninstall:** with `A2A.exe` held open for 12 s the old uninstaller left exactly that file, as once seen on GitHub (EXP-4.70). That something held it there is likely, not proven. Now gone after 13 s; held for 45 s it stays.
+- **Upgrade and rollback** (`upgrade.mjs`, 0.2.11 to 0.2.12 and back): conversations, key and hooks kept, the first conversation after the upgrade included; a copy made with `robocopy /E /COPY:DATS` opens in the older version.
+- **Two builds from the same source:** `A2A.exe` and all 80 bundled files identical. The installer differs: Tauri writes three folder instructions in random order.
+- **Server on the owner's computer** updated with approval after a verified backup: only live activity differs afterwards; accounts, devices, memberships and audit log are the same.
+- **Old readable database dumps:** eleven, not seven. Sealed copies made, equal after opening, all restored into a throwaway database. The originals are untouched; deleting them needs the owner's yes.
+- **Not finished here:** full test suites on the final code, and the release build of it.
