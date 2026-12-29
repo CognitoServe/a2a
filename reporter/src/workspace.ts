@@ -13,8 +13,8 @@ import { summarizeConversation, type SessionSummary } from './personal-summary.j
 import type { Webhooks } from './webhooks.js';
 import { dayStart, live, project, projects, recovery, report, reportMarkdown, today } from './personal-report.js';
 
-/** For Overview, which needs an agent's last words only: the last turns, not a history of thousands of events every time. */
-const latestOf = (history: PersonalStore) => (ref: string) => {
+/** For whoever needs an agent's last words only: the last turns, not a history of thousands of events every time. */
+export const latestOf = (history: PersonalStore) => (ref: string) => {
   const found = history.conversation(ref, { limit: 5 });
   return found === undefined ? undefined : summarizeConversation(found);
 };
@@ -55,7 +55,7 @@ export interface ViewerAccess {
 
 export interface WorkspaceContext extends ViewerAccess {
   readonly history: PersonalStore;
-  readonly summaryOf: (ref: string) => SessionSummary | undefined;
+  readonly summaryOf: (ref: string) => Promise<SessionSummary | undefined>;
   readonly notifications: NotificationAccess | undefined;
 }
 
@@ -87,8 +87,8 @@ export function answerWorkspace(context: WorkspaceContext, { method, path, param
     case 'GET live':
       return ok(live(history));
     case 'GET recovery': {
-      const summary = REF.test(parts[1] ?? '') ? summaryOf(parts[1] as string) : undefined;
-      return summary === undefined ? NOT_FOUND : ok(recovery(history, summary, parts[1] as string));
+      if (!REF.test(parts[1] ?? '')) return NOT_FOUND;
+      return summaryOf(parts[1] as string).then((summary) => (summary === undefined ? NOT_FOUND : ok(recovery(history, summary, parts[1] as string))));
     }
     case 'GET everything': {
       // One search over all of the person's own data, for the command palette. Nothing leaves this process.
@@ -118,7 +118,7 @@ export function answerWorkspace(context: WorkspaceContext, { method, path, param
       const [period, date] = [params.get('period'), params.get('date') ?? ''];
       if ((period !== 'day' && period !== 'week') || !DAY.test(date) || Number.isNaN(Date.parse(date))) return bad('invalid_period');
       const name = params.get('project');
-      const made = report(history, summaryOf, { period, date, words: params.get('words') === '1', ...(name === null || name === '' ? {} : { project: name }) });
+      const made = report(history, latestOf(history), { period, date, words: params.get('words') === '1', ...(name === null || name === '' ? {} : { project: name }) });
       return params.get('format') === 'markdown' ? { status: 200, body: reportMarkdown(made), file: `a2a-${period === 'day' ? 'daily' : 'weekly'}-report-${made.from}.md` } : ok(made);
     }
     case 'GET compare': {
@@ -222,7 +222,7 @@ export function answerWorkspace(context: WorkspaceContext, { method, path, param
       if (v.agreed !== true) return bad('not_agreed', 'Read the report and confirm first.');
       if ((v.period !== 'day' && v.period !== 'week') || typeof v.date !== 'string' || !DAY.test(v.date) || Number.isNaN(Date.parse(v.date))) return bad('invalid_period');
       // Made here and always without session names and the agents' words, whatever the page asks for.
-      const text = reportMarkdown(report(history, summaryOf, { period: v.period, date: v.date, words: false, ...(typeof v.project === 'string' && v.project !== '' ? { project: v.project } : {}) }));
+      const text = reportMarkdown(report(history, latestOf(history), { period: v.period, date: v.date, words: false, ...(typeof v.project === 'string' && v.project !== '' ? { project: v.project } : {}) }));
       return webhooks.report(parts[1], text.split('\n', 1)[0]?.replace(/^# /, '') ?? 'Report', text).then(answer);
     }
     case 'PATCH webhooks': {

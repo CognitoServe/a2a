@@ -5,7 +5,7 @@
  */
 
 import { randomBytes } from 'node:crypto';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PROVIDERS, type Provider } from './event.js';
@@ -18,8 +18,18 @@ import type { Viewer } from './personal-viewer.js';
 import { createWebhooks, type Note, type Post } from './webhooks.js';
 
 const PURGE_INTERVAL_MS = 60 * 60 * 1000;
-/** Enough for several busy agents while Windows takes its time with the key; more is not worth the memory. */
-const MAX_HELD = 200;
+/** Enough for several busy agents while Windows takes its time with the key, or a disk is full; more is not worth the memory. */
+const MAX_HELD_TEXTS = 200;
+const MAX_HELD = 2_000;
+const RETRY_MS = 1_000;
+/** Longest time that writing what waited holds up the hooks. */
+const FLUSH_MS = 50;
+const WAITING_FILE_NAME = 'waiting';
+/** Writing fails for this long before it is said: a file that something else reads for a moment is no failure. */
+const TELL_AFTER_MS = 5_000;
+/** SQLite's codes for a file that cannot be written now: busy, locked, out of memory, read-only, I/O error, damaged, full, cannot open, not a database. */
+const STORAGE_ERRORS: readonly number[] = [5, 6, 7, 8, 10, 11, 13, 14, 26];
+const isStorageError = (error: unknown): boolean => STORAGE_ERRORS.includes(Number((error as { errcode?: unknown } | null)?.errcode) & 0xff);
 
 export interface PersonalStatus {
   readonly enabled: boolean;
@@ -33,8 +43,8 @@ export interface PersonalStatus {
   readonly bytes?: number;
   /** The port the token-usage receiver listens on (D-061); null when it could not start. */
   readonly usage_port?: number | null;
-  /** Why it is on but not open; a fixed code. */
-  readonly problem?: 'settings_invalid' | 'folder_insecure' | 'key_missing' | 'key_unavailable' | 'store_unavailable' | 'viewer_unavailable';
+  /** Why it is on but nothing is kept; a fixed code. With `write_failed` it is open, but its file cannot be written. */
+  readonly problem?: 'write_failed' | 'settings_invalid' | 'folder_insecure' | 'key_missing' | 'key_unavailable' | 'store_unavailable' | 'viewer_unavailable';
 }
 
 export interface ContentInput {
@@ -57,7 +67,8 @@ export interface PersonalController {
   /** Reads the settings again and opens or closes the store to match. */
   reload(): Promise<PersonalStatus>;
   status(): PersonalStatus;
-  content(input: ContentInput): 'stored' | 'duplicate' | 'off' | 'failed';
+  /** `held`: waits in memory until it can be written; if that never happens it is counted as lost. */
+  content(input: ContentInput): 'stored' | 'duplicate' | 'held' | 'off' | 'failed';
   /** A stored Level 1 event of a session, for its conversation's timeline (D-057); only while recording. */
   event(input: { provider: Provider; sessionRef: string; at: string; type: string; activity?: string; project?: string; branch?: string; model?: string }): void;
   /** Budgets that became near or were reached since the last call (D-079). */
@@ -88,8 +99,10 @@ export interface PersonalOptions {
   readonly post?: Post;
   /** The usage receiver's port (D-061); `USAGE_PORT` by default, 0 for any free port, null for none. */
   readonly usagePort?: number | null;
-  /** After each try to open the history: why nothing is recorded although it should be, or `undefined` (D-092). */
+  /** After each try to open the history, and when writing it fails or works again: why nothing is recorded although it should be, or `undefined` (D-092, D-095). */
   readonly onOpened?: (problem: string | undefined) => void;
+  /** Prompts or replies that could not be kept (D-095). */
+  readonly onLost?: (texts: number) => void;
   /** The opaque session reference for a provider session ID, with the same key the hooks use. */
   readonly sessionRef?: (provider: Provider, sessionId: string) => string | undefined;
 }
@@ -104,12 +117,105 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
   let problem: PersonalStatus['problem'];
   let pending: Promise<PersonalStatus> | undefined;
   let closed = false;
-  /** What arrives while the history opens (about a second, longer on a busy computer) waits here, in memory only (D-093). */
-  const held: (() => void)[] = [];
-  const hold = (input: () => void): boolean => {
-    if (store !== undefined || pending === undefined || held.length >= MAX_HELD || !isRecording(readPersonalSettings(options.root))) return false;
-    held.push(input);
-    return true;
+  /**
+   * What arrives while the history opens (about a second, longer on a busy computer; D-093) or cannot be written (D-095)
+   * waits here, in its order and in memory only. A failed write left nothing behind, so trying it again never stores it twice.
+   */
+  const held: { readonly write: (to: PersonalStore) => unknown; readonly text: boolean }[] = [];
+  let retry: NodeJS.Timeout | undefined;
+  let failingSince: number | undefined;
+  const lose = (texts: number) => {
+    if (texts > 0) options.onLost?.(texts);
+  };
+  const texts = () => held.reduce((n, item) => n + (item.text ? 1 : 0), 0);
+  /** How many texts wait, on disk: if this process is ended meanwhile, the next one counts them as lost. A number, no text. */
+  let marked = 0;
+  const mark = () => {
+    const n = texts();
+    if (n === marked) return;
+    marked = n;
+    if (n === 0) rmSync(join(directory, WAITING_FILE_NAME), { force: true });
+    else options.write(directory, WAITING_FILE_NAME, `${n}\n`);
+  };
+  /** Counts what an earlier run left waiting. Only once this is the running reporter. */
+  let countedEarlier = false;
+  const countEarlier = () => {
+    if (countedEarlier) return;
+    countedEarlier = true;
+    try {
+      const n = Number(readFileSync(join(directory, WAITING_FILE_NAME), 'utf8'));
+      if (marked === 0) rmSync(join(directory, WAITING_FILE_NAME), { force: true });
+      if (Number.isInteger(n) && n > 0) lose(Math.min(n, MAX_HELD_TEXTS));
+    } catch {
+      // Nothing was waiting.
+    }
+  };
+  const drop = () => {
+    lose(texts());
+    held.length = 0;
+    mark();
+  };
+  const failing = () => {
+    failingSince ??= Date.now();
+    if (problem === 'write_failed' || Date.now() - failingSince < TELL_AFTER_MS) return;
+    problem = 'write_failed';
+    options.onOpened?.(problem);
+  };
+  /** Writes what waits, oldest first; `all`: without letting anything else in between. */
+  const flush = (all = false) => {
+    clearTimeout(retry);
+    retry = undefined;
+    const started = performance.now();
+    let refused = false;
+    while (store !== undefined && held[0] !== undefined && !refused && (all || performance.now() - started < FLUSH_MS)) {
+      const { write, text } = held[0];
+      try {
+        write(store);
+      } catch (error) {
+        refused = isStorageError(error);
+        if (!refused && text) lose(1); // this one can never be written
+      }
+      if (!refused) held.shift();
+    }
+    mark();
+    if (refused) failing();
+    else if (held.length === 0 && store !== undefined) {
+      failingSince = undefined;
+      if (problem === 'write_failed') {
+        problem = undefined;
+        options.onOpened?.(undefined);
+      }
+    }
+    if (store !== undefined && held.length > 0 && !closed) {
+      retry = setTimeout(flush, refused ? RETRY_MS : 0);
+      retry.unref();
+    }
+  };
+  /** Writes now, or as soon as it is possible. */
+  const keep = (text: boolean, write: (to: PersonalStore) => unknown): unknown => {
+    if ((store === undefined && pending === undefined) || !isRecording(readPersonalSettings(options.root))) return 'off';
+    if (store !== undefined && held.length === 0) {
+      try {
+        return write(store);
+      } catch (error) {
+        if (!isStorageError(error)) {
+          if (text) lose(1);
+          return 'failed';
+        }
+        failing();
+      }
+    }
+    if (held.length >= MAX_HELD || (text && texts() >= MAX_HELD_TEXTS)) {
+      if (text) lose(1);
+      return 'failed';
+    }
+    held.push({ write, text });
+    mark();
+    if (store !== undefined && retry === undefined) {
+      retry = setTimeout(flush, RETRY_MS);
+      retry.unref();
+    }
+    return 'held';
   };
   // Addresses are in the encrypted store, so nothing can be sent while it is closed.
   const webhooks = createWebhooks({ store: () => store, ...(options.post === undefined ? {} : { post: options.post }) });
@@ -141,12 +247,17 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
   const status = (): PersonalStatus => {
     const settings = readPersonalSettings(options.root);
     if (settings === undefined) return { enabled: false, open: false, problem: 'settings_invalid' };
-    const base = { enabled: settings.enabled, open: store !== undefined, recording: store !== undefined && isRecording(settings), retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes, ...(store === undefined ? {} : { usage_port: usage?.port ?? null }) };
-    if (store === undefined) return problem === undefined ? base : { ...base, problem };
-    return { ...base, ...store.stats() };
+    const base = { enabled: settings.enabled, open: store !== undefined, recording: store !== undefined && isRecording(settings) && problem === undefined, retention_days: settings.retentionDays, max_megabytes: settings.maxMegabytes, ...(store === undefined ? {} : { usage_port: usage?.port ?? null }) };
+    const known = problem === undefined ? base : { ...base, problem };
+    try {
+      return store === undefined ? known : { ...known, ...store.stats() };
+    } catch {
+      return known; // the file cannot even be read now
+    }
   };
 
   const open = async (): Promise<PersonalStatus> => {
+    countEarlier();
     problem = undefined;
     const settings = readPersonalSettings(options.root);
     if (settings === undefined) {
@@ -155,6 +266,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       return status();
     }
     if (!settings.enabled) {
+      flush(true);
       noted(false);
       await shut();
       return status();
@@ -183,7 +295,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     key.fill(0);
     if (store === undefined) return fail('store_unavailable');
     noted(isRecording(settings));
-    for (const add of held.splice(0)) add();
+    flush(closed);
     insights = await import('./personal-insights.js');
     if (viewer === undefined) {
       const { startViewer } = await import('./personal-viewer.js');
@@ -220,15 +332,13 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     if (options.usagePort !== null && options.sessionRef !== undefined && token !== undefined) {
       const refOf = options.sessionRef;
       usage = await startUsageReceiver((records) => {
-        if (store === undefined || !isRecording(readPersonalSettings(options.root))) return;
-        store.addUsage(
-          ...records.flatMap((record) => {
-            const sessionRef = refOf(record.provider, record.sessionId);
-            // Antigravity's request ID is kept only as a hash with this computer's key (D-089).
-            const requestKey = record.provider === 'antigravity' ? refOf('antigravity', record.requestKey) : record.requestKey;
-            return sessionRef === undefined || requestKey === undefined ? [] : [{ ...record, sessionRef, requestKey }];
-          }),
-        );
+        const rows = records.flatMap((record) => {
+          const sessionRef = refOf(record.provider, record.sessionId);
+          // Antigravity's request ID is kept only as a hash with this computer's key (D-089).
+          const requestKey = record.provider === 'antigravity' ? refOf('antigravity', record.requestKey) : record.requestKey;
+          return sessionRef === undefined || requestKey === undefined ? [] : [{ ...record, sessionRef, requestKey }];
+        });
+        keep(false, (to) => to.addUsage(...rows));
       }, token, options.usagePort ?? USAGE_PORT);
     }
     purgeTimer = setInterval(() => {
@@ -253,35 +363,27 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
         tell();
         if (pending !== next) return; // another one is waiting
         pending = undefined;
-        held.length = 0;
+        if (store === undefined) drop();
       });
       pending = next;
       return next;
     },
     status,
     content(input) {
-      if (hold(() => controller.content(input))) return 'stored';
-      if (store === undefined || !isRecording(readPersonalSettings(options.root))) return 'off';
-      try {
-        if (input.kind === 'closing_prompt') return input.text === null ? 'failed' : store.confirmPrompt({ sessionRef: input.sessionRef, at: input.at, text: input.text, truncated: input.truncated });
-        return input.kind === 'prompt'
-          ? input.text === null
-            ? 'failed'
-            : store.addPrompt({ provider: input.provider, sessionRef: input.sessionRef, ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }), at: input.at, text: input.text, truncated: input.truncated, ...(input.turnKey === undefined ? {} : { turnKey: input.turnKey }) })
-          : store.addResponse({ provider: input.provider, sessionRef: input.sessionRef, at: input.at, text: input.text, truncated: input.truncated, ...(input.turnKey === undefined ? {} : { turnKey: input.turnKey }) });
-      } catch {
-        return 'failed';
-      }
+      const { provider, sessionRef, sessionId, kind, turnKey, at, text, truncated } = input;
+      if (text === null && kind !== 'response') return 'failed';
+      const turn = turnKey === undefined ? {} : { turnKey };
+      return keep(text !== null, (to) =>
+        kind === 'response'
+          ? to.addResponse({ provider, sessionRef, at, text, truncated, ...turn })
+          : kind === 'closing_prompt'
+            ? to.confirmPrompt({ sessionRef, at, text: text as string, truncated })
+            : to.addPrompt({ provider, sessionRef, ...(sessionId === undefined ? {} : { sessionId }), at, text: text as string, truncated, ...turn }),
+      ) as ReturnType<PersonalController['content']>;
     },
     event(input) {
-      if (hold(() => controller.event(input))) return;
       // Nothing is kept while recording is off or paused, not even metadata (EXP-4.37: counts were kept while paused).
-      if (store === undefined || !isRecording(readPersonalSettings(options.root))) return;
-      try {
-        store.addEvent(input);
-      } catch {
-        // Metadata for the timeline only; never affects the event.
-      }
+      keep(false, (to) => to.addEvent(input));
     },
     notify: (note) => webhooks.notify(note),
     budgetAlerts() {
@@ -293,6 +395,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     },
     deleteAll(everything = false) {
       held.length = 0;
+      mark();
       try {
         if (store !== undefined) {
           store.deleteAll(everything);
@@ -310,6 +413,8 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       closed = true;
       webhooks.close();
       if (held.length > 0) await pending; // what waits is written first
+      flush(true);
+      drop();
       await shut();
     },
   };

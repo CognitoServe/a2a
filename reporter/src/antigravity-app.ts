@@ -11,10 +11,11 @@ import { spawn, spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { delimiter, isAbsolute, join } from 'node:path';
+import { delimiter, dirname, isAbsolute, join } from 'node:path';
 
 import { windowsPowerShellEnv } from './key-store-windows.js';
 import { ANTIGRAVITY_HOOK_EVENTS, ANTIGRAVITY_MIN } from './providers/antigravity.js';
+import { isFullPath } from './programs.js';
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -35,7 +36,7 @@ export function antigravityConfigDir(env: NodeJS.ProcessEnv = process.env): stri
 export function antigravityPrograms(env: NodeJS.ProcessEnv = process.env): Partial<Record<AntigravityProgram, string>> {
   const local = env['LOCALAPPDATA'];
   const found: Partial<Record<AntigravityProgram, string>> = {};
-  const first = (paths: readonly string[]) => paths.find((path) => isAbsolute(path) && existsSync(path));
+  const first = (paths: readonly string[]) => paths.find((path) => isFullPath(path) && existsSync(path));
   const base = local !== undefined && isAbsolute(local) ? [local] : [];
   const app = first(base.map((dir) => join(dir, 'Programs', 'Antigravity', 'Antigravity.exe')));
   const ide = first(base.map((dir) => join(dir, 'Programs', 'Antigravity IDE', 'Antigravity IDE.exe')));
@@ -63,7 +64,7 @@ export function antigravityVersions(env: NodeJS.ProcessEnv = process.env): Antig
   const versions: Partial<Record<AntigravityProgram, string | null>> = {};
   for (const [program, path] of Object.entries(antigravityPrograms(env)) as [AntigravityProgram, string][]) {
     const command = versionCommand(program, path, env);
-    const result: SpawnSyncReturns<string> = spawnSync(command.file, command.args, { encoding: 'utf8', timeout: 20_000, windowsHide: true, env: command.env });
+    const result: SpawnSyncReturns<string> = spawnSync(command.file, command.args, { encoding: 'utf8', timeout: 20_000, windowsHide: true, cwd: dirname(command.file), env: command.env });
     versions[program] = versionIn(result.stdout);
   }
   return versions;
@@ -78,7 +79,7 @@ export async function antigravityVersion(env: NodeJS.ProcessEnv = process.env): 
     const command = versionCommand(program, path, env);
     const text = await new Promise<string>((resolve) => {
       try {
-        const child = spawn(command.file, command.args, { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: command.env, timeout: 20_000 });
+        const child = spawn(command.file, command.args, { windowsHide: true, cwd: dirname(command.file), stdio: ['ignore', 'pipe', 'ignore'], env: command.env, timeout: 20_000 });
         let out = '';
         child.stdout.on('data', (chunk: Buffer) => {
           if (out.length < 200) out += chunk.toString('utf8');

@@ -25,7 +25,8 @@ export type Block =
 export function parseMarkdown(source: string): Block[] {
   const inline = (text: string): Inline[] => {
     const out: Inline[] = [];
-    const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|(?<![\w])_([^_\n]+)_(?![\w])|\[([^\]\n]+)\]\(([^)\s]+)\)/g;
+    // No part may reach past the character it starts with, or a long run of `[` takes minutes (FA-05).
+    const pattern = /`([^`\n]+)`|\*\*([^*\n]+)\*\*|__([^_\n]+)__|\*([^*\n]+)\*|(?<![\w])_([^_\n]+)_(?![\w])|\[([^[\]\n]+)\]\(([^)\s[]+)\)/g;
     let last = 0;
     for (const m of text.matchAll(pattern)) {
       const at = m.index ?? 0;

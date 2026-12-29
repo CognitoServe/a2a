@@ -7,7 +7,7 @@ At least one of the agents should be installed: Claude Code, Codex or Antigravit
 From [Releases](https://github.com/CognitoServe/a2a/releases) take `A2A_<version>_x64-setup-UNSIGNED.exe` and `SHA256SUMS.txt`. Then, in PowerShell:
 
 ```powershell
-Get-FileHash "$env:USERPROFILE\Downloads\A2A_0.2.12_x64-setup-UNSIGNED.exe"
+Get-FileHash "$env:USERPROFILE\Downloads\A2A_0.2.13_x64-setup-UNSIGNED.exe"
 ```
 
 The long number must be the one in `SHA256SUMS.txt`. If it is not, delete the file. A matching number means the download is complete and
@@ -18,7 +18,8 @@ cannot tell who made the file. Go on only if you got it from the page above and 
 please leave the protection on. Wait for a signed version, or [build A2A yourself](DEVELOPMENT.md).
 
 ## 2. Install
-Run the installer and keep the proposed folder: other folders can be writable for other people on the computer.
+Run the installer and keep the proposed folder. A2A installs only inside your own user folder, because other people on the computer may be able to
+change programs elsewhere.
 If Windows' WebView2 is missing, the installer gets it from Microsoft. Windows 11 has it.
 
 ## 3. Set up (about two minutes)

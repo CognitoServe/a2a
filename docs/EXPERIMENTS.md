@@ -2412,3 +2412,19 @@ Test build, own folders, invented data. Scripts: `docs/testing/beta-release/`.
 Invented data (`demo.mjs`), in a browser. All ten pages load again in place, without an error: title, content and scroll position the same. Kept: agent and period filters, the *Compare* tab, one project, the open conversation and its mark
 in the list, a search. A new library item appears. Typed text: asked first; *No* keeps it, *Yes* gives it up. Leaving the page meanwhile stays left. Three quick clicks load once. No overflow at 640 pixels. `installed.mjs` checks six pages in
 the installed test app.
+
+## EXP-4.82 — Final security remediation (2026-12-29)
+Each finding was reproduced first, corrected (D-095), and the same script run again. Invented data, own folders, a test build; the real program, its data and the agents' settings were only read. Evidence and scripts stay outside the repository.
+- **History that cannot be written:** with the file locked, 4 of 4 prompts were lost while the status said *Recording*. Now all are kept and written once and in order, and after five seconds the status, the page and one notification say it. The same on a
+  really full disk (12 MB file system in a container): 6 of 6 texts waited, none was lost or stored twice. The 201st waiting text is refused and counted; four texts that a killed run held are counted at the next start.
+- **Texts that held up the reporter:** a summary of 40 hostile replies blocked it for 9.5 s and 4 of 5 texts sent meanwhile were lost; now it takes 0.25 s, all five arrive and no hook waits. Longest block for one request before and after: summary 19.8 s and 0.1 s, picking a session up
+  12.2 s and 0.05 s, *Overview* 1.8 s and 0.2 s, storing a text of 40,000 different words 1.0 s and 0.2 s. Twenty hostile patterns of 256 KB are each cleaned, titled and parsed in under half a second. The largest page (30 turns of 512 KB) still takes about 0.4 s.
+- **Planted programs:** an invented `claude.exe` and `codex.cmd` in the current folder answered the version question; now they do not, also with `.` in `PATH`.
+- **Clock ten years ahead:** 13 conversations became 0; now all stay. Deleting by age still works day by day, and after 40 days away one day later.
+- **Installer:** four folders outside the user's own are refused silently (exit code 4) and nothing stays there; at first an empty folder stayed. None of 21 invented DLLs beside the installer, and none in the program's current folder, was loaded.
+  Only the account itself, SYSTEM and administrators can change the installed program. On this computer Codex gives its sandbox accounts write access to the temporary folder, where every NSIS installer unpacks a helper for some seconds: not A2A's to change.
+- **Window:** WebView2 asked `config.edge.skype.com` and `ecs.nel.measure.office.net` in two of two runs, and not since the change. In a longer run it fetched its own component updates from Microsoft (`edge.microsoft.com` and its download server); that stays. The reporter and the app itself had no connection to another computer. The page can neither fetch from elsewhere nor use Tauri's own commands.
+- **Data on disk:** no word of an invented conversation is readable in A2A's folder or in WebView2's.
+- **Rust advisories** for `zbus` and `zvariant` (RUSTSEC-2026-0724, 0371, 0370, 0372): both are Linux parts; `cargo tree` for the Windows target does not contain them.
+- **Old backups:** the 77 readable files are now also in one encrypted backup; restored to a new folder, all 77 equal the originals. The originals were not touched.
+- **Not tried:** a second computer, another Windows account, a real restart, Windows' warning for a downloaded file, the refusal message by hand.

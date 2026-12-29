@@ -77,8 +77,9 @@ export async function devicesView() {
 export function missed(s): [string, string][] {
   const gap = (s.gaps || []).filter((g) => g.reason === 'not_running' && Date.now() - Date.parse(g.to) < 86_400_000).pop();
   return [
-    ...(s.history_closed ? [['Not recording since', when(s.history_closed.since) + ': A2A cannot open your history. Settings, Details says why.'] as [string, string]] : []),
+    ...(s.history_closed ? [['Not recording since', when(s.history_closed.since) + (s.history_closed.problem === 'write_failed' ? ': A2A cannot write your history (the disk is full, or another program holds the file). It keeps trying.' : ': A2A cannot open your history. Settings, Details says why.')] as [string, string]] : []),
     ...(gap ? [['Last gap', when(gap.from) + ' to ' + when(gap.to) + ': the computer was off, or A2A was not running.'] as [string, string]] : []),
+    ...(s.texts_lost ? [['Texts not kept', plural(s.texts_lost, 'prompt or reply', 'prompts and replies') + ' of the last 7 days: A2A did not answer in time, was not running, or could not write its history.'] as [string, string]] : []),
     ...(s.events_lost ? [['Not recorded', plural(s.events_lost, 'event') + ' of the last 7 days. Some sessions can show an old state.'] as [string, string]] : []),
   ];
 }

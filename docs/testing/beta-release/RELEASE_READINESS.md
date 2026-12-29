@@ -1,4 +1,4 @@
-# Is 0.2.12 ready for a beta?
+# Is 0.2.13 ready for a beta?
 
 State of 2026-12-29. **Ready for the owner to push and rehearse. Not released, and not tried by anyone except its developer.**
 

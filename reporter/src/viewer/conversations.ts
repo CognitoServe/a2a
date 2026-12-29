@@ -11,8 +11,9 @@ const health = (dot: string, title: string, state: string, detail: string) => { 
 /** The recording state in the header, and the foot of the sidebar. */
 export async function status() {
   const s = await api('/api/status');
-  const rec = $('rec'); rec.className = 'rec ' + (s.recording ? 'on' : 'off'); rec.textContent = s.recording ? 'Recording' : 'Paused';
-  const t = $('toggle'); t.hidden = false; t.textContent = s.recording ? 'Pause recording' : 'Resume recording';
+  const rec = $('rec'); rec.className = 'rec ' + (s.recording ? 'on' : 'off'); rec.textContent = s.problem ? 'Not saving' : s.recording ? 'Recording' : 'Paused';
+  rec.title = s.problem ? 'A2A cannot write your history: the disk is full, or another program holds the file. A2A keeps trying. Your agents are not affected.' : '';
+  const t = $('toggle'); t.hidden = Boolean(s.problem); t.textContent = s.recording ? 'Pause recording' : 'Resume recording';
   t.onclick = async () => { await api('/api/recording/' + (s.recording ? 'pause' : 'resume'), { method: 'POST' }).catch(fail); await status(); };
   const heard = Object.values<string | null>(s.last_event_at || {}).filter(Boolean).sort() as string[];
   $('foot').replaceChildren(
@@ -88,7 +89,7 @@ function turnView(t, isLast, ended, events, ts, conversation) {
   const save = (kind: string, text: string, part: Node) => saveButton(kind, text, part, { session_ref: conversation.session_ref, seq: t.seq }, conversation.project);
   const box = el('article', 'turn'); box.id = 'turn-' + t.seq; box.append(turnStrip(ts, t.model));
   const p = el('div', 'part'); const pl = el('div', 'label'); pl.append(el('span', 'you', 'You wrote'), el('span', null, when(t.prompt_at)));
-  p.append(pl, t.prompt === null ? el('p', 'muted', 'No prompt recorded for this turn. It may have started without a typed prompt (for example after a background task), or its prompt was not observed.') : el('div', 'prompt', t.prompt));
+  p.append(pl, t.damaged?.includes('prompt') ? el('p', 'state fail', 'This prompt was kept, but its stored copy is damaged and cannot be read.') : t.prompt === null ? el('p', 'muted', 'No prompt recorded for this turn. It may have started without a typed prompt (for example after a background task), or its prompt was not observed.') : el('div', 'prompt', t.prompt));
   if (t.prompt !== null) pl.append(save('prompt', t.prompt, p));
   if (t.prompt_truncated) p.append(el('div', 'cut', 'Cut at 256 KB.'));
   const r = el('div', 'part'); const rl = el('div', 'label'); rl.append(el('span', 'agent', "Agent's final message"), el('span', null, when(t.response_at)));
@@ -99,7 +100,8 @@ function turnView(t, isLast, ended, events, ts, conversation) {
     raw.onclick = () => { plain = !plain; raw.textContent = plain ? 'Show formatted' : 'Show as text'; body.replaceChildren(plain ? el('pre', null, t.response) : markdown(t.response)); };
     rl.append(raw, save('solution', t.response, body)); r.append(body);
     if (t.response_truncated) r.append(el('div', 'cut', 'Cut at 256 KB.'));
-  } else if (t.response_status === 'unavailable') r.append(el('p', 'state', 'The turn ended. Antigravity does not give its replies to A2A; read this one in Antigravity.'));
+  } else if (t.damaged?.includes('response')) r.append(el('p', 'state fail', 'This message was kept, but its stored copy is damaged and cannot be read.'));
+  else if (t.response_status === 'unavailable') r.append(el('p', 'state', 'The turn ended. Antigravity does not give its replies to A2A; read this one in Antigravity.'));
   else if (t.response_status === 'none') r.append(el('p', 'state', 'The agent reported no final message for this turn.'));
   else if (t.response_status === 'failed') r.append(el('p', 'state fail', 'The turn failed, as reported by the agent. There is no final message.'));
   else if (isLast && !ended) r.append(el('p', 'state wait', 'Running, or stopped before it finished. A final message appears here if the agent sends one.'));

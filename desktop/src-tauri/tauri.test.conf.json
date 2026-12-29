@@ -12,7 +12,8 @@
         "minWidth": 380,
         "minHeight": 480,
         "create": false,
-        "center": true
+        "center": true,
+        "additionalBrowserArgs": "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --disable-background-networking"
       }
     ]
   },

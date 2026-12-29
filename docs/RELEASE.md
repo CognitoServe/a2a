@@ -16,8 +16,8 @@ What must be true before: [RELEASE_CHECKLIST.md](testing/beta-release/RELEASE_CH
 3. **Rehearse:** *Actions → release → Run workflow*. Same checks and files, no draft. Look at the result under *Artifacts*.
 4. **Tag that commit:**
    ```powershell
-   git tag v0.2.12
-   git push origin v0.2.12
+   git tag v0.2.13
+   git push origin v0.2.13
    ```
    If a check fails, or the tag and the version differ, or the description is missing, there is no draft.
 5. **Look at the draft:** download the installer from it, compare its SHA-256 with `SHA256SUMS.txt`, install it on a computer that has never had A2A.

@@ -1,6 +1,6 @@
 # Privacy
 
-A2A has no cloud, no account of its own and no telemetry. **It sends nothing to its developer.** This page describes version 0.2.12.
+A2A has no cloud, no account of its own and no telemetry. **It sends nothing to its developer.** This page describes version 0.2.13.
 
 ## What is recorded, and where
 
@@ -16,16 +16,20 @@ A2A has no cloud, no account of its own and no telemetry. **It sends nothing to 
 
 In a team you can choose to share how many sessions, prompts and tool runs you had. Token numbers and costs are never shared.
 
+**If a prompt contains a password or key, it is kept too,** as you wrote it: A2A does not look for secrets in your texts. You can delete that conversation.
+
 **Never recorded:** what a command was, its output, file contents, the agents' hidden reasoning, and the agents' own transcript files.
 A2A does not open transcripts. It passes through the hook data the agent hands it, keeps the fields above and drops the rest.
 
 ## What leaves this computer
-Nothing, unless you turn on one of these:
+Nothing of yours, unless you turn on one of these:
 - **A team server** you connect to: the activity in the first row and the names you gave. Never prompts, replies, commands, file names or contents.
   Your team sees as much of it as you choose. Handoffs and notes contain what you write in them.
 - **Slack, Discord or a webhook** you add: the notifications you choose, and a report when you press *Send*.
 - **GitHub** repositories you choose: A2A reads their pull requests, issues, commits and checks. It cannot change anything there.
 - **Installing:** if Windows' WebView2 is missing, the installer gets it from Microsoft. Windows 11 has it.
+- **WebView2 itself:** it is Microsoft's program that draws A2A's window. While the window is open it can ask Microsoft for its own updates. It passes on
+  nothing that A2A shows or keeps.
 
 ## What A2A changes on your computer
 - **Hooks** in the settings of the agents you connect (Claude Code `settings.json`, Codex and Antigravity `hooks.json`).

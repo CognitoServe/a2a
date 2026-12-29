@@ -2,7 +2,23 @@
 
 What changed for a person who uses A2A. Why and how it was tested: [decisions](docs/DECISIONS.md), [experiments](docs/EXPERIMENTS.md).
 
-## 0.2.12 (beta, not released yet)
+## 0.2.13 (beta, not released yet)
+**Fixed**
+- When the history file cannot be written, for example on a full disk, A2A now says so, keeps up to 200 texts waiting and writes each once when it can.
+  Texts that could not be kept are counted under *Devices and connections*.
+- Certain long texts made the dashboard and, for some seconds, the recording stand still.
+- A computer clock that was years ahead for a moment made A2A delete the history as too old. A2A now waits a day before it believes such a leap.
+- A stored text that is damaged is shown as damaged, not as if there had been none.
+
+**Security**
+- A2A looks for the agents' programs only in the folders of `PATH`, never in the current folder.
+- The settings and the list of notifications moved into the folder that only your Windows account can read.
+- Changing an agent's settings leaves no temporary copy behind, also when it fails.
+- The installer refuses folders outside your user folder, where other accounts could change the program.
+- WebView2, Microsoft's program that draws the window, no longer asks Microsoft for test settings. Its own updates stay on; the privacy page says so now.
+- Before you turn the history on, A2A says that passwords and keys in your prompts are kept too.
+
+## 0.2.12 (not released)
 **New**
 - One dashboard in one window, opened directly by the app: Overview, Live agents, Token usage, Parallel activity, Conversations, Projects,
   Activity history, Library, Devices and connections, Settings. No server or account.

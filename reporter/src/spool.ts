@@ -8,7 +8,7 @@
  * The event ID also travels with the live request, so an event whose answer got lost is not counted twice.
  */
 
-import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeSync } from 'node:fs';
+import { appendFileSync, closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, renameSync, unlinkSync, writeFileSync, writeSync } from 'node:fs';
 import { join } from 'node:path';
 
 export const SPOOL_DIRECTORY = 'spool';
@@ -41,6 +41,32 @@ export function keepEvent(reporterDirectory: string, eventId: string, at: number
   } catch {
     if (temporary !== undefined) remove(temporary);
     return false;
+  }
+}
+
+/** What was lost, with its time and a fixed reason, one line each: written by the hooks and the reporter, read by `status`. */
+export const FAILURES_FILE_NAME = 'hook-failures.log';
+export const MAX_FAILURES_BYTES = 64 * 1024;
+
+/** Notes prompts or replies that the reporter could not keep (D-095). Never throws. */
+export function noteLostTexts(reporterDirectory: string, texts: number): void {
+  try {
+    appendFileSync(join(reporterDirectory, FAILURES_FILE_NAME), `${new Date().toISOString()} text_lost\n`.repeat(texts));
+  } catch {
+    // The status says that nothing is being kept, as long as that lasts.
+  }
+}
+
+/** Keeps the newer half of a full list: a full one would hide every later loss. */
+export function trimFailures(reporterDirectory: string): void {
+  const file = join(reporterDirectory, FAILURES_FILE_NAME);
+  try {
+    const text = readFileSync(file, 'utf8');
+    if (text.length < (MAX_FAILURES_BYTES * 3) / 4) return;
+    const half = text.slice(-MAX_FAILURES_BYTES / 2);
+    writeFileSync(file, half.slice(half.indexOf('\n') + 1));
+  } catch {
+    // None yet, or in use: next time.
   }
 }
 

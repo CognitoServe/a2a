@@ -21,10 +21,10 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { isProvider } from './event.js';
 import type { PersonalStore } from './personal-store.js';
-import { deriveStatus, summarizeConversation, type SessionSummary } from './personal-summary.js';
+import { deriveStatus, summarizeStored, type SessionSummary } from './personal-summary.js';
 import { VIEWER_ASSETS, viewerScript } from './personal-viewer-assets.js';
 import type { UsageFilter } from './usage-report.js';
-import { answerWorkspace, SEEN, type Answer, type ViewerAccess, type WorkspaceRequest } from './workspace.js';
+import { answerWorkspace, latestOf, SEEN, type Answer, type ViewerAccess, type WorkspaceRequest } from './workspace.js';
 
 const IDLE_MS = 12 * 60 * 60_000;
 const MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -143,16 +143,17 @@ export async function startViewer(
   let usageCache: { readonly key: string; readonly value: Promise<object> } | undefined;
   let activityCache: { readonly key: string; readonly value: Promise<object> } | undefined;
   const summaries = new Map<string, { readonly key: string; readonly value: SessionSummary }>();
-  const summaryOf = (history: PersonalStore, ref: string): SessionSummary | undefined => {
-    const found = history.conversation(ref);
+  const summaryOf = async (history: PersonalStore, ref: string): Promise<SessionSummary | undefined> => {
+    const found = history.conversation(ref, { limit: 1 });
     if (found === undefined) {
       summaries.delete(ref);
       return undefined;
     }
-    const key = `${found.conversation.last_at}|${found.turns.length}|${found.timeline.length}|${found.usage.length}|${found.ended}|${Math.floor(Date.now() / 60_000)}`;
+    const key = `${found.conversation.last_at}|${found.conversation.turns}|${found.conversation.last_event?.at}|${found.usage.length}|${found.ended}|${history.stats().changes}|${Math.floor(Date.now() / 60_000)}`;
     const cached = summaries.get(ref);
     if (cached?.key === key) return cached.value;
-    const value = summarizeConversation(found);
+    const value = await summarizeStored((page) => history.conversation(ref, page));
+    if (value === undefined) return undefined;
     summaries.delete(ref);
     summaries.set(ref, { key, value });
     if (summaries.size > 64) summaries.delete(summaries.keys().next().value as string);
@@ -215,8 +216,11 @@ export async function startViewer(
     }
     const parts = url.pathname.split('/');
     if (request.method === 'GET' && parts.length === 5 && parts[2] === 'conversations' && SESSION_REF.test(parts[3] ?? '') && parts[4] === 'summary') {
-      const summary = summaryOf(history, parts[3] as string);
-      return summary === undefined ? send(response, 404, { error: 'not_found' }) : send(response, 200, summary);
+      void summaryOf(history, parts[3] as string).then(
+        (summary) => (summary === undefined ? send(response, 404, { error: 'not_found' }) : send(response, 200, summary)),
+        () => send(response, 500, { error: 'internal_error' }), // the history was closed meanwhile
+      );
+      return;
     }
     if (request.method === 'GET' && url.pathname === '/api/find') {
       // Search and filters (D-063): everything stays in this process; states use the same rules as the list.
@@ -296,7 +300,7 @@ export async function startViewer(
         const value = history.timeReport(filter, access.gaps?.()).then((report) => {
           // The agent's own words for the most recent sessions (decrypted here only, never stored).
           const agent_reports = [...report.sessions].sort((a, b) => b.last_at.localeCompare(a.last_at)).slice(0, 15).flatMap((s) => {
-            const summary = summaryOf(history, s.session_ref);
+            const summary = latestOf(history)(s.session_ref);
             return summary === undefined || (summary.reported.length === 0 && summary.problems.length === 0)
               ? []
               : [{ session_ref: s.session_ref, title: s.title, provider: s.provider, last_at: s.last_at, reported: summary.reported.slice(-1).map((r) => r.text), problems: summary.problems }];
@@ -418,11 +422,26 @@ async function writeExport(response: ServerResponse, refs: readonly string[], st
       const found = store()?.conversation(ref); // deleted meanwhile: left out
       if (found === undefined) continue;
       const { conversation, turns, timeline, usage, timeline_capped } = found;
-      const room = response.write(`${count === 0 ? '' : ','}\n${JSON.stringify({ ...conversation, turns, timeline, usage, timeline_capped, usage_capped: usage.length >= 20_000 })}`);
-      count += 1;
-      // Waits for the browser, and lets the hooks' requests through in between.
-      await new Promise<void>((resolve) => (room || response.destroyed ? setImmediate(resolve) : response.once('drain', resolve).once('close', resolve)));
+      // Waits for the browser, and lets the hooks' requests through in between: after each turn, which can be 512 KB.
+      const write = async (text: string) => {
+        const room = response.write(text);
+        await new Promise<void>((resolve) => {
+          if (room || response.destroyed) return void setImmediate(resolve);
+          const go = () => {
+            response.off('drain', go).off('close', go);
+            resolve();
+          };
+          response.on('drain', go).on('close', go);
+        });
+      };
+      await write(`${count === 0 ? '' : ','}\n${JSON.stringify({ ...conversation, timeline, usage, timeline_capped, usage_capped: usage.length >= 20_000 }).slice(0, -1)},"turns":[`);
+      for (const [i, turn] of turns.entries()) {
+        if (response.destroyed) return;
+        await write(`${i === 0 ? '' : ','}${JSON.stringify(turn)}`);
+      }
       if (response.destroyed) return;
+      await write(']}');
+      count += 1;
     }
     response.end(`\n],\n"count": ${count},\n"not_included": ["library (has its own export)", "budgets, notification destinations and GitHub connection (settings)"]\n}\n`);
   } catch {

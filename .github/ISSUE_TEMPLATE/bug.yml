@@ -16,7 +16,7 @@ body:
     attributes: { label: "How can someone else see it?", placeholder: "1. …\n2. …" }
   - type: input
     id: version
-    attributes: { label: "A2A version", description: "Top right in A2A's window", placeholder: "0.2.12" }
+    attributes: { label: "A2A version", description: "Top right in A2A's window", placeholder: "0.2.13" }
     validations: { required: true }
   - type: input
     id: windows

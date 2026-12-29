@@ -75,7 +75,7 @@ import { scanAgents, startDiscovery } from './discovery.js';
 import { createClosedAppTracker, createExitTracker, openUnreported, readClaudeRegistry } from './process-exit.js';
 import { createIntegrationWatch, hookStates } from './integrations.js';
 import { createLive, LIVE_FILE_NAME } from './live.js';
-import { createNotifier, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, type HistoryEntry, type Notifier } from './notify.js';
+import { createNotifier, moveNotifyFiles, NOTIFY_FILE, NOTIFY_HISTORY_FILE, parseNotifySettings, readNotifySettings, type HistoryEntry, type Notifier } from './notify.js';
 import { deriveSessionRef } from './session-ref.js';
 import { createSender, isValidToken, parseServerUrl, post, type Connection, type DeliveryStats, type Sender } from './sender.js';
 import { ACTIVITY_EVENT_TYPES, PROVIDERS, type Provider } from './event.js';
@@ -87,7 +87,7 @@ import { createPersonalController, type PersonalController } from './personal.js
 import { dpapiProtector, type KeyProtector } from './personal-key.js';
 import { MAX_TEXT_BYTES, readPersonalSettings } from './personal-settings.js';
 import { readGaps, startHealth } from './health.js';
-import { keptEvents, MAX_SPOOL_AGE_MS, remove as removeKept, SPOOL_DIRECTORY, STOPPED_FILE_NAME } from './spool.js';
+import { keptEvents, MAX_SPOOL_AGE_MS, noteLostTexts, remove as removeKept, SPOOL_DIRECTORY, STOPPED_FILE_NAME, trimFailures } from './spool.js';
 import { isActivity, isBranchName, isEventId, isRepositoryLabel, validateEvent } from './validate.js';
 
 export { REJECTION_REASONS, type Counters, type RejectionReason } from './ipc.js';
@@ -298,13 +298,13 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
       history: {
         read: () => {
           try {
-            const parsed: unknown = JSON.parse(readFileSync(join(root, NOTIFY_HISTORY_FILE), 'utf8'));
+            const parsed: unknown = JSON.parse(readFileSync(join(directory, NOTIFY_HISTORY_FILE), 'utf8'));
             return Array.isArray(parsed) ? (parsed as HistoryEntry[]) : [];
           } catch {
             return [];
           }
         },
-        write: (entries) => void writeAtomically(root, NOTIFY_HISTORY_FILE, `${JSON.stringify(entries)}\n`),
+        write: (entries) => void writeAtomically(directory, NOTIFY_HISTORY_FILE, `${JSON.stringify(entries)}\n`),
       },
     });
     // For the desktop app's tray (D-075).
@@ -333,11 +333,12 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
         health.history(problem);
         notifier.recording(problem === undefined);
       },
+      onLost: (texts) => noteLostTexts(directory, texts),
       notifications: {
         read: () => readNotifySettings(root),
         save: (value) => {
           const parsed = parseNotifySettings(value);
-          return parsed !== undefined && writeAtomically(root, NOTIFY_FILE, `${JSON.stringify(parsed, null, 2)}\n`);
+          return parsed !== undefined && writeAtomically(directory, NOTIFY_FILE, `${JSON.stringify(parsed, null, 2)}\n`);
         },
         history: () => notifier.history(),
       },
@@ -448,6 +449,8 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
     } catch {
       // Without it hooks record a lost event instead of keeping it.
     }
+    moveNotifyFiles(root);
+    trimFailures(directory);
     const health = startHealth(directory, (name, content) => writeAtomically(directory, name, content));
     let drainTimer: NodeJS.Timeout | undefined;
     const ready = service;
@@ -1038,7 +1041,7 @@ function createService(options: ServiceOptions) {
         truncated,
         ...(typeof turn === 'string' ? { turnKey: turn } : {}),
       });
-      if (result === 'stored' || result === 'duplicate') answer({ type: 'result', ok: true, duplicate: result === 'duplicate' });
+      if (result === 'stored' || result === 'duplicate' || result === 'held') answer({ type: 'result', ok: true, duplicate: result === 'duplicate', ...(result === 'held' ? { held: true } : {}) });
       else answer({ type: 'result', ok: false, code: result === 'off' ? 'unavailable' : 'internal_error' });
     }
 

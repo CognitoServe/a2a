@@ -848,6 +848,23 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-095 — What the final security review changed (2026-12-29)
+- **Texts that cannot be written wait, and it is said.** A failed write was answered like a stored one. Now `personal.ts` keeps what fails with a storage error of SQLite (full, locked, read-only, damaged) in order and in memory: at most 200 texts
+  and 2,000 entries, tried again every second, for at most 50 ms at a time. SQLite undoes a failed write completely, so trying again cannot store twice; deleting old conversations after a stored text no longer counts as its failure. After five
+  seconds the state is `write_failed`: status, dashboard, window and one notification say so, and the time becomes a gap as in D-092. What is given up is counted as `text_lost`; a number in `personal/waiting` lets the next start count what a killed one held.
+  Rejected: a queue on disk, because the usual cause is a full disk, and texts would need their own encryption and clean-up.
+- **No text can hold up the hooks.** The reporter answers hooks and draws the dashboard's data in one process. Patterns that looked ahead without a limit are replaced by single passes; a summary is made ten turns at a time and lets others in between; search
+  reads only the texts it shows; an export goes turn by turn. Search finds the first 10,000 different words of a text. Rejected: a second process or thread, more to go wrong for the same result.
+- **Programs are looked up by A2A itself,** in absolute folders of `PATH` (`programs.ts`), because Windows looks in the current folder first. `.cmd` files run through `cmd.exe` by its full path.
+- **Age is counted by a clock that must prove itself:** the store remembers the last time it saw. More than a week later nothing is deleted by age until a day has passed since that leap was first seen.
+- **Notification files** moved from the data folder's root into `reporter/`, which is limited to the account. Copied, not renamed: a renamed file keeps its wider access. 0.2.12 and older read the old place, so after going back they start with the default settings.
+- **Settings files of the agents:** the copy written first is removed when the change fails, and one left by an ended run is removed by the next change. `usage` leaves links alone, as the hooks do.
+- **The window's WebView2** asked two Microsoft addresses for experiment settings whenever it opened. `--disable-background-networking` ends that; Tauri's own default switches have to be repeated beside it.
+  Its component updates stay on, because they are security updates, and `PRIVACY.md` names them.
+- **The installer accepts only folders inside the user's own,** before it stops or replaces anything.
+- **Accepted:** the token usage address can be read by Codex's sandbox accounts, because Codex gives them its settings folder. The receiver takes numbers only, within limits, and answers nothing. No signature during a small beta, openly said.
+- **Status:** Accepted (EXP-4.82).
+
 ## D-094 — One dashboard for one developer, in one window (2026-12-29)
 - **Context:** token usage and everything else about a person's own work sat in a separate "personal history" window, while the app's main button opened the team server's dashboard in a browser. The owner asked for
   one dashboard with ten pages, without a server, browser tabs or a workspace switcher.

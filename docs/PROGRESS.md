@@ -776,7 +776,14 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   - Parallel activity: a page since D-094, asked for in the owner's list.
   - Owner, in GitHub's settings: private vulnerability reporting, secret scanning and push protection are off; description and topics are empty.
 
+- **Final security remediation: DONE on this computer (2026-12-29, D-095, EXP-4.82).** Release candidate 0.2.13, built, not pushed, published or installed. All confirmed findings of the final audit are corrected and their reproductions fail.
+  - GitHub: private vulnerability reporting, secret scanning and push protection are on, with the owner's approval.
+  - Accepted for a small beta: no signature (openly said); the token usage address is readable by Codex's sandbox accounts; Linux-only Rust advisories.
+  - Encrypted copies of the old readable backups exist and were restored as a test. The originals are untouched.
+  - Open, needs others: second computer, another Windows account, a real restart, Windows' download warning.
+
 ## Next step
-The owner decides on: pushing 0.2.12 to GitHub; GitHub's settings (`docs/RELEASE.md`); releasing unsigned or signing first; whether their own computer stops sending agent states to the local server; deleting the eleven old readable database dumps.
+The owner decides on: pushing 0.2.13 to GitHub; description and topics there; releasing unsigned or signing first; whether their own computer stops sending agent states to the local server; deleting the 77 old readable backup files, of which an encrypted copy exists;
+using GitHub's no-reply address for new commits (the current address is in all public ones, and history is not rewritten).
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on each push and on releasing.

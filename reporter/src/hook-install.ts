@@ -12,9 +12,9 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 
 import { readCredentials } from './credential.js';
 import {
@@ -34,6 +34,7 @@ import { REPORTER_DIRECTORY_NAME } from './ipc.js';
 import { CLAUDE_CODE_HOOK_EVENTS } from './providers/claude-code.js';
 import { ANTIGRAVITY_HOOK_EVENTS } from './providers/antigravity.js';
 import { CODEX_HOOK_EVENTS } from './providers/codex.js';
+import { versionCommand } from './programs.js';
 
 type Json = Record<string, unknown>;
 
@@ -229,6 +230,28 @@ function relatedFiles(target: Target, configDir: string, provider: Provider): st
   return [...user, join(claude, 'settings.json')];
 }
 
+/**
+ * Replaces an agent's settings file in one step. The copy written first can hold the person's own keys, so none is left behind:
+ * not when this fails, and not one that an earlier run left when it was ended in between (FA-11).
+ */
+export function replaceSettings(file: string, text: string): void {
+  const folder = dirname(file);
+  mkdirSync(folder, { recursive: true });
+  for (const name of readdirSync(folder)) {
+    if (!name.startsWith(`${basename(file)}.a2a-`) || !/\.a2a-\d+\.tmp$/.test(name)) continue;
+    const stats = lstatSync(join(folder, name), { throwIfNoEntry: false });
+    if (stats?.isFile() === true && Date.now() - stats.mtimeMs > 60_000) rmSync(join(folder, name), { force: true });
+  }
+  const staging = `${file}.a2a-${process.pid}.tmp`;
+  try {
+    writeFileSync(staging, text, { flag: 'wx' });
+    renameSync(staging, file);
+  } catch (error) {
+    rmSync(staging, { force: true });
+    throw error;
+  }
+}
+
 type Read = { readonly state: 'absent' } | { readonly state: 'unreadable'; readonly reason: string } | { readonly state: 'ok'; readonly text: string; readonly settings: Json };
 
 function readSettings(file: string): Read {
@@ -252,7 +275,9 @@ export function providerVersion(provider: Provider): string | undefined {
     const versions = antigravityVersions();
     return versions.app ?? versions.cli ?? versions.ide ?? undefined;
   }
-  const result = spawnSync(provider === 'codex' ? 'codex' : 'claude', ['--version'], { encoding: 'utf8', timeout: 20_000, windowsHide: true, env: { ...process.env, DISABLE_AUTOUPDATER: '1' } });
+  const command = versionCommand(provider === 'codex' ? 'codex' : 'claude');
+  if (command === undefined) return undefined;
+  const result = spawnSync(command.file, command.args, { ...command.options, encoding: 'utf8', timeout: 20_000 });
   return /(?:^|\s)(\d+\.\d+\.\d+)/.exec(result.stdout ?? '')?.[1];
 }
 
@@ -342,10 +367,7 @@ export function changeHooks(action: 'install' | 'uninstall', target: Target, opt
     if (Object.keys(next).length === 0 && (target.kind === 'project' || set.provider !== 'claude-code')) {
       rmSync(file);
     } else {
-      mkdirSync(join(file, '..'), { recursive: true });
-      const staging = `${file}.a2a-${process.pid}.tmp`;
-      writeFileSync(staging, `${JSON.stringify(next, null, 2)}\n`, { flag: 'wx' });
-      renameSync(staging, file);
+      replaceSettings(file, `${JSON.stringify(next, null, 2)}\n`);
     }
     written = true;
     if (read.state === 'ok' && read.text.replace(/^\uFEFF/, '') !== `${JSON.stringify(settings, null, 2)}\n`) {

@@ -55,9 +55,13 @@ export function inlines(parent, parts) {
   }
   return parent;
 }
+/** More pieces than this and a page takes seconds to draw: such a text is shown as it is (FA-05). */
+const MAX_PIECES = 10_000;
 export function markdown(text: string) {
   const root = el('div', 'md');
-  for (const b of parseMarkdown(text) as any[]) {
+  const blocks = parseMarkdown(text) as any[];
+  if (blocks.reduce((n, b) => n + 1 + (b.inl?.length ?? 0) + (b.items ?? []).reduce((m, i) => m + 1 + i.length, 0), 0) > MAX_PIECES) { root.append(el('pre', null, text)); return root; }
+  for (const b of blocks) {
     if (b.t === 'code') { if (b.lang) root.append(el('div', 'lang', b.lang)); const pre = el('pre'); pre.append(el('code', null, b.text)); root.append(pre); }
     else if (b.t === 'pre') root.append(el('pre', null, b.text));
     else if (b.t === 'h') root.append(inlines(el('h' + Math.min(6, Math.max(1, b.level))), b.inl));

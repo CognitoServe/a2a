@@ -80,7 +80,7 @@ function page() {
 
 /** The reporter runs and records, so it serves the dashboard, or will in a moment. Not for longer than a minute. */
 let since = 0;
-const ready = () => { const s = state.status; const yes = s.running && s.personal && !s.history_closed; if (!yes) since = 0; else since ||= Date.now(); return yes && Date.now() - since < 60000; };
+const ready = () => { const s = state.status; const yes = s.running && s.personal && (!s.history_closed || s.history_closed.problem === 'write_failed'); if (!yes) since = 0; else since ||= Date.now(); return yes && Date.now() - since < 60000; };
 let going = false;
 async function toDashboard() {
   if (going) return;
@@ -191,7 +191,7 @@ function render() {
   renderAgents($('agents'), 'status');
 
   const notices = [];
-  if (!s.personal) notices.push(notice('Your history is off, so there is no dashboard yet. It keeps your prompts, the agents’ answers and what they did, encrypted on this computer only.'));
+  if (!s.personal) notices.push(notice('Your history is off, so there is no dashboard yet. It keeps your prompts, the agents’ answers and what they did, encrypted on this computer only. If a prompt contains a password or key, it is kept too, as you wrote it.'));
   if (s.mode === 'team' && s.server.credential === 'refused') {
     notices.push(notice('The server this computer sends agent states to no longer accepts it. The dashboard keeps working.', 'Connect again', () => { $('server').value = s.server.url; choosing = true; forced = undefined; render(); }));
   } else if (s.mode === 'team' && SERVER_START[state.server_start]) {
@@ -200,10 +200,11 @@ function render() {
   } else if (s.mode === 'team' && s.running && s.delivery_failures >= 3) {
     notices.push(notice('Your team’s server cannot be reached right now. ' + (s.waiting ? s.waiting + ' events wait on this computer' : 'New events wait on this computer') + ' and are sent when it answers. The dashboard keeps working.', state.server_here ? 'Start the server' : undefined, startServer));
   }
-  if (s.running && s.history_closed) notices.push(notice('Your personal history has not been recorded since ' + time(s.history_closed.since) + ': A2A cannot open it. Your agents and monitoring are not affected. Details says why.'));
+  if (s.running && s.history_closed) notices.push(notice('Your personal history has not been recorded since ' + time(s.history_closed.since) + ': A2A cannot ' + (s.history_closed.problem === 'write_failed' ? 'write' : 'open') + ' it. Your agents and monitoring are not affected. Details says why.'));
   // Nothing is hidden about times nobody was watching: the latest one of the last day, and events that got lost.
   const gap = (s.gaps || []).filter((g) => g.reason === 'not_running' && Date.now() - Date.parse(g.to) < 86400000).pop();
   if (s.running && gap) notices.push(notice('Not monitoring from ' + time(gap.from) + ' to ' + time(gap.to) + ': the computer was off, or A2A ended unexpectedly.' + (s.events_kept ? ' Agent activity that could be kept was added afterwards, without the text of prompts and replies.' : '')));
+  if (s.texts_lost) notices.push(notice(s.texts_lost + (s.texts_lost === 1 ? ' prompt or reply' : ' prompts and replies') + ' of the last 7 days could not be kept: A2A did not answer in time, was not running, or could not write its history.'));
   if (s.events_lost) notices.push(notice(s.events_lost + (s.events_lost === 1 ? ' event' : ' events') + ' of the last 7 days could not be recorded. Some sessions can show an old status. Details says why.'));
   if (!s.running) notices.push(notice('Monitoring is off, so new agent activity is not seen.'));
   $('notices').replaceChildren(...notices);

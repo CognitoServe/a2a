@@ -92,7 +92,7 @@ it); Notifications settings and history; export; deletion.
 ## Upgrade
 
 `git pull`, `npm ci && npm run build` in `reporter/`, `a2a stop`, `a2a start`. The store migrates in place
-(schema 8 in 0.2.12); copy `history.db` first, as above. A downgrade cannot open a newer store.
+(schema 8 in 0.2.13); copy `history.db` first, as above. A downgrade cannot open a newer store.
 
 ## Uninstall
 

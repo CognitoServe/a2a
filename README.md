@@ -2,7 +2,7 @@
 
 **See what all your AI coding agents are doing, in one private dashboard on your own computer.**
 
-> **Beta, version 0.2.12, Windows 11.** The installer is **not code-signed**, so Windows will warn you about it. Security was tested by the
+> **Beta, version 0.2.13, Windows 11.** The installer is **not code-signed**, so Windows will warn you about it. Security was tested by the
 > developer, not by an independent auditor. A2A is not related to the Agent2Agent (A2A) protocol, and not affiliated with Anthropic, OpenAI or Google.
 
 ![Overview: one session needs approval, one failed, three are working](docs/testing/unified-dashboard/screenshots/01-overview.png)

@@ -39,6 +39,8 @@ export interface Turn {
    * the turn failed (Level 1 `agent_turn_failure`); `unavailable`: the turn ended, and this provider never gives A2A
    * its final message (Antigravity, D-073); `missing`: none observed (yet).
    */
+  /** Texts that are stored but cannot be read any more. */
+  readonly damaged?: readonly ('prompt' | 'response')[];
   readonly response_status: ResponseStatus;
   /** Level 1 activity categories counted during the turn (derived, not content). */
   readonly activity: Readonly<Record<string, number>>;
@@ -261,7 +263,11 @@ export const TIMELINE_CAP = 20_000;
 const OLD_TIMELINE_CAP = 5_000;
 const CHECK_TEXT = 'a2a personal history';
 const TITLE_CHARS = 80;
+const LEAP_MS = 7 * 86_400_000;
+const CONFIRM_LEAP_MS = 86_400_000;
 const SNIPPET_CHARS = 160;
+/** Different words of one text that search finds. Books have fewer; a 256 KB list of codes would keep the hooks waiting for a second (FA-02). */
+const INDEXED_WORDS = 10_000;
 
 /**
  * Opens (or creates) the store. `undefined` if the file cannot be opened, its schema is unknown, or it was written with
@@ -585,7 +591,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     listed.set(sessionRef, n);
   };
   const nextSeq = (sessionRef: string) => (q('SELECT coalesce(max(seq), 0) + 1 AS n FROM turns WHERE session_ref = ?').get(sessionRef) as { n: number }).n;
-  const index = (id: number, kind: 0 | 1, text: string) => q('INSERT INTO search (rowid, body) VALUES (?, ?)').run(id * 2 + kind, hashWords([...new Set(wordsOf(text))]));
+  const index = (id: number, kind: 0 | 1, text: string) => q('INSERT INTO search (rowid, body) VALUES (?, ?)').run(id * 2 + kind, hashWords([...new Set(wordsOf(text))].slice(0, INDEXED_WORDS)));
   const setPrompt = (sessionRef: string, id: number, at: string, text: string, truncated: boolean) => {
     q('UPDATE turns SET prompt_at = ?, prompt = ?, prompt_truncated = ? WHERE id = ?').run(at, seal(key, text, aad(sessionRef, id, 'prompt')), truncated ? 1 : 0, id);
     index(id, 0, text);
@@ -611,7 +617,34 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
   const latest = (sessionRef: string) => q('SELECT * FROM turns WHERE session_ref = ? ORDER BY seq DESC LIMIT 1').get(sessionRef) as Row | undefined;
   const afterWrite = () => {
     writes += 1;
-    if (writes % 50 === 0) store.purge();
+    if (writes % 50 !== 0) return;
+    try {
+      store.purge();
+    } catch {
+      // Tried again later. The text before it is stored: it must not count as failed, or it would be stored twice.
+    }
+  };
+  const timeIn = (name: string): number | undefined => {
+    const row = q('SELECT v FROM meta WHERE k = ?').get(name) as { v: Uint8Array } | undefined;
+    return row === undefined ? undefined : Number(Buffer.from(row.v).toString());
+  };
+  const setTime = (name: string, time: number) => q('INSERT INTO meta (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v').run(name, Buffer.from(String(time)));
+  /**
+   * Whether old conversations may be deleted by this clock. A computer's clock can be years ahead for a moment, and one look
+   * at it would delete everything (FA-06). After a leap of more than a week, which can also be a holiday, nothing is deleted
+   * by age until the clock still says so a day later.
+   */
+  const clockIsPlausible = (now: number): boolean => {
+    const newest = (q('SELECT max(last_at) AS at FROM conversations').get() as { at: string | null }).at;
+    const seen = timeIn('clock') ?? (newest === null ? now : Date.parse(newest));
+    if (now - seen > LEAP_MS) {
+      const since = timeIn('clock_leapt');
+      if (since === undefined || now < since) setTime('clock_leapt', now);
+      if (since === undefined || now - since < CONFIRM_LEAP_MS) return false;
+    }
+    if (now - seen > 3_600_000 || timeIn('clock') === undefined) setTime('clock', now);
+    if (timeIn('clock_leapt') !== undefined) q("DELETE FROM meta WHERE k = 'clock_leapt'").run();
+    return true;
   };
   const usageRows = () => (q('SELECT count(*) AS n FROM usage').get() as { n: number }).n;
   const deleteIndexed = (where: string, ...params: (string | number)[]) => {
@@ -660,6 +693,11 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     ended: Number(row['ended'] ?? 0) === 1,
     };
   };
+  /** Which stored texts do not open any more: said as such, never shown as if there had been none (FA-16). */
+  const damaged = (turn: Row): Pick<Turn, 'damaged'> => {
+    const which = (['prompt', 'response'] as const).filter((column) => turn[column] instanceof Uint8Array && decrypt(turn, column) === null);
+    return which.length === 0 ? {} : { damaged: which };
+  };
   const toTurn = (turn: Row): Turn => ({
     seq: turn['seq'] as number,
     turn_key: (turn['turn_key'] as string | null) ?? null,
@@ -670,6 +708,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     response: decrypt(turn, 'response'),
     response_truncated: turn['response_truncated'] === 1,
     response_status: turn['response_status'] as ResponseStatus,
+    ...damaged(turn),
     activity: JSON.parse(turn['activity'] as string) as Record<string, number>,
     model: (turn['model'] as string | null) ?? null,
   });
@@ -797,16 +836,20 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
         };
         // Prompts and replies: every term must appear (FTS AND); better-ranked rows score more.
         const found = q('SELECT rowid AS r FROM search WHERE search MATCH ? ORDER BY rank LIMIT 2000').all(hashWords(terms)) as { r: number }[];
+        // In one query: Windows locks the file for each, and 2,000 of them take a second.
+        const owner = new Map((q('SELECT id, session_ref FROM turns WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(found.map(({ r }) => Math.floor(r / 2)))) as { id: number; session_ref: string }[]).map((t) => [t.id, t.session_ref]));
         found.forEach(({ r }, index) => {
-          const turn = q('SELECT session_ref, seq, prompt_at, response_at, prompt, response, id FROM turns WHERE id = ?').get(Math.floor(r / 2)) as Row | undefined;
-          if (turn === undefined || !allowed.has(turn['session_ref'] as string)) return;
-          const ref = turn['session_ref'] as string;
+          const id = Math.floor(r / 2);
+          const ref = owner.get(id);
+          if (ref === undefined || !allowed.has(ref)) return;
           const kind = r % 2 === 0 ? 'prompt' : 'response';
           add(ref, 10 / (1 + index / 50), kind === 'prompt' ? 'your prompt' : 'agent message');
           const list = hits.get(ref) ?? [];
           if (list.length < 3) {
-            const text = decrypt(turn, kind);
-            if (text !== null) list.push({ session_ref: ref, seq: turn['seq'] as number, kind, at: (turn[`${kind}_at`] as string | null) ?? null, snippet: snippet(text, terms) });
+            // Only the texts that are shown are read: up to 2,000 matches of up to 256 KB each would hold up the hooks (FA-02).
+            const whole = q('SELECT * FROM turns WHERE id = ?').get(id) as Row;
+            const text = decrypt(whole, kind);
+            if (text !== null) list.push({ session_ref: ref, seq: whole['seq'] as number, kind, at: (whole[`${kind}_at`] as string | null) ?? null, snippet: snippet(text, terms) });
             hits.set(ref, list);
           }
         });
@@ -1024,7 +1067,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     purge(now = new Date()) {
       let deleted = 0;
       if (untidy !== '') tidy(untidy);
-      const cutoff = new Date(now.getTime() - limits.retentionDays * 86_400_000).toISOString();
+      const cutoff = clockIsPlausible(now.getTime()) ? new Date(now.getTime() - limits.retentionDays * 86_400_000).toISOString() : '';
       for (const row of q('SELECT session_ref FROM conversations WHERE last_at < ?').all(cutoff) as { session_ref: string }[]) {
         if (store.deleteConversation(row.session_ref)) deleted += 1;
       }
@@ -1129,7 +1172,7 @@ export function tidyTitle(line: string): string | undefined {
     .slice(0, TITLE_SCAN_CHARS)
     .replace(/`{3,}.*$/, '')
     .replace(/`([^`]*)`/g, '$1')
-    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^[\]]*)\]\([^)]{0,2000}\)/g, '$1')
     .replace(/^\s*(?:#{1,6}|>|[-*+]|\d{1,3}[.)])\s+/, '')
     .replace(/(\*\*|__)(.*?)\1/g, '$2')
     .replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
@@ -1152,12 +1195,37 @@ const WRAPPER_ONLY = /^<[\w-]+>$/;
 const TITLE_SCAN_CHARS = 4096;
 
 /**
+ * Text without the blocks that agents wrap around what they inject: `<name …>` at the start of a line up to the first
+ * `</name>` that ends one. One pass, whatever the text: a single pattern for it takes time by the square of the length (FA-02).
+ */
+export function withoutWrappers(text: string): string {
+  const ends = new Map<string, { readonly from: number; readonly to: number }[]>();
+  for (const m of text.matchAll(/<\/([a-z][\w-]*)>[ \t]*(?=\r?\n|$)/gi)) {
+    const name = (m[1] as string).toLowerCase();
+    const found = { from: m.index, to: m.index + m[0].length };
+    ends.get(name)?.push(found) ?? ends.set(name, [found]);
+  }
+  if (ends.size === 0) return text;
+  let out = '';
+  let at = 0;
+  for (const m of text.matchAll(/(?:^|\n)[ \t]*<([a-z][\w-]*)(?:\s[^>]{0,500})?>/gi)) {
+    if (m.index < at) continue;
+    const waiting = ends.get((m[1] as string).toLowerCase());
+    while (waiting?.[0] !== undefined && waiting[0].from < m.index + m[0].length) waiting.shift();
+    const end = waiting?.[0];
+    if (end === undefined) continue;
+    out += `${text.slice(at, m.index)}\n`;
+    at = end.to;
+  }
+  return out + text.slice(at);
+}
+
+/**
  * A conversation title: the first line the person typed. Blocks that agents wrap around injected text
  * (`<system-reminder>…</system-reminder>`, `<task-notification>…`) are skipped; `undefined` when nothing else is left.
  */
 export function deriveTitle(text: string): string | undefined {
-  // A bounded prefix: the pattern backtracks on many unclosed tags (2.9 s for 180 KB, review F-1); 4 KB is instant.
-  const typed = text.slice(0, TITLE_SCAN_CHARS).replace(/(^|\n)[ \t]*<([a-z][\w-]*)(?:\s[^>]*)?>[\s\S]*?<\/\2>[ \t]*(?=\r?\n|$)/gi, '\n');
+  const typed = withoutWrappers(text.slice(0, TITLE_SCAN_CHARS));
   const line = typed.split(/\r?\n/).find((candidate) => candidate.trim() !== '' && !/^<\/?[\w-]+[^>]*>$/.test(candidate.trim()));
   return line?.trim().slice(0, TITLE_CHARS);
 }

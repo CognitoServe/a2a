@@ -349,6 +349,8 @@ is hybrid — `Stop`, `StopFailure`, `SessionEnd` synchronous, the rest async (D
   directory already exists (the hook creates no directory and sets no ACL), only while the file is below
   64 KiB, never for rejections the reporter answered (those are in its counters), never with input content.
 - **Cost:** ~75 ms per delivered event (median of 20; Node start-up alone 49 ms), ~68 ms with no reporter.
+- **Lost texts (D-095):** `text_lost` in the same file, one line for each prompt or reply that personal history could not keep; written by the hook
+  when the reporter did not take it, by the reporter when it had to give it up. `status` counts them.
 - **Event loss:** an event is lost — recorded only as a diagnostic line — whenever no reporter answers
   (not started, crashed, starting up, or stopped), the input is oversized or invalid, or the lifetime runs
   out. Nothing is retried or spooled.

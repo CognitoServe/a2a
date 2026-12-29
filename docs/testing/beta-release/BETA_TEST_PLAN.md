@@ -1,4 +1,4 @@
-# Beta test plan for 0.2.12
+# Beta test plan for 0.2.13
 
 For three to five developers who use at least one of the agents on their own Windows 11 computer. About 30 minutes, then normal work for a week,
 then the [feedback template](TESTER_FEEDBACK_TEMPLATE.md).

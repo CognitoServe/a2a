@@ -48,8 +48,8 @@ import { defaultKeyStoreRoot, KEY_DIRECTORY_NAME, protectionFor } from './key-st
 import { changeLabel, LABELS_FILE_NAME, readLabels, serializeLabels } from './labels.js';
 import { loadOrCreateReporterId, openReporterDirectory, readLastEvents, REPORTER_ID_FILE_NAME, writeAtomically } from './reporter.js';
 import { requestPersonal, requestStatus, requestStop } from './reporter-client.js';
-import { historyClosed, readGaps, type Gap } from './health.js';
-import { STOPPED_FILE_NAME } from './spool.js';
+import { historyClosed, readGaps, type Gap, type HistoryClosed } from './health.js';
+import { FAILURES_FILE_NAME, STOPPED_FILE_NAME } from './spool.js';
 import {
   DEFAULT_SETTINGS,
   HISTORY_FILE_NAME,
@@ -440,11 +440,20 @@ async function statusJson(io: Io, root: string): Promise<number> {
       // Whether anything was missed (D-085): the last 7 days.
       events_lost: lost.count,
       events_kept: lost.kept,
+      texts_lost: lost.texts,
       gaps: recentGaps(root, Date.now()),
-      history_closed: answer.ok ? (historyClosed(directory) ?? null) : null,
+      history_closed: answer.ok ? await notRecording(root) : null,
     }),
   );
   return 0;
+}
+
+/** Since when nothing is kept although it should be, and why. The reporter itself is asked too: on a full disk its file may be old. */
+async function notRecording(root: string): Promise<HistoryClosed | null> {
+  const known = historyClosed(join(root, REPORTER_DIRECTORY_NAME));
+  if (known !== undefined) return known;
+  const now = await requestPersonal('status', { root });
+  return now.ok && now.status['problem'] === 'write_failed' ? { since: new Date().toISOString(), problem: 'write_failed' } : null;
 }
 
 async function status(io: Io, root: string, project: string | undefined): Promise<number> {
@@ -454,8 +463,8 @@ async function status(io: Io, root: string, project: string | undefined): Promis
   if (local) io.say('Server: none. Local-only use: on. Nothing is kept for or sent to a server; personal history and notifications work on this computer.');
   else io.say(`Server: ${describeEnrollment(root)}`);
   if (answer.ok && !local) sayDelivery(io, root);
-  const closed = answer.ok ? historyClosed(join(root, REPORTER_DIRECTORY_NAME)) : undefined;
-  if (closed !== undefined) io.say(`Personal history: on, but not recording since ${new Date(closed.since).toLocaleString()}: ${PROBLEM[closed.problem] ?? 'it could not be opened'}.`);
+  const closed = answer.ok ? await notRecording(root) : null;
+  if (closed !== null) io.say(`Personal history: on, but not recording since ${new Date(closed.since).toLocaleString()}: ${PROBLEM[closed.problem] ?? 'it could not be opened'}.`);
   const file = autostartFile(io.env);
   io.say(`Start at sign-in: ${file !== undefined && existsSync(file) ? 'on' : 'off'}`);
   for (const provider of PROVIDERS) {
@@ -535,14 +544,15 @@ const LOST_REASON: Readonly<Record<string, string>> = {
 const LOST_WINDOW_MS = 7 * 86_400_000;
 
 /** Events lost in the last 7 days, from `hook-failures.log`, and those kept and added later (D-085): counts and causes, never more. */
-export function lostEvents(root: string, now: number): { count: number; kept: number; latest: string | undefined; causes: Map<string, number> } {
+export function lostEvents(root: string, now: number): { count: number; kept: number; texts: number; latest: string | undefined; causes: Map<string, number> } {
   const causes = new Map<string, number>();
   let count = 0;
   let kept = 0;
+  let texts = 0;
   let latest: string | undefined;
   let text = '';
   try {
-    text = readFileSync(join(root, REPORTER_DIRECTORY_NAME, 'hook-failures.log'), 'utf8');
+    text = readFileSync(join(root, REPORTER_DIRECTORY_NAME, FAILURES_FILE_NAME), 'utf8');
   } catch {
     // no file: nothing recorded
   }
@@ -550,6 +560,7 @@ export function lostEvents(root: string, now: number): { count: number; kept: nu
     const [at, reason, outcome] = line.split(' ');
     const cause = reason === undefined ? undefined : LOST_REASON[reason];
     const time = Date.parse(at ?? '');
+    if (reason === 'text_lost' && now - time <= LOST_WINDOW_MS) texts += 1;
     if (cause === undefined || Number.isNaN(time) || now - time > LOST_WINDOW_MS) continue;
     if (outcome === 'kept') {
       kept += 1;
@@ -559,11 +570,11 @@ export function lostEvents(root: string, now: number): { count: number; kept: nu
     causes.set(cause, (causes.get(cause) ?? 0) + 1);
     if (latest === undefined || (at as string) > latest) latest = at;
   }
-  return { count, kept, latest, causes };
+  return { count, kept, texts, latest, causes };
 }
 
 const recentGaps = (root: string, now: number) => readGaps(join(root, REPORTER_DIRECTORY_NAME)).filter((gap) => now - Date.parse(gap.to) <= LOST_WINDOW_MS);
-const GAP_REASON: Readonly<Record<Gap['reason'], string>> = { stopped: 'stopped', not_running: 'computer off, or A2A ended unexpectedly', asleep: 'computer asleep', history_closed: 'A2A ran, but could not open the personal history' };
+const GAP_REASON: Readonly<Record<Gap['reason'], string>> = { stopped: 'stopped', not_running: 'computer off, or A2A ended unexpectedly', asleep: 'computer asleep', history_closed: 'A2A ran, but could not open or write the personal history' };
 
 /** When nobody was watching: the last few gaps of 7 days. */
 function sayGaps(io: Io, root: string, now: number): void {
@@ -574,6 +585,7 @@ function sayGaps(io: Io, root: string, now: number): void {
 
 function sayLostEvents(io: Io, root: string, now: number): void {
   const lost = lostEvents(root, now);
+  if (lost.texts > 0) io.say(`Prompts and replies that could not be kept in the last 7 days: ${lost.texts} (A2A did not answer in time, was not running, or could not write its history)`);
   if (lost.kept > 0) io.say(`Events kept while A2A did not answer, and added when it ran again: ${lost.kept} in the last 7 days (their time and kind; not the text of prompts and replies)`);
   if (lost.count === 0) {
     io.say('Events lost in the last 7 days: none recorded');
@@ -711,6 +723,7 @@ const DISCLOSURE = [
 ];
 
 const PROBLEM: Readonly<Record<string, string>> = {
+  write_failed: 'the history file cannot be written (the disk is full, or another program holds the file); A2A keeps trying',
   settings_invalid: 'the settings file is unreadable; turn it on again',
   folder_insecure: 'the personal folder is accessible to others; nothing was opened',
   key_missing: 'the history is there but its key file (personal\\key.dpapi) is gone, so nothing was opened or changed. Restore the key file from a backup; or, to start again without the old history: a2a.js personal delete --all',
@@ -719,13 +732,15 @@ const PROBLEM: Readonly<Record<string, string>> = {
   viewer_unavailable: 'the local viewer could not start',
 };
 
-/** `notify`: desktop notifications (D-062). Settings live in `<root>/notifications.json`; the reporter re-reads them. */
+/** `notify`: desktop notifications (D-062). Settings live in `<root>/reporter/notifications.json`; the reporter re-reads them. */
 async function notify(io: Io, root: string, words: readonly string[]): Promise<number> {
   const [action = 'status', key, value, ...extra] = words;
   if (extra.length > 0) throw new UsageError(USAGE);
   const current = readNotifySettings(root);
   const save = (next: NotifySettings) => {
-    if (!writeAtomically(root, NOTIFY_FILE, `${JSON.stringify(next, null, 2)}\n`)) throw new Error('could not save the notification settings');
+    const protection = protectionFor(process.platform);
+    const directory = join(root, REPORTER_DIRECTORY_NAME);
+    if (protection === undefined || !openReporterDirectory(root, directory, protection) || !writeAtomically(directory, NOTIFY_FILE, `${JSON.stringify(next, null, 2)}\n`)) throw new Error('could not save the notification settings');
   };
   const onOff = (v: string | undefined) => {
     if (v !== 'on' && v !== 'off') throw new UsageError(USAGE);
@@ -762,7 +777,7 @@ async function notify(io: Io, root: string, words: readonly string[]): Promise<n
   } else if (action === 'history') {
     let entries: HistoryEntry[] = [];
     try {
-      entries = JSON.parse(readFileSync(join(root, NOTIFY_HISTORY_FILE), 'utf8')) as HistoryEntry[];
+      entries = JSON.parse(readFileSync(join(root, REPORTER_DIRECTORY_NAME, NOTIFY_HISTORY_FILE), 'utf8')) as HistoryEntry[];
     } catch {
       entries = [];
     }

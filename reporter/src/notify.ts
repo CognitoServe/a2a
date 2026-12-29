@@ -6,15 +6,33 @@
  */
 
 import { spawn } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { constants, copyFileSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { PROVIDER_NAME, PROVIDERS, type Provider } from './event.js';
+import { REPORTER_DIRECTORY_NAME } from './ipc.js';
 import { windowsPowerShellEnv } from './key-store-windows.js';
 import type { Note } from './webhooks.js';
 
+/** Both in the reporter's own folder, which only this Windows account can read: they name projects and times (FA-07, D-095). */
 export const NOTIFY_FILE = 'notifications.json';
 export const NOTIFY_HISTORY_FILE = 'notifications-history.json';
+
+/** Moves both files from where versions before 0.2.13 kept them: beside that folder, readable by whoever may read its parent. */
+export function moveNotifyFiles(root: string): void {
+  for (const name of [NOTIFY_FILE, NOTIFY_HISTORY_FILE]) {
+    const old = join(root, name);
+    const file = join(root, REPORTER_DIRECTORY_NAME, name);
+    try {
+      if (!existsSync(old)) continue;
+      // Copied, not renamed: a renamed file would keep the wider access it had.
+      if (!existsSync(file)) copyFileSync(old, file, constants.COPYFILE_EXCL);
+      rmSync(old, { force: true });
+    } catch {
+      // Tried again at the next start.
+    }
+  }
+}
 const HISTORY_CAP = 200;
 
 export const KINDS = ['approval', 'finished', 'failure', 'stalled', 'server_lost', 'server_back', 'budget', 'not_recording'] as const;
@@ -95,8 +113,9 @@ export function parseNotifySettings(value: unknown): NotifySettings | undefined 
 
 export function readNotifySettings(root: string): NotifySettings {
   try {
-    const file = join(root, NOTIFY_FILE);
-    return existsSync(file) ? (parseNotifySettings(JSON.parse(readFileSync(file, 'utf8'))) ?? DEFAULT_SETTINGS) : DEFAULT_SETTINGS;
+    // The old place counts until a reporter has moved it.
+    const file = [join(root, REPORTER_DIRECTORY_NAME, NOTIFY_FILE), join(root, NOTIFY_FILE)].find((f) => existsSync(f));
+    return file !== undefined ? (parseNotifySettings(JSON.parse(readFileSync(file, 'utf8'))) ?? DEFAULT_SETTINGS) : DEFAULT_SETTINGS;
   } catch {
     return DEFAULT_SETTINGS;
   }

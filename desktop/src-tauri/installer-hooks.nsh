@@ -49,8 +49,24 @@ SetDateSave off
   !endif
 !macroend
 
+; Only inside the person's own user folder: most other places let other accounts of the computer change files, and these
+; programs run at every sign-in and for every agent (FA-13, D-095). Before anything is stopped or replaced.
+!macro A2A_OWN_FOLDER_ONLY
+  GetFullPathName $R9 "$INSTDIR"
+  StrLen $R8 "$PROFILE\"
+  StrCpy $R9 $R9 $R8
+  ${If} $R9 != "$PROFILE\"
+    SetOutPath "$TEMP" ; a current folder cannot be removed
+    RMDir "$INSTDIR" ; just made for this, or left alone when it holds anything
+    MessageBox MB_OK|MB_ICONSTOP "A2A was not installed: $INSTDIR is outside your user folder, so other accounts on this computer may be able to change A2A's programs there.$\n$\nPlease start again and keep the suggested folder, or choose one inside $PROFILE." /SD IDOK
+    SetErrorLevel 4
+    Quit
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro A2A_ISOLATED_ONLY
+  !insertmacro A2A_OWN_FOLDER_ONLY
   StrCpy $A2AStoppedForUpgrade 0
   ${If} ${FileExists} "$INSTDIR\runtime\node\node.exe"
     !insertmacro CheckIfAppIsRunning "${MAINBINARYNAME}.exe" "${PRODUCTNAME}"

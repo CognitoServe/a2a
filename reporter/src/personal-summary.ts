@@ -9,7 +9,7 @@
  */
 
 import { isToolRun, type Provider } from './event.js';
-import type { ConversationPage, TimelineEvent, Turn, UsageRow } from './personal-store.js';
+import { withoutWrappers, type ConversationPage, type TimelineEvent, type Turn, type UsageRow } from './personal-store.js';
 
 /** Characters of each prompt or message that summaries look at. */
 const SCAN_CHARS = 8000;
@@ -110,14 +110,15 @@ export interface SessionSummary extends StatusView {
 
 // ------------------------------------------------------------------------------------------------ text
 
-/** Readable plain text: wrapper blocks agents inject, code blocks and Markdown marks removed; bounded. */
+/**
+ * Readable plain text: wrapper blocks agents inject, code blocks and Markdown marks removed; bounded. No pattern may look
+ * further than a fixed distance or past the character it starts with: this runs in the process that answers the hooks (FA-02).
+ */
 export function plainText(text: string): string {
-  return text
-    .slice(0, SCAN_CHARS)
-    .replace(/(^|\n)[ \t]*<([a-z][\w-]*)(?:\s[^>\n]*)?>[\s\S]*?<\/\2>[ \t]*(?=\r?\n|$)/gi, '\n')
+  return withoutWrappers(text.slice(0, SCAN_CHARS))
     .replace(/```[\s\S]*?(```|$)/g, ' ')
     .replace(/`([^`\n]*)`/g, '$1')
-    .replace(/\[([^\]\n]*)\]\([^)\n]*\)/g, '$1')
+    .replace(/\[([^[\]\n]*)\]\([^)[\n]*\)/g, '$1')
     .replace(/^[ \t]*(#{1,6}|>|[-*+]|\d{1,4}[.)])[ \t]+/gm, '')
     .replace(/(\*\*|__|\*|_)(?=\S)([^*_\n]*?\S)\1/g, '$2')
     .replace(/\s+/g, ' ')
@@ -137,9 +138,7 @@ function clip(text: string, max: number): string {
 }
 
 /** Leading sentences up to `max` characters. */
-function lead(text: string | null, max: number): string | null {
-  if (text === null) return null;
-  const all = sentences(plainText(text));
+function lead(all: readonly string[], max: number): string | null {
   if (all.length === 0) return null;
   let out = all[0] as string;
   for (const next of all.slice(1)) {
@@ -156,9 +155,8 @@ const RESOLVED = /\b(?:should (?:now )?(?:stop|go away|disappear|be (?:gone|fixe
 const NEGATED_RESOLVED = /\b(?:not|n't|never)\s+(?:\w+\s+)?(?:fixed|resolved|gone|stop)/i;
 const TESTS_PASSED = /\btests?\b[^.!?]{0,80}\b(?:pass(?:ed|es|ing)?|green|succeed(?:ed|s)?)\b|\b\d+\s+(?:tests?\s+)?(?:passed|passing)\b/i;
 
-function problemsIn(text: string | null): string[] {
-  if (text === null) return [];
-  return sentences(plainText(text))
+function problemsIn(all: readonly string[]): string[] {
+  return all
     .slice(0, 80)
     .filter((s) => PROBLEM.test(s) && !NOT_A_PROBLEM.test(s) && !(RESOLVED.test(s) && !NEGATED_RESOLVED.test(s)))
     .slice(0, 2)
@@ -272,7 +270,21 @@ export function deriveStatus(input: {
 
 // ------------------------------------------------------------------------------------------------ summaries
 
-export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLast: boolean, ended: boolean, usage: readonly UsageRow[] = [], provider: Provider = 'claude-code'): TurnSummary {
+type Words = Pick<TurnSummary, 'asked' | 'agent_says' | 'claims_tests_passed' | 'problems'>;
+
+/** What a turn's two texts say; the only costly part of a summary. */
+function wordsIn(turn: Turn): Words {
+  const said = turn.response === null ? '' : plainText(turn.response);
+  const says = sentences(said);
+  return {
+    asked: lead(turn.prompt === null ? [] : sentences(plainText(turn.prompt)), ASKED_CHARS),
+    agent_says: lead(says, SAYS_CHARS),
+    claims_tests_passed: TESTS_PASSED.test(said),
+    problems: problemsIn(says),
+  };
+}
+
+export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLast: boolean, ended: boolean, usage: readonly UsageRow[] = [], provider: Provider = 'claude-code', words: Words = wordsIn(turn)): TurnSummary {
   const outcome: TurnOutcome =
     turn.response_status === 'final'
       ? 'completed'
@@ -289,18 +301,15 @@ export function summarizeTurn(turn: Turn, events: readonly TimelineEvent[], isLa
   return {
     seq: turn.seq,
     tokens: sumUsage(usage),
-    asked: lead(turn.prompt, ASKED_CHARS),
+    ...words,
     observed: withTurnCounts(observe(events, provider), turn),
-    agent_says: lead(turn.response, SAYS_CHARS),
-    claims_tests_passed: turn.response !== null && TESTS_PASSED.test(plainText(turn.response)),
-    problems: problemsIn(turn.response),
     outcome,
     started_at: turn.prompt_at ?? turn.response_at ?? events[0]?.at ?? null,
     ended_at: turn.response_at ?? (outcome === 'interrupted' ? (lastEvent?.at ?? null) : null),
   };
 }
 
-export function summarizeConversation(page: ConversationPage, now = Date.now()): SessionSummary {
+export function summarizeConversation(page: ConversationPage, now = Date.now(), words?: ReadonlyMap<number, Words>): SessionSummary {
   const { conversation, turns, timeline, ended } = page;
   const perTurn = turns.map((turn, i) => {
     const next = turns[i + 1];
@@ -308,7 +317,7 @@ export function summarizeConversation(page: ConversationPage, now = Date.now()):
     const until = next === undefined ? '\uffff' : startOf(next);
     const events = timeline.filter((e) => e.at >= from && e.at < until && e.type !== 'prompt_submit');
     const usage = (page.usage ?? []).filter((u) => u.at >= from && u.at < until);
-    return summarizeTurn(turn, events, next === undefined, ended, usage, conversation.provider);
+    return summarizeTurn(turn, events, next === undefined, ended, usage, conversation.provider, words?.get(turn.seq));
   });
   const asked = perTurn.filter((t) => t.asked !== null);
   const objective = asked[0]?.asked ?? null;
@@ -334,4 +343,33 @@ export function summarizeConversation(page: ConversationPage, now = Date.now()):
     duration_ms: Math.max(0, Date.parse(conversation.last_at) - Date.parse(conversation.first_at)),
     turns: perTurn,
   };
+}
+
+/** Turns read at a time; each can hold two texts of 256 KB. */
+const TURNS_PER_STEP = 10;
+const PAUSE_AFTER_MS = 20;
+
+/**
+ * The summary of a whole conversation, however long, in small steps: whatever else waits, the hooks above all, gets its
+ * turn after every few milliseconds of work (FA-02). `undefined` when there is no such conversation.
+ */
+export async function summarizeStored(read: (page: { readonly limit: number; readonly before?: number }) => ConversationPage | undefined, now = Date.now()): Promise<SessionSummary | undefined> {
+  const pages: ConversationPage[] = [];
+  const words = new Map<number, Words>();
+  let since = performance.now();
+  for (let before: number | undefined; ; ) {
+    const page = read({ limit: TURNS_PER_STEP, ...(before === undefined ? {} : { before }) });
+    if (page === undefined) return undefined; // never there, or deleted meanwhile
+    for (const turn of page.turns) words.set(turn.seq, wordsIn(turn));
+    // The texts themselves are not needed any more, and all of them together could be the whole history.
+    pages.push({ ...page, turns: page.turns.map((turn) => ({ ...turn, prompt: null, response: null })) });
+    before = page.turns[0]?.seq;
+    if (!page.has_earlier || before === undefined) break;
+    if (performance.now() - since < PAUSE_AFTER_MS) continue;
+    await new Promise((resolve) => { setImmediate(resolve); });
+    since = performance.now();
+  }
+  const latest = pages[0] as ConversationPage;
+  pages.reverse();
+  return summarizeConversation({ ...latest, turns: pages.flatMap((p) => p.turns), timeline: pages.flatMap((p) => p.timeline), usage: pages.flatMap((p) => p.usage) }, now, words);
 }

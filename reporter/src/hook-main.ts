@@ -14,7 +14,7 @@
  * itself after `LIFETIME_MS` whatever stdin or the reporter do. Failures the reporter cannot see (no reporter,
  * timeout, unverified peer, unusable input) are recorded as one fixed-format line — time and reason code, no
  * input — in `<root>\reporter\hook-failures.log`, only if that owner-only directory already exists, and only
- * while the file is below `MAX_DIAGNOSTICS_BYTES`. Rejections the reporter answers with are counted there (R8).
+ * while the file is below `MAX_FAILURES_BYTES`. Rejections the reporter answers with are counted there (R8).
  * Antigravity payloads (`--provider antigravity`, D-073) use other names and carry no final message: see `deliverAntigravity`.
  * An event the reporter could not take is kept as one small file for later (`spool.ts`, D-085); its line then ends with
  * `kept`. After `a2a.js stop` nothing is kept or recorded: the person turned monitoring off.
@@ -34,7 +34,7 @@ import { isRecording, PERSONAL_DIRECTORY_NAME, readPersonalSettings, truncateUtf
 import type { Provider } from './event.js';
 import { ANTIGRAVITY_ALLOWED_FIELDS, extractAntigravityMetadata, INVOCATION, SUBAGENT, subagentOf } from './providers/antigravity.js';
 import { isOtherProvider, sendContent, sendEvent, type ContentMetadata, type EventMetadata } from './reporter-client.js';
-import { isStopped, keepEvent } from './spool.js';
+import { FAILURES_FILE_NAME, isStopped, keepEvent, MAX_FAILURES_BYTES } from './spool.js';
 import { SYNC } from './hook-sync.js';
 
 /** Internal lifetime limit (R2). Proposed value; the hook normally finishes in well under 200 ms. */
@@ -50,8 +50,6 @@ const BACKGROUND_LIFETIME_MS = 8_000;
 const BACKGROUND_EXCHANGE_MS = 3_000;
 /** Time kept in reserve after the IPC exchange for recording a diagnostic and exiting. */
 const EXIT_RESERVE_MS = 200;
-const DIAGNOSTICS_FILE_NAME = 'hook-failures.log';
-const MAX_DIAGNOSTICS_BYTES = 64 * 1024;
 
 /** Reasons recorded by the hook; fixed, never derived from input. */
 type HookDiagnostic =
@@ -60,6 +58,7 @@ type HookDiagnostic =
   | 'invalid_input'
   | 'unsupported_event'
   | 'lifetime_exceeded'
+  | 'text_lost'
   | 'unavailable'
   | 'timeout'
   | 'server_unverified'
@@ -76,6 +75,8 @@ let background = false;
 /** The event being handed over, until the reporter answered. */
 let pending: EventMetadata | undefined;
 let handedOver = false;
+/** A prompt or reply that should be kept, until the reporter has it (D-095). */
+let owed = false;
 
 /** Failures after which the reporter may not have the event. */
 const KEEP: readonly HookDiagnostic[] = ['unavailable', 'timeout', 'server_unverified', 'protocol_error', 'lifetime_exceeded', 'internal_error'];
@@ -88,6 +89,7 @@ function finish(diagnostic?: HookDiagnostic): void {
   try {
     // Once the event was handed over, only its text can be late: no event was lost.
     if (diagnostic !== undefined && !handedOver) settle(diagnostic);
+    if (owed && root !== undefined && !isStopped(join(root, REPORTER_DIRECTORY_NAME))) record('text_lost');
   } catch {
     // Never affects the agent.
   }
@@ -122,9 +124,9 @@ function record(diagnostic: HookDiagnostic, kept = false): void {
     if (stats === undefined || !stats.isDirectory() || stats.isSymbolicLink()) {
       return;
     }
-    const fd = openSync(join(directory, DIAGNOSTICS_FILE_NAME), 'a');
+    const fd = openSync(join(directory, FAILURES_FILE_NAME), 'a');
     try {
-      if (fstatSync(fd).size < MAX_DIAGNOSTICS_BYTES) {
+      if (fstatSync(fd).size < MAX_FAILURES_BYTES) {
         writeSync(fd, `${new Date().toISOString()} ${diagnostic}${kept ? ' kept' : ''}\n`);
       }
     } finally {
@@ -154,10 +156,11 @@ async function deliverAntigravity(input: Buffer): Promise<void> {
     const text = payload['lastUserInput'];
     if (typeof text === 'string' && text.trim() !== '') {
       const cut = truncateUtf8(text);
-      await sendContent(
+      owed = true;
+      owed = isLost(await sendContent(
         { hookEventName: 'UserPromptSubmit', sessionId: metadata.sessionId, provider: 'antigravity', ...(turn === undefined ? {} : { turn }), at: new Date(started).toISOString(), text: cut.text, truncated: cut.truncated },
         { root: root as string, timeoutMs: Math.min(1_000, left()) },
-      );
+      ));
     }
   }
   // A message that waited while the agent worked reaches this turn's first hook as the previous message; the turn's last hook has it right (EXP-4.58).
@@ -186,6 +189,9 @@ async function linkSubagent(payload: object): Promise<void> {
   finish();
 }
 
+/** Whether a text did not arrive. `internal_error` is the reporter's own answer: it has counted that one itself. */
+const isLost = (result: Awaited<ReturnType<typeof sendContent>>): boolean => !result.ok && result.code !== 'internal_error';
+
 function finishWith(result: Awaited<ReturnType<typeof sendEvent>>): void {
   if (result.ok) return finish();
   const code = result.code;
@@ -209,12 +215,12 @@ async function deliver(input: Buffer): Promise<void> {
   background = provider === 'claude-code' && !SYNC['claude-code'].includes(extracted.metadata.hookEventName);
   const labels = await labelsFor(root as string, parsed.value);
   const content = contentOf(parsed.value as Record<string, unknown>, extracted.metadata);
+  owed = content !== undefined && content.text !== null;
   const remaining = (background ? BACKGROUND_LIFETIME_MS : LIFETIME_MS) - EXIT_RESERVE_MS - (Date.now() - started);
   const result = await handOver({ ...extracted.metadata, ...(provider === 'codex' ? { provider } : {}), ...labels }, Math.max(1, Math.min(background ? BACKGROUND_EXCHANGE_MS : 1_000, remaining)));
   if (content !== undefined) {
-    // Personal history is best effort: its outcome is never recorded as a hook failure.
     const left = (background ? BACKGROUND_LIFETIME_MS : LIFETIME_MS) - EXIT_RESERVE_MS - (Date.now() - started);
-    if (left > 50) await sendContent(content, { root: root as string, timeoutMs: Math.min(background ? BACKGROUND_EXCHANGE_MS : 1_000, left) });
+    if (left > 50) owed = isLost(await sendContent(content, { root: root as string, timeoutMs: Math.min(background ? BACKGROUND_EXCHANGE_MS : 1_000, left) }));
   }
   finishWith(result);
 }

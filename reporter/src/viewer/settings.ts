@@ -21,7 +21,7 @@ export async function settingsView() {
     panel('Monitoring', el('p', null, 'On. Closing this window keeps monitoring in the background (the A2A icon beside the clock). Stopping or exiting never affects your agents.'), signIn.row, row, note);
   } else panel('Monitoring', el('p', null, 'On.'), el('p', 'muted small', APP_ONLY));
 
-  panel('Recording', facts([['History', s.recording ? 'Recording' : 'Paused: nothing is kept'], ['Kept', s.conversations + (s.conversations === 1 ? ' conversation, ' : ' conversations, ') + s.turns + (s.turns === 1 ? ' turn, ' : ' turns, ') + (s.bytes / 1_048_576).toFixed(1) + ' MB of ' + s.max_megabytes + ' MB'], ['For', s.retention_days + ' days, then deleted']]),
+  panel('Recording', facts([['History', s.problem ? 'Not saving: the disk is full, or another program holds the file. A2A keeps trying.' : s.recording ? 'Recording' : 'Paused: nothing is kept'], ['Kept', s.conversations + (s.conversations === 1 ? ' conversation, ' : ' conversations, ') + s.turns + (s.turns === 1 ? ' turn, ' : ' turns, ') + (s.bytes / 1_048_576).toFixed(1) + ' MB of ' + s.max_megabytes + ' MB'], ['For', s.retention_days + ' days, then deleted']]),
     button(s.recording ? 'Pause recording' : 'Resume recording', async () => { await api('/api/recording/' + (s.recording ? 'pause' : 'resume'), { method: 'POST' }); await status(); await settingsView(); }),
     el('p', 'muted small', 'Conversations from before recording was turned on are not here. A2A does not read the agents’ own transcript files.'));
 

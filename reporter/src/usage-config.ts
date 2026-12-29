@@ -9,10 +9,10 @@
  * (D-083), so reports never show it.
  */
 
-import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { claudeConfigDir, codexConfigDir } from './hook-install.js';
+import { claudeConfigDir, codexConfigDir, replaceSettings } from './hook-install.js';
 import { USAGE_PORT } from './personal-usage.js';
 import { userEnvironment } from './user-environment.js';
 
@@ -44,9 +44,9 @@ function replaceFile(file: string, before: string | undefined, text: string): vo
   // Someone (the agent itself) may have changed the file since it was read: then leave it alone.
   const now = existsSync(file) ? readFileSync(file, 'utf8') : undefined;
   if (now !== before) throw new Error(`${file} changed while A2A was updating it; left unchanged, run again`);
-  const staging = `${file}.a2a-${process.pid}.tmp`;
-  writeFileSync(staging, text, { flag: 'wx' });
-  renameSync(staging, file);
+  // As for the hooks: a link stays a link, whoever made it knows why.
+  if (now !== undefined && !lstatSync(file).isFile()) throw new Error(`${file} is not a regular file; left unchanged`);
+  replaceSettings(file, text);
 }
 
 /** Claude Code's user settings: state, and the change when `apply` is set. */

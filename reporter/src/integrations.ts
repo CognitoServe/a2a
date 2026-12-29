@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { antigravityConfigDir, antigravityVersion } from './antigravity-app.js';
 import { managedProgramDir } from './codex-managed.js';
 import { claudeConfigDir, codexConfigDir, codexManagedDir, describeFile, hookSet, targetFile } from './hook-install.js';
+import { versionCommand } from './programs.js';
 
 export type HookState = 'installed' | 'managed' | 'none';
 
@@ -45,8 +46,9 @@ export function hookStates(root: string, env: NodeJS.ProcessEnv = process.env): 
 export function cliVersion(command: 'claude' | 'codex'): Promise<string | null> {
   return new Promise((resolve) => {
     try {
-      // A fixed command line (`command` is one of two literals); the shell finds .cmd launchers on PATH.
-      const child = spawn(`${command} --version`, { shell: true, windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'], env: { ...process.env, DISABLE_AUTOUPDATER: '1' } });
+      const found = versionCommand(command);
+      if (found === undefined) return resolve(null);
+      const child = spawn(found.file, found.args, { ...found.options, stdio: ['ignore', 'pipe', 'ignore'] });
       let out = '';
       const timer = setTimeout(() => child.kill(), 20_000);
       child.stdout.on('data', (chunk: Buffer) => {

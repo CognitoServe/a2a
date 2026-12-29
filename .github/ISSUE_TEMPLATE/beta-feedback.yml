@@ -26,4 +26,4 @@ body:
     attributes: { label: "Why, or what is missing for that?" }
   - type: input
     id: setup
-    attributes: { label: "Version, Windows version, agents, minutes from download to the first session shown", placeholder: "0.2.12, Windows 11, Claude Code, 4 minutes" }
+    attributes: { label: "Version, Windows version, agents, minutes from download to the first session shown", placeholder: "0.2.13, Windows 11, Claude Code, 4 minutes" }

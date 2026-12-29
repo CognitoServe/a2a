@@ -1,4 +1,4 @@
-# Prepares a release; it never publishes one (docs/RELEASE.md). For a tag such as v0.2.12: every check, then the installer,
+# Prepares a release; it never publishes one (docs/RELEASE.md). For a tag such as v0.2.13: every check, then the installer,
 # then a DRAFT release that only the owner can see and publish. If any check fails, nothing is built and no draft exists.
 # Started by hand it is a rehearsal: the same checks and the same files, kept for 14 days, and no draft.
 name: release
