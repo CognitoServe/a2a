@@ -763,7 +763,7 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **Token usage validated on 2026-12-29 (EXP-4.75):** accuracy, security, speed at 1,000 to 100,000 records, upgrade and all suites passed. Known limit: Claude Code's last report is lost when
   A2A cannot answer within about 2 s of its exit. Installed as 0.2.9 the same day, after a backup; every row kept. Nothing pushed, no server deployed.
 - **Time on the Activity page on 2026-12-29 (D-091, EXP-4.76):** how long agents worked, waited for approvals or for the person, idle and unknown time, typical and slowest turns, by agent, model,
-  project, session and day, with the filters of *Token usage*. Clock time, nothing counted twice, no scores, no new data except when recording was paused. Awaiting approval; not installed, not pushed.
+  project, session and day, with the filters of *Token usage*. Clock time, nothing counted twice, no scores, no new data except when recording was paused. Installed as 0.2.10 the same day, after a backup; every row kept. Not pushed.
 
 ## Next step
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.

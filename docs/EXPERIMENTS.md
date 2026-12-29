@@ -2335,3 +2335,8 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
   the token the answer is 401. Names are shown as text only. Noted pauses are times in the encrypted history; if they cannot be written, recording is not affected. No new dependency. No finding.
 - **Suites:** reporter 800 of 801 (1 skipped: real registry), dashboard 108, server 445. One server test, which starts the reporter from `reporter/dist`, failed in the first run: that folder was being rebuilt
   at the same time, the likely cause. With nothing being built all 9 tests of its file passed. After the reporter suite only the page changed ("–" for Antigravity's approval wait); it was checked in the browser again.
+- **On the owner's computer (0.2.10, 2026-12-29, with approval):** installed after an encrypted, verified backup with the server's database. Installed files equal the tested build; schema 8 as before; no row gone; hooks,
+  agent settings and keys the same. *Activity* equals the database for five questions (0.14 to 1.0 s), *Token usage* for six (`installed.mjs`: yes or no only). The page was asked through its own interface, not photographed.
+- **Found while updating:** the separate test build of 2026-12-28 was still set to start at sign-in, while the real app's own entry was switched off. Started that way, without `A2A_DESKTOP_ROOT`, it used the real data
+  folder with an older reporter. That one refused the newer history (schema 8), as it should, but recorded nothing for about an hour that morning; the page cannot show that hour as unknown. Nothing was damaged.
+  The test program is deleted. Open: its sign-in entry (the owner's decision), a test build that refuses to run without its own folder, and noting the times when the history could not be opened.

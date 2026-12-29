@@ -863,7 +863,7 @@ Proposed technology choices are never recorded as Accepted.
 - **Rejected:** a productivity score or "time saved" (nothing observed supports it); guessing whether the person was at the computer (needs new data collection);
   showing unknown time as zero.
 - **Limits:** an approval wait ends at the next event, so it includes the approved command's run when its start is not reported. 30 and 5 minutes are chosen, not measured.
-- **Status:** Implemented (EXP-4.76). Not pushed, not installed.
+- **Status:** Implemented (EXP-4.76), installed as 0.2.10. Not pushed.
 
 ## D-090 — One page for token usage, with estimated cost and cache savings (2026-12-28)
 - **Decision:** the viewer's *Token usage* page has one set of filters (period, agent, model, project) for everything on it: totals, one graph,
