@@ -42,7 +42,7 @@ $('more').onclick = () => (filtering(filterValues()) ? search(null, true) : list
 export const mark = (ref: string | null = selected) => { selected = ref; for (const li of $('list').children) if (li.dataset.ref) li.setAttribute('aria-selected', String(li.dataset.ref === selected)); };
 
 // ---------- one conversation
-export const EVENT: Record<string, string> = { session_start: 'Session started', session_end: 'Session ended', prompt_submit: 'Prompt sent', tool_use_start: 'Tool started', tool_use_end: 'Tool finished', tool_use_failure: 'Tool failed', permission_request: 'Permission asked', agent_stop: 'Turn finished', agent_turn_failure: 'Turn failed' };
+export const EVENT: Record<string, string> = { not_kept: 'Later events were not kept for a while', session_start: 'Session started', session_end: 'Session ended', prompt_submit: 'Prompt sent', tool_use_start: 'Tool started', tool_use_end: 'Tool finished', tool_use_failure: 'Tool failed', permission_request: 'Permission asked', agent_stop: 'Turn finished', agent_turn_failure: 'Turn failed' };
 const startOf = (t) => t.prompt_at || t.response_at || '';
 const OUTCOME: Record<string, [string, string]> = { completed: ['Completed', 'ok'], ended: ['Turn ended', 'ok'], no_message: ['Ended, no message from the agent', 'warn'], failed: ['Failed (reported by the agent)', 'bad'], interrupted: ['Ended without a final message', 'warn'], running: ['Running, or stopped before it finished', 'warn'] };
 const toolText = (o) => { const parts = Object.entries(o.tools).map(([k, n]) => n + ' ' + k); if (o.tool_failures) parts.push(o.tool_failures + ' failed'); if (o.permissions) parts.push(o.permissions + (o.permissions === 1 ? ' permission request' : ' permission requests')); return parts.length ? parts.join(', ') : 'no tool activity'; };
@@ -140,7 +140,7 @@ async function open(ref: string, before?: number) {
     const origin = el('div', 'muted small', c.custom_title ? 'Your name for this session' + (c.auto_title ? ' · automatic: ' + c.auto_title : '') : c.auto_title ? 'Named automatically from your first prompt' : 'No prompt recorded, so no automatic name');
     const meta = el('div', 'meta');
     meta.append(el('span', 'badge', NAME[c.provider]), ...(c.project ? [el('span', null, 'Project ' + c.project + (c.project_source === 'custom' ? ' (your label)' : ''))] : []), el('span', null, 'Session ' + ref.slice(0, 12)), el('span', null, 'Started ' + when(c.first_at)), el('span', null, 'Last activity ' + when(c.last_at)), el('span', null, c.turns + (c.turns === 1 ? ' turn' : ' turns')), el('span', page.ended ? null : 'ok', page.ended ? 'Session ended' : 'Session not reported ended'));
-    if (page.timeline_capped) meta.append(el('span', 'warn', 'Activity list full: later events not kept'));
+    if (page.timeline_capped) meta.append(el('span', 'warn', 'Activity list full: of later events only the newest is kept'));
     const summary = await api('/api/conversations/' + ref + '/summary').catch(() => null);
     current.summary = summary; current.bySeq = new Map((summary ? summary.turns : []).map((x) => [x.seq, x]));
     const task = summary ? taskPanel(summary) : el('div');

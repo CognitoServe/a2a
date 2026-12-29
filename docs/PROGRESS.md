@@ -765,17 +765,19 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
 - **Time on the Activity page on 2026-12-29 (D-091, EXP-4.76):** how long agents worked, waited for approvals or for the person, idle and unknown time, typical and slowest turns, by agent, model,
   project, session and day, with the filters of *Token usage*. Clock time, nothing counted twice, no scores, no new data except when recording was paused. Installed as 0.2.10 the same day, after a backup; every row kept. Not pushed.
 - **Safeguards against silent gaps on 2026-12-29 (D-092, EXP-4.77):** a test build refuses to run on the real data, and A2A says and notes when it runs but cannot open the personal history. Installed as 0.2.11 the same day, after a backup, and pushed with approval.
-- **Block 7, beta preparation: IN PROGRESS, about 60% (2026-12-29).** Release candidate 0.2.12, because the code changed after 0.2.11. Local only, not pushed, not installed.
+- **One dashboard for personal use on 2026-12-29 (D-094, EXP-4.79):** the owner's correction to Block 7. The A2A window opens directly in one dashboard with ten pages; no team server, account, browser tab or second window. Team code is hidden,
+  not removed. Installed as 0.2.12 after an encrypted backup; every row kept. Committed locally, not pushed. **Awaits the owner's approval of the interface.**
+- **Block 7, beta preparation: PAUSED at about 60% (2026-12-29)** until the owner approves the dashboard. Release candidate 0.2.12, because the code changed after 0.2.11. Not pushed.
   - Done: baseline; server update; sealed copies of the old dumps; setup, uninstall and history fixes (D-093, EXP-4.78); licence notices, manifest, checksums (`npm run release`); draft-only release workflow (never run yet);
     `SECURITY.md`, `PRIVACY.md`, `SUPPORT.md`, `CONTRIBUTING.md`, issue templates.
-  - Left: `README.md` with new pictures, `CHANGELOG.md`, `docs/INSTALLATION.md` (`SUPPORT.md` links to it), new `docs/RELEASE.md`, `docs/releases/v0.2.12.md` (the workflow needs it), usage switch in `docs/USAGE.md` and
-    `docs/PERSONAL_GUIDE.md`; in `docs/testing/beta-release/`: RELEASE_CHECKLIST, BETA_TEST_PLAN, TESTER_FEEDBACK_TEMPLATE, RELEASE_READINESS, CODE_SIGNING_OPTIONS, known limits, pictures; privacy check of the final
+  - Left: `README.md` (it still describes the separate history window) with new pictures, `CHANGELOG.md`, `docs/INSTALLATION.md` (`SUPPORT.md` links to it), new `docs/RELEASE.md`, `docs/releases/v0.2.12.md` (the workflow needs it), in `docs/testing/beta-release/`: RELEASE_CHECKLIST, BETA_TEST_PLAN, TESTER_FEEDBACK_TEMPLATE, RELEASE_READINESS, CODE_SIGNING_OPTIONS, known limits, pictures; privacy check of the final
     files; full suites on the final code; final build.
   - Signing, read on 2026-12-29: Microsoft's Artifact Signing takes individuals only in the USA and Canada. From India: SignPath Foundation (free, needs a published release and its approval), Certum Open Source in the
     cloud (49 euros), an OV certificate (150 to 300 dollars a year), or the Microsoft Store (free signing for MSIX only). None removes SmartScreen's warning at once except the Store.
-  - Parallel Activity does not exist as a page: earlier instructions said not to start it, and Block 7 allows no new features. The owner decides.
+  - Parallel activity: a page since D-094, asked for in the owner's list.
   - Owner, in GitHub's settings: private vulnerability reporting, secret scanning and push protection are off; description and topics are empty.
 
 ## Next step
+The owner decides on: the dashboard (D-094); whether their own computer stops sending agent states to the local server (*Settings*); deleting the eleven old readable database dumps. Then Block 7 continues.
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on each push and on releasing.

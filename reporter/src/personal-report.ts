@@ -96,10 +96,10 @@ export function today(history: PersonalStore, summaryOf: (ref: string) => Sessio
   const waiting = fresh.filter((r) => r.state.state in PRIORITY).sort((a, b) => (PRIORITY[a.state.state] ?? 9) - (PRIORITY[b.state.state] ?? 9) || b.last_at.localeCompare(a.last_at));
   const midnight = dayStart(now).toISOString();
   const calendar = history.calendar(dayStart(now, 26 * 7).toISOString());
-  const inputs = history.activityInputs(dayStart(now, 14).toISOString());
-  const current = between(inputs, midnight, '\uffff', now);
   const previousDay = calendar.map((d) => d.day).filter((d) => d < localDay(new Date(now).toISOString()) && d >= localDay(dayStart(now, 14).toISOString())).at(-1);
   const from = previousDay === undefined ? undefined : new Date(`${previousDay}T00:00:00`);
+  const inputs = history.activityInputs(from?.toISOString() ?? midnight); // this day and the one shown beside it, no more
+  const current = between(inputs, midnight, '\uffff', now);
   const previous = from === undefined || previousDay === undefined ? null : { day: previousDay, totals: totalsOf(between(inputs, from.toISOString(), dayStart(from.getTime(), -1).toISOString(), now).sessions) };
   const reported = (current.sessions.length > 0 ? current.sessions.map((s) => s.session_ref) : rows.slice(0, 5).map((r) => r.session_ref)).slice(0, 12).flatMap((ref) => {
     const row = rows.find((r) => r.session_ref === ref);

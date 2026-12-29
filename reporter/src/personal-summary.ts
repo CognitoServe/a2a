@@ -229,6 +229,8 @@ export function describeEvent(e: TimelineEvent): string {
       return 'Session started';
     case 'session_end':
       return 'Session ended';
+    case 'not_kept':
+      return 'Later events were not kept for a while';
     default:
       return 'Activity';
   }

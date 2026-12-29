@@ -100,11 +100,9 @@ SetDateSave off
       Delete "$INSTDIR\runtime\node\node.exe"
       IntOp $R7 $R7 + 1
     ${EndWhile}
-    ${If} $R7 > 0
-      RMDir "$INSTDIR\runtime\node"
-      RMDir "$INSTDIR\runtime"
-      RMDir "$INSTDIR"
-    ${EndIf}
+    ; Also what an earlier version had there and this one no longer has.
+    RMDir /r "$INSTDIR\runtime"
+    RMDir "$INSTDIR"
     ${If} $R7 = 60
       MessageBox MB_OK|MB_ICONINFORMATION "A2A is uninstalled and your agents no longer call it, but another program still has one of its files open.$\n$\nYou can delete this folder after a restart: $INSTDIR" /SD IDOK
     ${EndIf}

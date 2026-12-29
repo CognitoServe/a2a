@@ -12,7 +12,7 @@ import type { Provider } from '../src/event.js';
 import { changeLabel, type FolderLabel } from '../src/labels.js';
 import { createLive, type LiveBoard } from '../src/live.js';
 import { budgetAlerts, budgetStates, compare, compareSessions, failurePatterns, saveBudgets } from '../src/personal-insights.js';
-import { openPersonalStore, type PersonalStore } from '../src/personal-store.js';
+import { openPersonalStore, TIMELINE_CAP, type PersonalStore } from '../src/personal-store.js';
 import { dayStart, live, overlaps, project, projects, recovery, report, reportMarkdown, today } from '../src/personal-report.js';
 import { summarizeConversation } from '../src/personal-summary.js';
 import { startViewer } from '../src/personal-viewer.js';
@@ -85,6 +85,55 @@ describe('today', () => {
     const l = live(s, NOON);
     assert.deepEqual([l.attention, l.working, l.your_turn, l.quiet, l.ended].map((rows) => rows.map((r) => r.session_ref[0]).join('')), ['ba', 'c', 'd', '', 'e']);
     assert.equal(l.working[0]?.first_at, at(-3));
+  });
+
+  it('knows the state of a session with more events than are kept, and deletes none of the older ones', async () => {
+    const s = await openStore('long.db');
+    session(s, ref('a'), 'claude-code', {}, [[-300, 'prompt_submit']], 'A very long session');
+    s.close();
+    const db = new DatabaseSync(join(BASE, 'long.db'));
+    db.exec('BEGIN');
+    const add = db.prepare("INSERT INTO timeline (session_ref, at, type, activity) VALUES (?, ?, 'tool_use_end', 'read')");
+    for (let i = 1; i < TIMELINE_CAP - 1; i++) add.run(ref('a'), at(-300 + i / 1000));
+    db.exec('COMMIT');
+    const oldest = db.prepare('SELECT id, at FROM timeline ORDER BY id LIMIT 100').all();
+    db.close();
+    const again = await openStore('long.db');
+    const state = () => live(again, NOON).working.length + live(again, NOON).attention.length * 10;
+    assert.equal(state(), 0, 'long quiet');
+    session(again, ref('a'), 'claude-code', {}, [[-2, 'tool_use_start', 'edit'], [-1, 'tool_use_end', 'edit']]);
+    assert.equal(state(), 1, 'working');
+    session(again, ref('a'), 'claude-code', {}, [[-0.5, 'permission_request']]);
+    assert.equal(state(), 10, 'needs approval');
+    const found = again.conversation(ref('a'));
+    assert.deepEqual([found?.timeline.length, found?.timeline_capped], [TIMELINE_CAP + 1, true]);
+    assert.deepEqual(found?.timeline.slice(-2).map((e) => e.type), ['not_kept', 'permission_request']);
+    assert.equal(localDay(at(-300)), localDay(at(0)));
+    const day = await again.timeReport({ from: new Date(dayStart(NOON)).toISOString() });
+    assert.ok(day.total.working_ms < 25 * 60_000, 'the five hours without events are not work');
+    again.close();
+    const after = new DatabaseSync(join(BASE, 'long.db'), { readOnly: true });
+    assert.deepEqual(after.prepare('SELECT id, at FROM timeline ORDER BY id LIMIT 100').all(), oldest);
+    after.close();
+  });
+
+  it('marks the hole that the earlier limit of 5,000 events left in a session, once', async () => {
+    const s = await openStore('hole.db');
+    session(s, ref('a'), 'claude-code', {}, [[-300, 'prompt_submit']], 'A long session');
+    s.close();
+    const db = new DatabaseSync(join(BASE, 'hole.db'));
+    db.exec('BEGIN');
+    const add = db.prepare("INSERT INTO timeline (session_ref, at, type, activity) VALUES (?, ?, 'tool_use_end', 'read')");
+    for (let i = 1; i < 5000; i++) add.run(ref('a'), at(-300 + i / 1000));
+    db.exec('COMMIT');
+    db.prepare('UPDATE conversations SET last_at = ?').run(at(-10)); // heard until then, but the events were dropped
+    db.close();
+    const again = await openStore('hole.db');
+    session(again, ref('a'), 'claude-code', {}, [[-2, 'tool_use_start', 'edit'], [-1, 'tool_use_end', 'edit']]);
+    assert.equal(live(again, NOON).working.length, 1);
+    assert.deepEqual(again.conversation(ref('a'))?.timeline.slice(-4).map((e) => e.type), ['tool_use_end', 'not_kept', 'tool_use_start', 'tool_use_end']);
+    const day = await again.timeReport({ from: new Date(dayStart(NOON)).toISOString() });
+    assert.ok(day.total.working_ms > 5 * 60_000 && day.total.working_ms < 12 * 60_000, String(day.total.working_ms));
   });
 
   it('is empty, not wrong, without history', async () => {

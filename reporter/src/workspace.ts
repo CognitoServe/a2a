@@ -9,9 +9,15 @@ import type { FolderLabel } from './labels.js';
 import type { NotificationAccess } from './personal-viewer.js';
 import { GITHUB_KINDS } from './personal-github.js';
 import type { PersonalStore } from './personal-store.js';
-import type { SessionSummary } from './personal-summary.js';
+import { summarizeConversation, type SessionSummary } from './personal-summary.js';
 import type { Webhooks } from './webhooks.js';
 import { dayStart, live, project, projects, recovery, report, reportMarkdown, today } from './personal-report.js';
+
+/** For Overview, which needs an agent's last words only: the last turns, not a history of thousands of events every time. */
+const latestOf = (history: PersonalStore) => (ref: string) => {
+  const found = history.conversation(ref, { limit: 5 });
+  return found === undefined ? undefined : summarizeConversation(found);
+};
 
 export interface Answer {
   readonly status: number;
@@ -77,7 +83,7 @@ export function answerWorkspace(context: WorkspaceContext, { method, path, param
   const parts = path.split('/').slice(2);
   switch (`${method} ${parts[0]}`) {
     case 'GET today':
-      return history.usageSince(dayStart(Date.now()).toISOString()).then((usage) => ok({ ...today(history, summaryOf), usage, unread: unread(context), budgets: budgetStates(history).filter((b) => b.state === 'near' || b.state === 'over') }));
+      return history.usageSince(dayStart(Date.now()).toISOString()).then((usage) => ok({ ...today(history, latestOf(history)), usage, unread: unread(context), budgets: budgetStates(history).filter((b) => b.state === 'near' || b.state === 'over') }));
     case 'GET live':
       return ok(live(history));
     case 'GET recovery': {

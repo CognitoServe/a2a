@@ -2364,3 +2364,27 @@ All in the test build with its own folders and invented conversations (`docs/tes
 - **Server on the owner's computer** updated with approval after a verified backup: only live activity differs afterwards; accounts, devices, memberships and audit log are the same.
 - **Old readable database dumps:** eleven, not seven. Sealed copies made, equal after opening, all restored into a throwaway database. The originals are untouched; deleting them needs the owner's yes.
 - **Not finished here:** full test suites on the final code, and the release build of it.
+
+## EXP-4.79 — One dashboard in one window (2026-12-29)
+Invented data in folders of their own, except the last part. Scripts and pictures: `docs/testing/unified-dashboard/`.
+- **Question:** does the installed app open one dashboard with all personal features, without a server, a second window or a loss of privacy, data or speed (D-094)?
+- **In the installed test build** (`installed.mjs`, no Docker, Node.js or server on `PATH`): setup without a team choice; opens in the dashboard within 1 to 2 s; the ten pages, each with its content, none wider than the window, no script
+  error; compare, budgets, failures, GitHub, one project, notifications, search, report, replay; a new session, its approval request and its end appear by themselves within 5 s; switches, lock, stop, start, crash, closing and opening
+  again, uninstalling. Passed in the last two runs on the final code. Setup to the first conversation: 14 to 26 s. Upgrade from 0.2.11 and back: passed.
+- **What the dashboard may ask of the app:** its seven commands only. Team sign-in, the team dashboard and Tauri's own functions (open an address, send an event, close a window) are refused. The window went to no other address and opened no
+  second one.
+- **Faults found and fixed on the way:**
+  - The window stayed on the start page, or on a half-loaded page, when the history was opened again at that moment (first seen in the setup). Forced with `reopen.mjs`: 2 of 6 before, 0 of 14 after. The page also keeps its address now.
+  - A change saved while the person had gone to another page brought them back; a switch could be pressed again while it was saving.
+  - Overview was worked out anew every 5 s though nothing had happened. The first remedy missed events, which the check caught; the history's own change counter does not.
+  - A session with more than 5,000 events stood still in the live view and in the time reports. It was already so before; two of the owner's sessions had it.
+  - Uninstalling left files that only an earlier version had.
+- **Speed**, previous version against this one on the same 344 invented conversations: hook 77 and 74 ms. Page data was measured again on the final code, both versions in
+  turns while other programs kept the computer busy: Overview 235 and 110 ms, the other pages equal. While the reporter is ended by force again and
+  again, A2A waits longer each time before it starts it; the window then offers *Start monitoring* (8 of 8 rounds).
+- **Suites on the final code:** reporter 810 of 811 (1 skipped: real registry), server 445, dashboard 108, desktop app 7. The server and dashboard code did not change.
+- **On the owner's computer (0.2.12):** encrypted, verified backup with the server's database first. Installed files equal the build. No row gone; only the two conversations in progress had changed; hooks, settings and keys the same; no
+  event lost. All ten pages open in one window without an error; the page asks 127.0.0.1:8796 only; three agents report; the live view follows; token usage goes up by itself and equals the database. Read by a script that prints
+  yes or no and times, never content.
+- **Not checked:** the tray menu by hand; token usage arriving in the test build, because the owner's A2A holds the port; the owner's app without its server, which it still reports to.
+- **Known, not changed:** when an agent goes on by itself after its final message (a command in the background ended), the live view says *Your turn* until its next prompt.

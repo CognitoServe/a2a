@@ -62,6 +62,11 @@ export function chunksOf(events: readonly TimelineEvent[], now: number): Chunk[]
   };
   for (const e of events) {
     const at = Date.parse(e.at);
+    if (e.type === 'not_kept') {
+      // What happened until the next event is not known: neither work nor a wait.
+      [open, started, ended, approval] = [false, undefined, undefined, false];
+      continue;
+    }
     const over = e.type === 'session_end' || e.type === 'agent_exit';
     const goes = e.type === 'prompt_submit' || e.type === 'tool_use_start' || e.type === 'permission_request';
     if (ended !== undefined && (goes || over)) {

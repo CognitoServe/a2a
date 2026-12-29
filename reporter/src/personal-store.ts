@@ -252,8 +252,13 @@ const LIST_COLUMNS = `(SELECT count(*) FROM turns t WHERE t.session_ref = c.sess
   (SELECT at FROM timeline x WHERE x.session_ref = c.session_ref ORDER BY at DESC, id DESC LIMIT 1) AS last_event_at,
   (SELECT branch FROM session_branches b WHERE b.session_ref = c.session_ref ORDER BY last_at DESC LIMIT 1) AS branch,
   EXISTS (SELECT 1 FROM timeline x WHERE x.session_ref = c.session_ref AND type = 'session_end') AS ended`;
-/** Timeline events kept per conversation; later ones are dropped (the page says so). */
-export const TIMELINE_CAP = 5000;
+/**
+ * Timeline events kept per conversation. A full list keeps its older events, then a `not_kept` mark and the newest event: the
+ * session's state stays true, and no report takes the time between for work (the page says so).
+ */
+export const TIMELINE_CAP = 20_000;
+/** The limit before 0.2.12. It dropped every later event, so such a list has a hole where new events now follow. */
+const OLD_TIMELINE_CAP = 5_000;
 const CHECK_TEXT = 'a2a personal history';
 const TITLE_CHARS = 80;
 const SNIPPET_CHARS = 160;
@@ -561,6 +566,24 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
   const touch = (provider: Provider, sessionRef: string, at: string) => {
     q('INSERT INTO conversations (session_ref, provider, first_at, last_at) VALUES (?, ?, ?, ?) ON CONFLICT (session_ref) DO UPDATE SET first_at = min(first_at, excluded.first_at), last_at = max(last_at, excluded.last_at)').run(sessionRef, provider, at, at);
   };
+  /** Events in each list, so that a long one is not counted again for every event. */
+  const listed = new Map<string, number>();
+  /** Adds an event to the conversation's list. `heard`: when the conversation was last heard of before this event. */
+  const keep = (sessionRef: string, heard: string | undefined, at: string, type: string, activity: string | undefined) => {
+    let n = listed.get(sessionRef) ?? (q('SELECT count(*) AS n FROM timeline WHERE session_ref = ?').get(sessionRef) as { n: number }).n;
+    const insert = (when: string, what: string, how: string | null) => {
+      q('INSERT INTO timeline (session_ref, at, type, activity) VALUES (?, ?, ?, ?)').run(sessionRef, when, what, how);
+      n += 1;
+    };
+    if (n >= OLD_TIMELINE_CAP) {
+      const newest = q('SELECT id, at FROM timeline WHERE session_ref = ? ORDER BY at DESC, id DESC LIMIT 1').get(sessionRef) as { id: number; at: string };
+      const hole = n === OLD_TIMELINE_CAP && heard !== undefined && Date.parse(heard) - Date.parse(newest.at) > 60_000;
+      if (hole || n === TIMELINE_CAP - 1) insert(newest.at, 'not_kept', null);
+      else if (n > TIMELINE_CAP) n -= Number(q('DELETE FROM timeline WHERE id = ?').run(newest.id).changes);
+    }
+    insert(at, type, activity ?? null);
+    listed.set(sessionRef, n);
+  };
   const nextSeq = (sessionRef: string) => (q('SELECT coalesce(max(seq), 0) + 1 AS n FROM turns WHERE session_ref = ?').get(sessionRef) as { n: number }).n;
   const index = (id: number, kind: 0 | 1, text: string) => q('INSERT INTO search (rowid, body) VALUES (?, ?)').run(id * 2 + kind, hashWords([...new Set(wordsOf(text))]));
   const setPrompt = (sessionRef: string, id: number, at: string, text: string, truncated: boolean) => {
@@ -824,12 +847,11 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     },
     addEvent({ provider, sessionRef, at, type, activity, project, branch, model }) {
       transaction(() => {
+        const heard = (q('SELECT last_at FROM conversations WHERE session_ref = ?').get(sessionRef) as { last_at: string } | undefined)?.last_at;
         touch(provider, sessionRef, at);
+        keep(sessionRef, heard, at, type, activity);
         if (project !== undefined) q('UPDATE conversations SET project = ? WHERE session_ref = ?').run(project, sessionRef);
         if (branch !== undefined) q('INSERT INTO session_branches (session_ref, branch, first_at, last_at) VALUES (?, ?, ?, ?) ON CONFLICT (session_ref, branch) DO UPDATE SET last_at = max(last_at, excluded.last_at)').run(sessionRef, branch, at, at);
-        if ((q('SELECT count(*) AS n FROM timeline WHERE session_ref = ?').get(sessionRef) as { n: number }).n < TIMELINE_CAP) {
-          q('INSERT INTO timeline (session_ref, at, type, activity) VALUES (?, ?, ?, ?)').run(sessionRef, at, type, activity ?? null);
-        }
         const last = latest(sessionRef);
         if (last === undefined || last['response_status'] !== 'missing') return;
         if (model !== undefined && last['model'] !== model && type !== 'prompt_submit') q('UPDATE turns SET model = ? WHERE id = ?').run(model, last['id'] as number);
@@ -974,6 +996,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     library: createLibrary(access),
     github: createGithubCache(access),
     deleteConversation(sessionRef) {
+      listed.delete(sessionRef);
       const deleted = transaction(() => {
         deleteIndexed('WHERE session_ref = ?', sessionRef);
         return Number(q('DELETE FROM conversations WHERE session_ref = ?').run(sessionRef).changes) > 0;
@@ -984,6 +1007,7 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     },
 
     deleteAll(everything = false) {
+      listed.clear();
       transaction(() => {
         q('DELETE FROM search').run();
         q('DELETE FROM turns').run();
