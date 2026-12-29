@@ -84,14 +84,10 @@ export function table(headers, rows, extra = '') {
     into.append(c); tr.append(td); } if (r.onclick) { tr.className = 'click'; tr.onclick = r.onclick; } t.append(tr); }
   return t;
 }
+export const dayKey = (d: Date) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+export const dayName = (key: string, long = false) => new Date(key + 'T00:00:00').toLocaleDateString([], long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
+export const todayKey = () => dayKey(new Date());
 export const dur = (msv) => { const m = Math.round(msv / 60000); return m < 60 ? m + ' min' : (m / 60).toFixed(1) + ' h'; };
-export function simpleBars(rows, valueOf, labelOf, tipOf) {
-  const max = Math.max(1, ...rows.map(valueOf)); const w = chartWidth(), h = 120; const [bw, x] = slots(rows.length, w);
-  const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': 'Observed active time per day' });
-  rows.forEach((r, i) => { const bh = (valueOf(r) / max) * h; const rect = svgEl('rect', { x: x(i), y: h - bh, width: bw, height: Math.max(0, bh), rx: 2 }); rect.style.fill = 'var(--c2)'; const t = svgEl('title', {}); t.textContent = tipOf(r); rect.append(t); svg.append(rect); });
-  axis(svg, rows, labelOf, w, h);
-  return svg;
-}
 
 /** A JSON request body. */
 export const json = (method: string, body: unknown): RequestInit => ({ method, body: JSON.stringify(body) });
@@ -154,26 +150,34 @@ export const checkbox = (label: string, checked = false) => { const l = el('labe
 
 /** Each agent keeps its chart colour everywhere, whichever others are shown. */
 export const AGENT_COLOR: Record<string, string> = { 'claude-code': 'var(--c1)', codex: 'var(--c2)', antigravity: 'var(--c3)' };
-/** Bars per day (or `each`), stacked by agent; the legend names the agents that appear. */
-export function agentBars(days: { day: string }[], valuesOf: (day) => Record<string, number>, unit: string, format: (n: number) => string = String, each = 'day', none = 'none') {
-  const agents = Object.keys(NAME).filter((a) => days.some((d) => valuesOf(d)[a]));
-  const total = (d) => agents.reduce((sum, a) => sum + (valuesOf(d)[a] || 0), 0);
+/** One part of each bar: its key in the values, its name and its colour. */
+export type BarPart = readonly [key: string, name: string, color: string];
+/** Bars per day (or `each`), stacked; the legend names the parts that appear. `what` says it all to a screen reader. */
+export function stackedBars(days: { day: string }[], valuesOf: (day) => Record<string, number>, parts: readonly BarPart[], what: string, format: (n: number) => string = String, none = 'none') {
+  const shown = parts.filter(([k]) => days.some((d) => valuesOf(d)[k]));
+  const total = (d) => shown.reduce((sum, [k]) => sum + (valuesOf(d)[k] || 0), 0);
   const max = Math.max(1, ...days.map(total)); const w = chartWidth(), h = 120; const [bw, x] = slots(days.length, w);
-  const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': unit + ' per ' + each + ', by agent' });
+  const svg = svgEl('svg', { viewBox: '0 0 ' + w + ' ' + (h + 18), class: 'chart', role: 'img', 'aria-label': what });
   days.forEach((d, i) => {
     let y = h; const v = valuesOf(d);
-    for (const a of agents) {
-      const bh = ((v[a] || 0) / max) * h; if (bh <= 0) continue; y -= bh;
-      const rect = svgEl('rect', { x: x(i), y, width: bw, height: bh, rx: 2 }); rect.style.fill = AGENT_COLOR[a]; svg.append(rect);
+    for (const [k, , color] of shown) {
+      const bh = ((v[k] || 0) / max) * h; if (bh <= 0) continue; y -= bh;
+      const rect = svgEl('rect', { x: x(i), y, width: bw, height: bh, rx: 2 }); rect.style.fill = color; svg.append(rect);
     }
     // The whole slot answers to the pointer, so a short bar is as easy to read as a tall one.
     const hit = svgEl('rect', { x: (i * w) / days.length, y: 0, width: w / days.length, height: h, class: 'hit' });
-    const tip = svgEl('title', {}); tip.textContent = d.day + ': ' + (agents.filter((a) => v[a]).map((a) => NAME[a] + ' ' + format(v[a])).join(', ') || none); hit.append(tip); svg.append(hit);
+    const tip = svgEl('title', {}); tip.textContent = d.day + ': ' + (shown.filter(([k]) => v[k]).map(([k, name]) => name + ' ' + format(v[k] as number)).join(', ') || none); hit.append(tip); svg.append(hit);
   });
   axis(svg, days, (d) => d.day, w, h);
-  const legend = el('div', 'legend tight'); for (const a of agents) { const s = el('span', null, NAME[a]); s.style.setProperty('--c', AGENT_COLOR[a]); legend.append(s); }
+  const legend = el('div', 'legend tight'); for (const [, name, color] of shown) { const s = el('span', null, name); s.style.setProperty('--c', color); legend.append(s); }
+  const box = el('div'); box.append(legend, svg);
+  return { box, legend, total };
+}
+/** Bars per day (or `each`), stacked by agent. */
+export function agentBars(days: { day: string }[], valuesOf: (day) => Record<string, number>, unit: string, format: (n: number) => string = String, each = 'day', none = 'none') {
+  const { box, legend, total } = stackedBars(days, valuesOf, Object.keys(NAME).map((a) => [a, NAME[a] as string, AGENT_COLOR[a] as string] as const), unit + ' per ' + each + ', by agent', format, none);
   const top = days.reduce((a, d) => (total(d) > total(a) ? d : a), days[0]); if (top && total(top)) legend.append(el('em', 'muted', 'Highest: ' + format(total(top)) + ', ' + top.day));
-  const box = el('div'); box.append(legend, svg); return box;
+  return box;
 }
 
 export const STATE: Record<string, string> = { working: 'Working', needs_approval: 'Needs approval', your_turn: 'Your turn', failed: 'Failed', ended: 'Ended', quiet: 'Quiet, no final message', empty: 'Nothing recorded' };

@@ -661,6 +661,8 @@ Startup instructions in `dashboard/README.md`.
   takes `from`, `to` (local days, both included), `provider`, `model` and `project`. The viewer caches the last answer by its question, a usage
   stamp and the minute. `api-prices.ts` holds the dated price list for the estimates.
   Per-turn sums come from `summarizeConversation`, using the turn's time span.
+- **Time (D-091):** `time-report.ts` reads the timeline in the same way, turns each session's events into spans of work and waits, and adds them up as clock time; `GET /api/activity`
+  takes the same question. Times without recording come from `gaps.json` (D-085) and from the noted pauses in the store's `vault`.
 - **Settings:** `reporter/src/usage-config.ts` writes the agents' telemetry settings, only on `a2a usage enable --yes`; for Antigravity
   these are variables of the Windows user (`user-environment.ts`). `a2a remove` takes them all back.
 - **Failure isolation:** the agents export asynchronously; an unreachable receiver does not affect them (EXP-4.41).

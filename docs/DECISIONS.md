@@ -848,6 +848,23 @@ Proposed technology choices are never recorded as Accepted.
   history afterwards (it says so and changes nothing).
 - **Status:** Implemented.
 
+## D-091 — Where time went, as clock time, with unknown time apart (2026-12-29)
+- **Decision:** the viewer's *Activity* page says how much time an agent worked, waited for an approval or waited for the person, what was idle, and what is
+  unknown. It adds typical and slowest turns and breakdowns by agent, model, project, session and day, with the filters of *Token usage*. No new tab, no new data.
+- **Rules, shown on the page:** work runs from a prompt to the end of its turn, however quiet, without the waits for approvals. A turn without an end counts at most
+  5 minutes after its last event and has no length. A wait of more than 30 minutes is not a wait: the person was probably away. Idle is the rest between a day's
+  first and last activity, so nights are not idle time.
+- **Clock time:** sessions overlap, so each minute counts once: work before approval before waiting. Rows of a table can add up to more than the total.
+- **Unknown is not idle:** the times when A2A was not running or the computer slept were already noted (D-085). Pauses of recording were not; A2A now notes when one
+  starts and ends, in the encrypted history, the last 50. Antigravity reports no permission requests, so its approval wait is "–".
+- **Model of a turn:** the one with the most tokens in the turn, from the usage the agents export; "Not reported" without usage.
+- **Also changed:** the 30-minute limit now holds for "waiting for you" and approval waits on *Today*, in reports and comparisons too. Before, a night counted as
+  waiting for the person. The sums over many sessions there still count parallel sessions twice; they are per session, not clock time.
+- **Rejected:** a productivity score or "time saved" (nothing observed supports it); guessing whether the person was at the computer (needs new data collection);
+  showing unknown time as zero.
+- **Limits:** an approval wait ends at the next event, so it includes the approved command's run when its start is not reported. 30 and 5 minutes are chosen, not measured.
+- **Status:** Implemented (EXP-4.76). Not pushed, not installed.
+
 ## D-090 — One page for token usage, with estimated cost and cache savings (2026-12-28)
 - **Decision:** the viewer's *Token usage* page has one set of filters (period, agent, model, project) for everything on it: totals, one graph,
   the breakdowns and the sessions, which open the conversation. It replaces the fixed day, week and 30-day panels. *Today* shows today's sums.

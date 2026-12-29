@@ -553,6 +553,9 @@ describe('personal history end to end (Windows)', { skip: !WINDOWS }, () => {
     assert.equal((JSON.parse((await get(link, '/api/conversations', { Authorization: `Bearer ${token}` })).body) as { conversations: unknown[] }).conversations.length, 0);
     const resumed = await get(link, '/api/recording/resume', { Authorization: `Bearer ${token}`, Origin: `http://${host}` }, 'POST');
     assert.equal((JSON.parse(resumed.body) as { recording: boolean }).recording, true);
+    // The pause is noted, so that the Activity page can show it as unknown time (D-091).
+    const times = JSON.parse((await get(link, '/api/activity', { Authorization: `Bearer ${token}` })).body) as { not_recording_ms: number };
+    assert.ok(times.not_recording_ms > 0 && times.not_recording_ms < 60_000);
     await hook(root, { hook_event_name: 'UserPromptSubmit', session_id: session, prompt: 'after resume' });
     assert.equal((JSON.parse((await get(link, '/api/conversations', { Authorization: `Bearer ${token}` })).body) as { conversations: unknown[] }).conversations.length, 1);
     const page = await get(link, '/');

@@ -2320,3 +2320,18 @@ Scripts and results: `docs/testing/workspace-expansion/evidence/`.
 - **On the owner's computer (0.2.9, 2026-12-29, with approval):** installed after an encrypted, verified backup with the server's database. Installed files equal the tested build. Schema 8 as before; no row
   gone; only the two conversations active at that time had changed; hooks, agent settings and keys are the same. Six filters of the installed page equal the database (6 to 85 ms), and one live
   Claude Code request arrived with equal numbers. The page was asked through its own interface, not photographed, because it holds private titles.
+
+## EXP-4.76 — Where time went: the calculation, checked twice (2026-12-29)
+- **Question:** are the times of the *Activity* page (D-091) right, also with parallel sessions, gaps, midnight and filters, and does the reporter stay free for the agents' events?
+- **Invented history:** 60 sessions over nine days, with what each did written down minute by minute while making them. A second calculation that looks at every minute equals the report: all
+  states, overlap, per day, per agent, per project, a filtered period, typical and slowest turns. The same in the time zones of India, Berlin, New York and Tokyo; days on which the clock changes have 23 and 25 hours.
+- **A mistake it found, fixed:** work that ran over the end of a chosen period was lost, because the event that closes it comes after the period. The report now also reads one day after it.
+- **Real event times of this computer:** types and times only, read-only, no titles or texts (`docs/testing/time-intelligence/real-times.mjs` prints only whether both calculations agree): 10 of 10 equal.
+- **Speed with 100,000 events and 50 gaps** (`perf.mjs`): all time 1.6 s, 30 days 0.6 s, one day 0.06 s; the reporter was held up for at most 0.12 s at a time.
+- **In a browser without a window, invented history:** all periods, a click on a model (sets the filter), a click on a slow turn (opens its conversation), a 400-pixel window, *Token usage* after its filters moved to a
+  shared file. No page errors. Pictures: `docs/testing/time-intelligence/`.
+- **A mistake of mine:** the first runs "in other time zones" had silently used this computer's zone (Git Bash drops `TZ`). They were repeated with the zone set inside Node.
+- **Security review of the change (own review, not independent):** nothing new is collected or sent. The question is checked like the one of *Token usage* and used only as SQL parameters or compared in memory; without
+  the token the answer is 401. Names are shown as text only. Noted pauses are times in the encrypted history; if they cannot be written, recording is not affected. No new dependency. No finding.
+- **Suites:** reporter 800 of 801 (1 skipped: real registry), dashboard 108, server 445. One server test, which starts the reporter from `reporter/dist`, failed in the first run: that folder was being rebuilt
+  at the same time, the likely cause. With nothing being built all 9 tests of its file passed. After the reporter suite only the page changed ("–" for Antigravity's approval wait); it was checked in the browser again.

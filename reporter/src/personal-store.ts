@@ -20,6 +20,7 @@ import { isToolRun, type Provider } from './event.js';
 import { createGithubCache, type GithubCache } from './personal-github.js';
 import { createLibrary, type Library } from './personal-library.js';
 import type { UsageSurface } from './personal-usage.js';
+import { noteRecording, pauses, reportTime, type Span, type TimeReport } from './time-report.js';
 import { reportUsage, usageSince, type UsageFilter, type UsageReport, type UsageTotals } from './usage-report.js';
 
 export type ResponseStatus = 'final' | 'none' | 'missing' | 'failed' | 'unavailable';
@@ -182,6 +183,10 @@ export interface PersonalStore {
   /** Usage totals over time and by provider, model, project and session; local dates. */
   usageReport(filter?: UsageFilter): Promise<UsageReport>;
   usageSince(from: string): Promise<UsageTotals>;
+  /** Where time went (D-091). `notRecording`: when the reporter was not running; pauses are known here. */
+  timeReport(filter?: UsageFilter, notRecording?: readonly Span[]): Promise<TimeReport>;
+  /** Says that recording is on or off from now on. */
+  noteRecording(on: boolean): void;
   /** Usage sums per local day, session and model in [since, until): the base of project and comparison views. */
   usageRows(since: string, until?: string): readonly (UsageSums & { readonly day: string; readonly session_ref: string; readonly provider: Provider; readonly model: string | null; readonly project: string | null })[];
   /** Models named for turns by the agent's hooks (Antigravity) since `since`, for agents that export no usage. */
@@ -876,6 +881,8 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
 
     usageReport: (filter = {}) => reportUsage(q, (ref) => store.conversationInfo(ref), filter),
     usageSince: (from) => usageSince(q, from),
+    timeReport: (filter = {}, notRecording = []) => reportTime(q, store, filter, [...notRecording, ...pauses(store.vault)]),
+    noteRecording: (on) => noteRecording(store.vault, on),
 
     usageRows(since, until = '\uffff') {
       return (

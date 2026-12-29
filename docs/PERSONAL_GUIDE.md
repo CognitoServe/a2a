@@ -34,8 +34,9 @@ Optional:
 
 Conversations with prompts, final agent messages and timestamped activity; current task and per-turn summaries;
 editable names and project labels; search over names, prompts, replies, projects, agents and activity with filters
-(agent, project, state, dates, bookmarked) and jump-to-turn; bookmarks; Activity (active time, waits, tools,
-failures, per day, per project, per session; thresholds stated); Usage (tokens, cache, cost where the agent reports
+(agent, project, state, dates, bookmarked) and jump-to-turn; bookmarks; Activity (where time went: working, waiting
+for an approval, waiting for you, idle, not recorded; typical and slowest turns; per day, agent, model, project and
+session; rules stated on the page); Usage (tokens, cache, cost where the agent reports
 it); Notifications settings and history; export; deletion.
 
 ### Workspace pages (D-075 to D-081)
@@ -106,6 +107,7 @@ then `a2a remove --yes` for hooks and the reporter (see `docs/RELEASE.md`).
 - Block 5: desktop notifications (off by default).
 - Block 6: search with filters, bookmarks, jump-to-turn.
 - Block 7: activity analytics (no scores).
+- Time on the Activity page (D-091): clock time without double counting, slowest turns, filters, unknown time apart.
 - Block 8: narrow-screen layout fixes; Block 9: baselines and a test-timing fix; Block 10: review fixes.
 
 ## Known issues

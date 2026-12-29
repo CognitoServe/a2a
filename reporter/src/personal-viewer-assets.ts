@@ -140,6 +140,7 @@ main.locked{display:block;overflow:auto}body:has(main.locked) :is(nav,.searchbox
 .chart{display:block;width:100%;height:auto;max-height:200px}.chart rect{stroke:var(--surface);stroke-width:1}.chart rect.hit{fill:transparent;stroke:none}.chart rect.hit:hover{fill:rgb(226 232 245 / .05)}.chart .axis{fill:var(--faint);font-size:12px}
 .task:has(.utable){overflow-x:auto}button.cell{min-height:0;padding:0;border:0;border-radius:4px;background:none;box-shadow:none;color:inherit;font:inherit;text-align:left;white-space:normal}.utable{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}.utable th{color:var(--faint);font-size:12.5px;text-align:left;font-weight:400;padding:6px 16px 6px 0}.utable td{border-top:1px solid var(--line);padding:9px 16px 9px 0}
 .figures td:nth-child(2){white-space:nowrap}.figures :is(th,td):nth-last-child(-n+10){text-align:right;white-space:nowrap;padding-right:0;padding-left:16px}
+.times td:nth-child(2){white-space:nowrap}.times :is(th,td):nth-last-child(-n+8){text-align:right;white-space:nowrap;padding-right:0;padding-left:16px}
 .task .numbers{display:flex;flex-wrap:wrap;gap:12px 40px;margin:0 0 14px}.task .numbers :is(dt,dd){padding:0;border:0}.numbers dt{font-size:12.5px;line-height:18px}.numbers dd{color:var(--ink);font-variant-numeric:tabular-nums}.numbers.main dd{font:600 24px/32px var(--display);letter-spacing:-.01em}
 .periods{display:flex;flex-wrap:wrap;gap:2px}.periods button{border-color:transparent;background:none;color:var(--muted);padding:0 12px}.periods button:hover{background:var(--raised);color:var(--body)}.periods button.on{background:var(--control);color:var(--ink);font-weight:600;box-shadow:var(--panel-shadow)}
 .filters{margin:14px 0 18px}.inline.filters .field{flex:0 1 180px}
@@ -200,7 +201,7 @@ ol.replay{min-height:230px}ol.replay .now{color:var(--ink);font-weight:600}ol.re
 const CHEVRON = `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="none" stroke="#9aa0ac" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>`;
 
 /** The viewer's browser modules (`src/viewer/`) and the two shared ones they import, by the address they are served at. */
-const SCRIPTS = ['activity', 'app', 'conversations', 'dom', 'github', 'insights', 'library', 'notifications', 'palette', 'projects', 'replay', 'reports', 'today', 'usage', 'webhooks'];
+const SCRIPTS = ['activity', 'app', 'conversations', 'dom', 'filters', 'github', 'insights', 'library', 'notifications', 'palette', 'projects', 'replay', 'reports', 'today', 'usage', 'webhooks'];
 const SHARED = ['personal-markdown'];
 const scripts = new Map<string, string>([...SCRIPTS.map((name) => [`/viewer/${name}.js`, `./viewer/${name}.js`] as const), ...SHARED.map((name) => [`/${name}.js`, `./${name}.js`] as const)]);
 const loaded = new Map<string, string>();

@@ -87,7 +87,7 @@ import { localOnlyReader } from './local-only.js';
 import { createPersonalController, type PersonalController } from './personal.js';
 import { dpapiProtector, type KeyProtector } from './personal-key.js';
 import { MAX_TEXT_BYTES, readPersonalSettings } from './personal-settings.js';
-import { startHealth } from './health.js';
+import { readGaps, startHealth } from './health.js';
 import { keptEvents, MAX_SPOOL_AGE_MS, remove as removeKept, SPOOL_DIRECTORY, STOPPED_FILE_NAME } from './spool.js';
 import { isActivity, isBranchName, isEventId, isRepositoryLabel, validateEvent } from './validate.js';
 
@@ -336,6 +336,7 @@ export async function startReporter(options: ReporterOptions = {}): Promise<{ re
         history: () => notifier.history(),
       },
       access: {
+        gaps: () => readGaps(directory),
         labels: {
           list: () => readLabels(root),
           change: (folder, to) => {

@@ -3,10 +3,10 @@
  * A number an agent does not give is shown as "–", a sum that lacks some as "12k+"; neither is ever shown as zero.
  */
 
-import { agentBars, api, button, el, field, fmt, NAME, page, plural, select, table, view } from './dom.js';
+import { agentBars, button, dayKey, dayName, el, fmt, NAME, page, plural, table, view } from './dom.js';
 import { mark, openAt } from './conversations.js';
 import { quality, tabs } from './insights.js';
-import { dayKey, dayName, todayKey } from './today.js';
+import { filtered, keptNote, newFilter, slots, type Filter } from './filters.js';
 
 const NONE = '–';
 /** `+`: some requests lack the number, so the sum is incomplete. */
@@ -41,48 +41,18 @@ function breakdown(first: string[], rows, namesOf: (r) => string[], open?: (r) =
   return t;
 }
 
-// The page's question. `model` and `project`: '' is all of them, '=' the requests without one, '=name' that one.
-const ALL = { provider: '', model: '', project: '' };
-const filter = { period: '30', from: '', to: '', ...ALL };
-const PERIODS: [string, string][] = [['1', 'Today'], ['7', '7 days'], ['30', '30 days'], ['all', 'All time'], ['custom', 'Custom']];
-const daysAgo = (n: number) => { const d = new Date(); return dayKey(new Date(d.getFullYear(), d.getMonth(), d.getDate() - n)); };
-/** First and last local day; empty: open. */
-const range = () => (filter.period === 'all' ? ['', ''] : filter.period === 'custom' ? [filter.from, filter.to] : [daysAgo(Number(filter.period) - 1), todayKey()]);
-
-/** Every hour, day or week of the period, also those without usage. */
-function slots(u): { key: string; day: string }[] {
-  const [from, to] = range(); const start = from ? new Date(from + 'T00:00:00') : new Date(u.series[0].at + 'T00:00:00');
-  const end = Math.min(Date.now(), to ? new Date(to + 'T23:59:59').getTime() : Infinity);
-  const [y, m, d] = [start.getFullYear(), start.getMonth(), start.getDate() - (u.bucket === 'week' ? (start.getDay() + 6) % 7 : 0)];
-  const out = new Map<string, string>();
-  for (let i = 0; i < 2000; i++) {
-    const at = u.bucket === 'hour' ? new Date(y, m, d, i) : new Date(y, m, d + i * (u.bucket === 'week' ? 7 : 1));
-    if (at.getTime() > end) break;
-    const hour = String(at.getHours()).padStart(2, '0');
-    if (u.bucket === 'hour') out.set(dayKey(at) + ' ' + hour, hour + ':00'); else out.set(dayKey(at), (u.bucket === 'week' ? 'Week of ' : '') + dayName(dayKey(at)));
-  }
-  return [...out].map(([key, day]) => ({ key, day }));
-}
+const filter = newFilter();
 
 /** What the numbers leave out: sessions without usage, and history that is no longer kept. */
 function coverage(u, keptDays: number) {
   const lines = u.coverage.filter((c) => c.with_usage < c.sessions).map((c) => NAME[c.provider] + ': ' + c.with_usage + ' of ' + plural(c.sessions, 'session') + ' reported usage' + (c.since ? ', the first on ' + dayName(dayKey(new Date(c.since))) : '') + '.');
   const box = el('div');
   if (lines.length) { const list = el('ul'); for (const l of lines) list.append(el('li', null, l)); box.append(el('p', 'warn', 'Partial: some sessions in this period are not counted.'), list, el('p', 'muted small', 'An agent sends usage only from sessions started after its export was turned on, and A2A cannot fetch it later. The usage of the other sessions is unknown, not zero.')); }
-  const [from] = range();
-  if (!from || from < daysAgo(keptDays)) box.append(el('p', 'muted small', 'A2A keeps history for ' + plural(keptDays, 'day') + ' on this computer. Usage older than that is deleted and not counted.'));
+  const kept = keptNote(filter, keptDays); if (kept) box.append(kept);
   return box.childElementCount ? box : null;
 }
 
-let asked = 0;
-async function fill(body: HTMLElement, choices: (u) => void) {
-  const mine = ++asked; const [from, to] = range(); const q = new URLSearchParams();
-  if (from && to && from > to) { body.replaceChildren(el('p', 'warn', 'The first day is after the last day.')); return; }
-  if (from) q.set('from', from); if (to) q.set('to', to); if (filter.provider) q.set('provider', filter.provider);
-  if (filter.model) q.set('model', filter.model.slice(1)); if (filter.project) q.set('project', filter.project.slice(1));
-  const [u, st] = await Promise.all([api('/api/usage?' + q), api('/api/status')]);
-  if (mine !== asked) return; // A later choice is on its way.
-  choices(u); body.replaceChildren();
+function draw(body: HTMLElement, u, st) {
   const panel = (name: string | null, ...children: (Node | string | null)[]) => { const s = el('section', 'task'); if (name) s.append(el('h2', null, name)); s.append(...children.filter((c) => c !== null)); body.append(s); };
   const partial = coverage(u, st.retention_days);
   if (!u.choices.models.length) {
@@ -95,7 +65,7 @@ async function fill(body: HTMLElement, choices: (u) => void) {
   panel(null, numbers(t, ['total', 'input', 'output', 'cost', 'savings'], 'main'), numbers(t, ['fresh', 'cached', 'creation', 'reasoning', 'hit', 'requests']),
     el('p', 'muted small', '“+”: incomplete, because some requests did not report the number or their model has no known price. “–”: not reported at all. Costs are estimates at API list prices, not a subscription charge.'), partial);
   const by = new Map<string, Record<string, number>>(); for (const r of u.series) by.set(r.at, { ...by.get(r.at), [r.provider]: r.total });
-  panel({ hour: 'Tokens per hour', day: 'Tokens per day', week: 'Tokens per week' }[u.bucket as 'day'], agentBars(slots(u), (s) => by.get(s.key) || {}, 'Tokens', fmt, u.bucket, 'no usage reported'));
+  panel({ hour: 'Tokens per hour', day: 'Tokens per day', week: 'Tokens per week' }[u.bucket as 'day'], agentBars(slots(filter, u.bucket, u.series[0].at), (s) => by.get(s.key) || {}, 'Tokens', fmt, u.bucket, 'no usage reported'));
   const choose = (change) => usageView(change);
   panel('By agent', breakdown(['Agent'], u.providers, (r) => [NAME[r.provider]], (r) => choose({ provider: r.provider })),
     ...(u.surfaces.length > 1 ? [el('h2', null, 'Antigravity by program'), breakdown(['Program'], u.surfaces, (r) => [{ app: 'Desktop app', cli: 'CLI' }[r.surface as 'app'] || 'Not known'])] : []));
@@ -119,27 +89,9 @@ async function fill(body: HTMLElement, choices: (u) => void) {
 }
 
 /** Opens the page; `change` sets some of the filters, the others stay as they were left. */
-export async function usageView(change: Partial<typeof filter> = {}) {
+export async function usageView(change: Partial<Filter> = {}) {
   Object.assign(filter, change); mark(null); view('usage');
-  const { box } = page('Token usage'); box.append(tabs('usage'));
-  const body = el('div'); const again = () => fill(body, choices);
-  const periods = el('div', 'periods'); periods.setAttribute('role', 'group'); periods.setAttribute('aria-label', 'Period');
-  const days = (['from', 'to'] as const).map((k) => { const i = el('input'); i.type = 'date'; i.value = filter[k]; i.max = todayKey(); i.onchange = () => { filter[k] = i.value; void run(); }; return field(k === 'from' ? 'First day' : 'Last day', i); });
-  const run = () => again().catch((e) => body.replaceChildren(el('p', 'cut', e.message)));
-  const marked = () => { [...periods.children].forEach((b, i) => { const on = PERIODS[i][0] === filter.period; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); }); for (const d of days) d.hidden = filter.period !== 'custom'; };
-  for (const [id, label] of PERIODS) periods.append(button(label, () => { if (id === 'custom' && !filter.from && !filter.to) { [filter.from, filter.to] = [range()[0] || daysAgo(29), todayKey()]; days.forEach((d, i) => { d.querySelector('input').value = i ? filter.to : filter.from; }); } filter.period = id; marked(); return run(); }));
-  const pick = (key: 'provider' | 'model' | 'project') => { const s = select([], ''); s.onchange = () => { filter[key] = s.value; if (key === 'provider') filter.model = ''; void run(); }; return s; };
-  const [agent, model, project] = [pick('provider'), pick('model'), pick('project')];
-  const clear = button('Clear filters', () => { Object.assign(filter, ALL); return run(); });
-  const options = (s, all: string, values: [string, string][], value: string) => { s.replaceChildren(...select([['', all], ...values], '').children); if (value && !values.some(([v]) => v === value)) s.append(...select([[value, value.slice(1)]], '').children); s.value = value; };
-  const choices = (u) => {
-    options(agent, 'All agents', Object.entries(NAME), filter.provider);
-    const names = [...new Set<string>(u.choices.models.filter((m) => !filter.provider || m.provider === filter.provider).map((m) => m.model || ''))];
-    options(model, 'All models', names.map((n) => ['=' + n, n || 'Not reported']), filter.model);
-    options(project, 'All projects', u.choices.projects.map((n) => ['=' + (n || ''), n || 'No project']), filter.project);
-    clear.hidden = !filter.provider && !filter.model && !filter.project;
-  };
-  const row = el('div', 'inline filters'); row.append(periods, ...days, field('Agent', agent), field('Model', model), field('Project', project), clear);
-  box.append(row, body); marked(); choices({ choices: { models: [], projects: [] } });
-  await again();
+  const { box } = page('Token usage'); const { row, body, run } = filtered(filter, '/api/usage', draw);
+  box.append(tabs('usage'), row, body);
+  await run();
 }

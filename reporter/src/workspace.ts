@@ -43,6 +43,8 @@ export interface ViewerAccess {
   readonly github?: GithubGet;
   /** The person's destinations for notifications and reports (D-081). */
   readonly webhooks?: Webhooks;
+  /** When the reporter was not running or the computer slept (D-085). */
+  readonly gaps?: () => readonly { readonly from: string; readonly to: string }[];
 }
 
 export interface WorkspaceContext extends ViewerAccess {

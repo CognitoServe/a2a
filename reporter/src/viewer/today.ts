@@ -1,6 +1,6 @@
 /** Today (D-075): what needs the person, what happened since midnight, the sessions to go back to, and the calendar. */
 
-import { $, ago, api, button, dur, el, fail, facts, NAME, page, plural, STATE, svgEl, view } from './dom.js';
+import { $, ago, api, button, dayKey, dayName, dur, el, fail, facts, NAME, page, plural, STATE, svgEl, view } from './dom.js';
 import { budgetsView, budgetText } from './insights.js';
 import { openReport } from './reports.js';
 import { mark, openAt, resume, showFiltered } from './conversations.js';
@@ -21,10 +21,6 @@ export function sessionRows(rows, { actions = true } = {}) {
   }
   return ul;
 }
-
-export const dayKey = (d: Date) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-export const dayName = (key: string, long = false) => new Date(key + 'T00:00:00').toLocaleDateString([], long ? { weekday: 'long', day: 'numeric', month: 'long' } : { weekday: 'short', day: 'numeric', month: 'short' });
-export const todayKey = () => dayKey(new Date());
 
 /** One square per day that is still kept, darker to brighter by prompts sent; a day opens its conversations. */
 export function calendar(days, keptDays: number) {

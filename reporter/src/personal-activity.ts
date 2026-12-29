@@ -21,9 +21,9 @@ export interface SessionActivity {
   /** Sum of spans of events no more than `idle` apart. */
   readonly active_ms: number;
   readonly active_periods: number;
-  /** Turn end → your next prompt (or the end of the record when none followed). */
+  /** Turn end → your next prompt or the session's end, if that took at most `AWAY_MS`. */
   readonly waiting_for_you_ms: number;
-  /** Permission request → next event. */
+  /** Permission request → next event, if that took at most `AWAY_MS`. */
   readonly waiting_for_approval_ms: number;
   readonly tools: Readonly<Record<string, number>>;
   readonly tool_failures: number;
@@ -47,6 +47,9 @@ export interface ActivityInput {
 }
 
 const ms = (iso: string) => Date.parse(iso);
+
+/** A wait for the person that lasts longer is not counted as one: they were probably away (D-091). */
+export const AWAY_MS = 30 * 60_000;
 
 export function analyzeSession(input: ActivityInput, idleMs: number, now: number, quietMs: number): SessionActivity | undefined {
   const events = input.events;
@@ -85,7 +88,7 @@ export function analyzeSession(input: ActivityInput, idleMs: number, now: number
     if (e.type === 'agent_turn_failure') turnFailures += 1;
     if (e.type === 'permission_request') {
       permissions += 1;
-      if (next !== undefined) waitingApproval += gap;
+      if (gap <= AWAY_MS) waitingApproval += gap;
     }
     if (e.type === 'prompt_submit') {
       if (open) unfinished += 1;
@@ -96,7 +99,8 @@ export function analyzeSession(input: ActivityInput, idleMs: number, now: number
       open = false;
       // Waiting for you: until the next prompt; a session that ended or went on to other events counts to its next event.
       const after = events.slice(i + 1).find((x) => x.type === 'prompt_submit' || x.type === 'session_end');
-      if (after !== undefined) waitingYou += ms(after.at) - ms(e.at);
+      const wait = after === undefined ? 0 : ms(after.at) - ms(e.at);
+      if (wait <= AWAY_MS) waitingYou += wait;
     }
   }
   const lastQuiet = (last.type === 'tool_use_start' || last.type === 'permission_request' || last.type === 'prompt_submit') && now - ms(last.at) >= quietMs ? now - ms(last.at) : null;

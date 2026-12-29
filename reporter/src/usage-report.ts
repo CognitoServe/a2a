@@ -130,8 +130,8 @@ function by<K extends keyof Part>(parts: readonly Part[], keys: readonly K[]): (
 }
 
 const two = (n: number) => String(n).padStart(2, '0');
-const localDay = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-const monday = (day: string) => {
+export const localDay = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+export const monday = (day: string) => {
   const d = new Date(`${day}T00:00:00`);
   return localDay(new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)));
 };

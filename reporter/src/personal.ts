@@ -112,6 +112,15 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
     rmSync(join(directory, VIEWER_FILE_NAME), { force: true });
   };
 
+  /** Notes pauses in the history, so that they are shown as unknown time and not as idle (D-091). */
+  const noted = (on: boolean) => {
+    try {
+      store?.noteRecording(on);
+    } catch {
+      // Only for the time report; recording goes on or off all the same.
+    }
+  };
+
   const status = (): PersonalStatus => {
     const settings = readPersonalSettings(options.root);
     if (settings === undefined) return { enabled: false, open: false, problem: 'settings_invalid' };
@@ -129,6 +138,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       return status();
     }
     if (!settings.enabled) {
+      noted(false);
       await shut();
       return status();
     }
@@ -154,6 +164,7 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       problem = 'store_unavailable';
       return status();
     }
+    noted(isRecording(settings));
     insights = await import('./personal-insights.js');
     const { startViewer } = await import('./personal-viewer.js');
     const withArrivals = () => {
@@ -168,7 +179,9 @@ export function createPersonalController(options: PersonalOptions): PersonalCont
       withArrivals,
       (paused) => {
         const current = readPersonalSettings(options.root);
-        return current !== undefined && current.enabled && options.write(directory, SETTINGS_FILE_NAME, serializeSettings({ ...current, paused }));
+        const saved = current !== undefined && current.enabled && options.write(directory, SETTINGS_FILE_NAME, serializeSettings({ ...current, paused }));
+        if (saved) noted(!paused);
+        return saved;
       },
       options.viewerPort,
       options.notifications,

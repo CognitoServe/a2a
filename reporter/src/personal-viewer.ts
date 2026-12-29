@@ -21,7 +21,6 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 
 import { isProvider } from './event.js';
 import type { PersonalStore } from './personal-store.js';
-import { activityReport } from './personal-activity.js';
 import { deriveStatus, summarizeConversation, type SessionSummary } from './personal-summary.js';
 import { VIEWER_ASSETS, viewerScript } from './personal-viewer-assets.js';
 import type { UsageFilter } from './usage-report.js';
@@ -142,7 +141,7 @@ export async function startViewer(
   // Summaries (D-059) are derived from content, so they live only here, in memory: recomputed when the conversation
   // changes (or each minute, for time-based states), dropped on any deletion, never written or sent.
   let usageCache: { readonly key: string; readonly value: Promise<object> } | undefined;
-  let activityCache: { readonly key: string; readonly value: unknown } | undefined;
+  let activityCache: { readonly key: string; readonly value: Promise<object> } | undefined;
   const summaries = new Map<string, { readonly key: string; readonly value: SessionSummary }>();
   const summaryOf = (history: PersonalStore, ref: string): SessionSummary | undefined => {
     const found = history.conversation(ref);
@@ -289,24 +288,28 @@ export async function startViewer(
       }
     }
     if (request.method === 'GET' && url.pathname === '/api/activity') {
-      // Activity analytics (D-064): observed events only; recomputed when the timeline or the minute changes.
-      const days = integer(url.searchParams.get('days'), 1, 90) ?? 7;
-      const idle = integer(url.searchParams.get('idle'), 1, 120) ?? 5;
-      const quiet = integer(url.searchParams.get('quiet'), 2, 1440) ?? 15;
-      const key = `${history.timelineStamp()}|${history.stats().conversations}|${days}|${idle}|${quiet}|${Math.floor(Date.now() / 60_000)}`;
+      // Observed events and the times between them (D-064, D-091), recomputed like the usage report below.
+      const filter = usageFilter(url.searchParams);
+      if (filter === undefined) return send(response, 400, { error: 'invalid_filter' });
+      const key = `${url.search}|${history.timelineStamp()}|${history.usageStamp()}|${history.stats().conversations}|${Math.floor(Date.now() / 60_000)}`;
       if (activityCache?.key !== key) {
-        const since = new Date(Date.now() - days * 86_400_000).toISOString();
-        const report = activityReport(history.activityInputs(since), { days, idleMinutes: idle, quietMinutes: quiet });
-        // The agent's own words for the most recent sessions (decrypted here only, never stored).
-        const reports = report.sessions.slice(0, 15).flatMap((s) => {
-          const summary = summaryOf(history, s.session_ref);
-          return summary === undefined || (summary.reported.length === 0 && summary.problems.length === 0)
-            ? []
-            : [{ session_ref: s.session_ref, title: s.title, provider: s.provider, last_at: s.last_at, reported: summary.reported.slice(-1).map((r) => r.text), problems: summary.problems }];
+        const value = history.timeReport(filter, access.gaps?.()).then((report) => {
+          // The agent's own words for the most recent sessions (decrypted here only, never stored).
+          const agent_reports = [...report.sessions].sort((a, b) => b.last_at.localeCompare(a.last_at)).slice(0, 15).flatMap((s) => {
+            const summary = summaryOf(history, s.session_ref);
+            return summary === undefined || (summary.reported.length === 0 && summary.problems.length === 0)
+              ? []
+              : [{ session_ref: s.session_ref, title: s.title, provider: s.provider, last_at: s.last_at, reported: summary.reported.slice(-1).map((r) => r.text), problems: summary.problems }];
+          });
+          return { ...report, agent_reports };
         });
-        activityCache = { key, value: { ...report, agent_reports: reports } };
+        activityCache = { key, value };
       }
-      return send(response, 200, activityCache.value);
+      activityCache.value.then((report) => send(response, 200, report), () => {
+        activityCache = undefined;
+        send(response, 503, { error: 'personal_history_off' });
+      });
+      return;
     }
     if (request.method === 'GET' && url.pathname === '/api/usage') {
       const filter = usageFilter(url.searchParams);

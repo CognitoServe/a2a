@@ -57,12 +57,13 @@ function session(provider: Provider, startedMinutesAgo: number, turns: number, e
   for (let i = 0; i < turns; i += 1) {
     const [ask, said] = pick(TASKS);
     const last = i === turns - 1;
-    store.addPrompt({ provider, sessionRef: ref, sessionId: id, at: step(0.2 + random() * 3), text: ask, truncated: false });
+    store.addPrompt({ provider, sessionRef: ref, sessionId: id, at: step(0.2 + random() * 14), text: ask, truncated: false });
     event(0.01, 'prompt_submit');
     const tools = 2 + Math.floor(random() * 7);
     for (let k = 0; k < tools; k += 1) {
       const kind = pick(['read', 'edit', 'command', 'search', 'edit', 'test']);
-      event(0.2 + random(), 'tool_use_start', kind);
+      if (random() < 0.08 && provider !== 'antigravity') event(0.1, 'permission_request');
+      event(0.2 + random() * 4, 'tool_use_start', kind);
       event(0.1 + random() * 1.5, random() < 0.09 ? 'tool_use_failure' : 'tool_use_end', kind);
     }
     // As the agents report it: Claude Code its own cost and no reasoning, Codex and Antigravity reasoning and no cost. The
@@ -154,7 +155,7 @@ const viewer = await startViewer(
   () => true,
   Number(port),
   { read: () => settings, save: (value) => { const next = parseNotifySettings(value); if (next === undefined) return false; settings = next; return true; }, history: () => history },
-  { labels: { list: () => folders, change: (folder, to) => { folders = [...folders.filter((f) => f.folder !== folder), ...(to === null ? [] : [{ folder, ...to }])]; }, shared: () => true }, github, webhooks },
+  { labels: { list: () => folders, change: (folder, to) => { folders = [...folders.filter((f) => f.folder !== folder), ...(to === null ? [] : [{ folder, ...to }])]; }, shared: () => true }, github, webhooks, gaps: () => [[2, 11, 12], [5, 9, 10.5], [9, 13, 15]].map(([ago, from, to]) => { const at = (h: number) => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() - (ago as number), 0, h * 60).toISOString(); }; return { from: at(from as number), to: at(to as number) }; }) },
 );
 if (viewer === undefined) throw new Error('viewer');
 process.stdout.write(`${viewer.link}\n`);
