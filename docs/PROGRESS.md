@@ -783,8 +783,10 @@ Verdict PASS WITH CONDITIONS; no confirmed vulnerability. Disposition:
   - Open, needs others: second computer, another Windows account, a real restart, Windows' download warning.
 - **Release rehearsal: DONE (2026-12-30, EXP-4.83).** The workflow built 0.2.13 and made no tag, draft or release; its files were checked. The first attempt stopped at three reporter tests that gave up too early; corrected, the program is unchanged.
 
+- **Release preparation (2026-12-30):** the owner approved the tag `v0.2.13` and a draft pre-release of an unsigned Windows beta. Publication waits for the owner's acceptance test.
+
 ## Next step
-The owner decides on: GitHub's description and topics; releasing unsigned or signing first; whether their own computer stops sending agent states to the local server; deleting the 77 old readable backup files, of which an encrypted copy exists;
+The owner decides on: GitHub's description and topics; whether their own computer stops sending agent states to the local server; deleting the 77 old readable backup files, of which an encrypted copy exists;
 using GitHub's no-reply address for new commits (the current address is in all public ones, and history is not rewritten).
-The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing.
+The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing for a later version.
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on each push and on releasing.
