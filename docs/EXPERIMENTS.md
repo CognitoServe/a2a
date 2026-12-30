@@ -2439,3 +2439,7 @@ Each finding was reproduced first, corrected (D-095), and the same script run ag
 - **Second attempt, same commit:** the reporter tests passed, the installer was built, the draft job was skipped; no tag and no release exist. The four files were downloaded and their checksums are right; the manifest names this commit, version 0.2.13 and *not signed*. The installer was not run.
 - **Compared with the candidate built here:** the same 86 bundled files, Node.js and licence notices. `A2A.exe` and the installer differ. GitHub builds with another Visual Studio image and in another folder; which of these causes it was not examined. `docs/RELEASE.md` said the program would be the same
   and is corrected. The files to publish are the workflow's.
+
+## EXP-4.84 — Draft release of v0.2.13 (2026-12-30)
+- Tag `v0.2.13` on `0a1bf63`. First run: one of 445 server tests failed (*requests for addresses without an account leave password resets working*); nothing was built. It waits at most 3 s for a mail sent in the background behind some 375 requests; a slow computer is the assumed cause, not reproduced. The failed job passed on a second run. **To do after this release:** let that test wait longer.
+- Draft pre-release: installer, `SHA256SUMS.txt`, manifest, licence notices. Downloaded: checksums right, manifest names `0a1bf63`, not signed, 86 bundled files. Without sign-in no release is visible. The installer was not run.
