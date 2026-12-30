@@ -168,7 +168,7 @@ async function start(root: string, showNotification?: (xml: string) => Promise<b
   return started.reporter;
 }
 async function status(root: string): Promise<Record<string, unknown>> {
-  const answer = await requestPersonal('status', { root });
+  const answer = await requestPersonal('status', { root, timeoutMs: 15_000 });
   return answer.ok ? (answer.status as Record<string, unknown>) : {};
 }
 const say = (root: string, sessionId: string, text: string) => sendContent({ hookEventName: 'UserPromptSubmit', sessionId, at: new Date().toISOString(), text, truncated: false }, { root, timeoutMs: 5_000 });

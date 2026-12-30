@@ -115,7 +115,7 @@ describe('events while the reporter is away (D-085)', () => {
     const reporter = await start(root);
     const eventId = randomUUID();
     const sessionId = randomUUID();
-    assert.deepEqual(await sendEvent({ hookEventName: 'Stop', sessionId, eventId }, { root }), { ok: true, duplicate: false });
+    assert.deepEqual(await sendEvent({ hookEventName: 'Stop', sessionId, eventId }, { root, timeoutMs: 15_000 }), { ok: true, duplicate: false });
     assert.ok(keepEvent(join(root, 'reporter'), eventId, Date.now(), { hook_event_name: 'Stop', session_id: sessionId }));
     await until('the repeat is taken away', () => kept(root).length === 0);
     assert.equal(queued(root).length, 1);
@@ -301,7 +301,7 @@ describe('the key of personal history (PR-14, PR-24)', () => {
     assert.ok(openReporterDirectory(root, directory, protectionFor('win32')!));
     writeAtomically(directory, 'settings.json', serializeSettings({ ...DEFAULT_SETTINGS, enabled: true }));
     const status = async () => {
-      const answer = await requestPersonal('status', { root });
+      const answer = await requestPersonal('status', { root, timeoutMs: 15_000 });
       return answer.ok ? answer.status : {};
     };
     const one = await start(root);
@@ -316,7 +316,7 @@ describe('the key of personal history (PR-14, PR-24)', () => {
     await until('the problem is reported', async () => (await status())['problem'] !== undefined);
     // The person is told once, although notifications are off, and both kinds of status say it too (D-092).
     await until('a notification is shown', () => shown.length > 0);
-    await requestPersonal('reload', { root });
+    await requestPersonal('reload', { root, timeoutMs: 15_000 });
     await until('it was tried again', async () => (await status())['problem'] === 'key_missing');
     const tell = async (...args: string[]) => {
       const lines: string[] = [];
@@ -352,7 +352,7 @@ describe('the key of personal history (PR-14, PR-24)', () => {
     // Windows can take its time with the key. What agents send from the first moment on is there afterwards.
     const reporter = await start(root, { personalKeyProtector: { ...fakeProtector, unprotect: async (text) => (await sleep(slow), fakeProtector.unprotect(text)) } });
     const status = async () => {
-      const answer = await requestPersonal('status', { root });
+      const answer = await requestPersonal('status', { root, timeoutMs: 15_000 });
       return answer.ok ? answer.status : {};
     };
     const early = randomUUID();
@@ -373,7 +373,7 @@ describe('the key of personal history (PR-14, PR-24)', () => {
     let more = true;
     const reopening = (async () => {
       while (more) {
-        await requestPersonal('reload', { root });
+        await requestPersonal('reload', { root, timeoutMs: 15_000 });
         await sleep(150);
       }
     })();
@@ -391,7 +391,7 @@ describe('the key of personal history (PR-14, PR-24)', () => {
     assert.equal(((await (await ask(link, '/api/conversations')).json()) as { conversations: unknown[] }).conversations.length, sessions.length + 1);
     // Turned off, nothing answers any more, and turned on again it has a new key.
     writeAtomically(directory, 'settings.json', serializeSettings({ ...DEFAULT_SETTINGS, enabled: false }));
-    await requestPersonal('reload', { root });
+    await requestPersonal('reload', { root, timeoutMs: 15_000 });
     await until('the page is gone', () => ask(link, '/').then(() => false, () => true));
     assert.ok(!existsSync(join(directory, 'viewer.json')));
     await reporter.close();

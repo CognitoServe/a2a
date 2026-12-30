@@ -2428,3 +2428,14 @@ Each finding was reproduced first, corrected (D-095), and the same script run ag
 - **Rust advisories** for `zbus` and `zvariant` (RUSTSEC-2026-0724, 0371, 0370, 0372): both are Linux parts; `cargo tree` for the Windows target does not contain them.
 - **Old backups:** the 77 readable files are now also in one encrypted backup; restored to a new folder, all 77 equal the originals. The originals were not touched.
 - **Not tried:** a second computer, another Windows account, a real restart, Windows' warning for a downloaded file, the refusal message by hand.
+
+## EXP-4.83 — Release rehearsal, and tests that gave up too early (2026-12-30)
+- **First run of the release workflow by hand** (0.2.13, commit `13e9250`): stopped at the checks, so nothing was built and there was no draft. 3 of 825 reporter tests failed on a commit that had passed all of them half an hour earlier: the first event after a start was not
+  answered within one second. The same symptom as in EXP-4.80, which had not been reproduced then.
+- **Not the reporter:** here the first event takes 8 to 19 ms, the same in 0.2.12 and 0.2.13, and nothing else blocks meanwhile.
+- **Reproduced** by letting every third flush to disk take 1.3 s: two of the three fail in the same way. Every event is flushed before it is answered, so a disk that stands still for a moment is enough; that this happened on GitHub's computer is an assumption, supported by reporter starts
+  that took twice as long there. The third had waited a fixed 0.4 s for a file.
+- **Real hooks lose nothing by it:** they keep an unanswered event and hand it over later, counted once (D-085). Only the test clients gave up. They now wait 15 s, and the third test waits for the file itself. With the slow disk all three pass. The program did not change.
+- **Second attempt, same commit:** the reporter tests passed, the installer was built, the draft job was skipped; no tag and no release exist. The four files were downloaded and their checksums are right; the manifest names this commit, version 0.2.13 and *not signed*. The installer was not run.
+- **Compared with the candidate built here:** the same 86 bundled files, Node.js and licence notices. `A2A.exe` and the installer differ. GitHub builds with another Visual Studio image and in another folder; which of these causes it was not examined. `docs/RELEASE.md` said the program would be the same
+  and is corrected. The files to publish are the workflow's.

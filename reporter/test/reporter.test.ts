@@ -29,7 +29,7 @@ import {
 } from '../src/ipc.js';
 import { isOwnerOnlySddl, isRestrictedPipeSddl, windowsPowerShellEnv } from '../src/key-store-windows.js';
 import { loadOrCreateSessionKey } from '../src/key-store.js';
-import { sendEvent, requestStatus, requestStop } from '../src/reporter-client.js';
+import { sendEvent as sendNow, requestStatus, requestStop, type ClientOptions, type EventMetadata } from '../src/reporter-client.js';
 import { REJECTION_REASONS, loadCounters, startReporter, type Reporter, type ReporterOptions } from '../src/reporter.js';
 import { deriveSessionRef } from '../src/session-ref.js';
 import { assertExcludes } from './helpers.js';
@@ -202,6 +202,12 @@ const open: Reporter[] = [];
 after(async () => {
   await Promise.all(open.map((reporter) => reporter.close()));
 });
+/**
+ * Waits longer than a hook does: every event is flushed to disk before it is answered, and a busy test computer's disk can
+ * stand still for more than a second (EXP-4.83). A real hook keeps such an event and hands it over later; a test would lose it.
+ */
+const sendEvent = (metadata: EventMetadata, options: ClientOptions) => sendNow(metadata, { timeoutMs: 15_000, ...options });
+
 async function start(root: string, options: Omit<ReporterOptions, 'root'> = {}): Promise<Reporter> {
   const started = await startReporter({ root, ...options });
   assert.ok(started.ok, `start failed: ${started.ok ? '' : JSON.stringify(started.error)}`);
@@ -423,7 +429,7 @@ describe('IPC primitives', () => {
     ];
     for (const options of bad) {
       const results = await Promise.all([
-        sendEvent(event(), options as never).catch(() => 'rejected'),
+        sendNow(event(), options as never).catch(() => 'rejected'),
         requestStatus(options as never).catch(() => 'rejected'),
       ]);
       assert.deepEqual(results, [{ ok: false, code: 'invalid_argument' }, { ok: false, code: 'invalid_argument' }], JSON.stringify(options));
@@ -1018,12 +1024,12 @@ describe('reporter on Windows', { skip: !WINDOWS }, () => {
   });
 
   describe('counters', () => {
-    it('have exactly the fixed reasons and are saved within the flush interval', async () => {
+    it('have exactly the fixed reasons and are saved after the flush interval', async () => {
       const root = freshRoot();
       const reporter = await start(root, { countersFlushMs: 100 });
       assert.deepEqual(Object.keys(reporter.counters().rejected), [...REJECTION_REASONS]);
       await sendEvent(event('Nope'), { root });
-      await sleep(400);
+      for (const deadline = Date.now() + 10_000; loadCounters(countersPath(root))?.rejected.unsupported_event !== 1 && Date.now() < deadline; ) await sleep(50);
       assert.equal(loadCounters(countersPath(root))?.rejected.unsupported_event, 1);
       const saved = JSON.parse(readFileSync(countersPath(root), 'utf8')) as Record<string, unknown>;
       assert.deepEqual(Object.keys(saved), ['counters_version', 'accepted', 'duplicate', 'resets', 'rejected']);

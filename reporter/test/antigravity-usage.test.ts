@@ -240,7 +240,7 @@ describe('Antigravity usage, from the hooks and the export to the history', () =
     };
     const port = async () => {
       for (let n = 0; n < 100; n += 1) {
-        const answer = await requestPersonal('status', { root });
+        const answer = await requestPersonal('status', { root, timeoutMs: 15_000 });
         if (answer.ok && typeof answer.status['usage_port'] === 'number') return answer.status['usage_port'];
         await new Promise((resolve) => setTimeout(resolve, 50));
       }
@@ -305,9 +305,9 @@ describe('Antigravity usage, from the hooks and the export to the history', () =
     running.push(started.reporter);
     const [child, main] = [randomUUID(), randomUUID()];
     const link = { hookEventName: 'Subagent', sessionId: main, childId: child, provider: 'antigravity' } as const;
-    assert.deepEqual(await sendEvent(link, { root }), { ok: true, duplicate: true });
+    assert.deepEqual(await sendEvent(link, { root, timeoutMs: 15_000 }), { ok: true, duplicate: true });
     const { provider: _provider, ...claude } = link;
-    for (const wrong of [claude, { ...link, provider: 'codex' as const }, { ...link, childId: main }, { ...link, childId: SECRET }, { ...link, hookEventName: 'Stop' }]) assert.deepEqual(await sendEvent(wrong, { root }), { ok: false, code: 'invalid_metadata' });
+    for (const wrong of [claude, { ...link, provider: 'codex' as const }, { ...link, childId: main }, { ...link, childId: SECRET }, { ...link, hookEventName: 'Stop' }]) assert.deepEqual(await sendEvent(wrong, { root, timeoutMs: 15_000 }), { ok: false, code: 'invalid_metadata' });
     assert.equal(started.reporter.counters().accepted, 0, 'a link is not an event');
   });
 });

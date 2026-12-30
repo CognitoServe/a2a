@@ -33,7 +33,7 @@ What must be true before: [RELEASE_CHECKLIST.md](testing/beta-release/RELEASE_CH
 | `THIRD-PARTY-NOTICES.txt` | Licences of everything that is in it |
 
 The same files on your own computer: `npm run build` and `npm run release` in `desktop/`, then `desktop/release/`.
-Two builds of one commit have the same program and bundled files; the installer around them differs a little, so its SHA-256 does too.
+Builds of one commit have the same bundled files. The program and the installer differ between your computer and GitHub's, so their SHA-256 do too (EXP-4.83).
 **Publish the files of the workflow, not of your computer.**
 
 ## If something is wrong afterwards
