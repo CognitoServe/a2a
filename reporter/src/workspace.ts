@@ -11,7 +11,7 @@ import { GITHUB_KINDS } from './personal-github.js';
 import type { PersonalStore } from './personal-store.js';
 import { summarizeConversation, type SessionSummary } from './personal-summary.js';
 import type { Webhooks } from './webhooks.js';
-import { dayStart, live, project, projects, recovery, report, reportMarkdown, today } from './personal-report.js';
+import { calendarStart, dayStart, live, project, projects, recovery, report, reportMarkdown, today } from './personal-report.js';
 
 /** For whoever needs an agent's last words only: the last turns, not a history of thousands of events every time. */
 export const latestOf = (history: PersonalStore) => (ref: string) => {
@@ -83,7 +83,12 @@ export function answerWorkspace(context: WorkspaceContext, { method, path, param
   const parts = path.split('/').slice(2);
   switch (`${method} ${parts[0]}`) {
     case 'GET today':
-      return history.usageSince(dayStart(Date.now()).toISOString()).then((usage) => ok({ ...today(history, latestOf(history)), usage, unread: unread(context), budgets: budgetStates(history).filter((b) => b.state === 'near' || b.state === 'over') }));
+      return Promise.all([history.usageSince(dayStart(Date.now()).toISOString()), history.usageDays(calendarStart(Date.now()))]).then(([usage, days]) => {
+        const t = today(history, latestOf(history));
+        // Each day of the calendar with its usage; `without_usage`: agents that were active but reported none, so the sum lacks theirs.
+        const calendar = t.calendar.map((d) => ({ ...d, usage: days.get(d.day)?.usage ?? null, without_usage: d.agents.filter((a) => !days.get(d.day)?.agents.includes(a)) }));
+        return ok({ ...t, calendar, usage, unread: unread(context), budgets: budgetStates(history).filter((b) => b.state === 'near' || b.state === 'over') });
+      });
     case 'GET live':
       return ok(live(history));
     case 'GET recovery': {

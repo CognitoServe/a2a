@@ -90,12 +90,15 @@ export function live(history: PersonalStore, now = Date.now()) {
   };
 }
 
+/** How far back the calendar goes. */
+export const calendarStart = (now: number): string => dayStart(now, 26 * 7).toISOString();
+
 export function today(history: PersonalStore, summaryOf: (ref: string) => SessionSummary | undefined, now = Date.now()) {
   const rows = history.conversations(300).map((c) => toRow(c, now));
   const fresh = rows.filter((r) => now - Date.parse(r.last_at) <= RECENT);
   const waiting = fresh.filter((r) => r.state.state in PRIORITY).sort((a, b) => (PRIORITY[a.state.state] ?? 9) - (PRIORITY[b.state.state] ?? 9) || b.last_at.localeCompare(a.last_at));
   const midnight = dayStart(now).toISOString();
-  const calendar = history.calendar(dayStart(now, 26 * 7).toISOString());
+  const calendar = history.calendar(calendarStart(now));
   const previousDay = calendar.map((d) => d.day).filter((d) => d < localDay(new Date(now).toISOString()) && d >= localDay(dayStart(now, 14).toISOString())).at(-1);
   const from = previousDay === undefined ? undefined : new Date(`${previousDay}T00:00:00`);
   const inputs = history.activityInputs(from?.toISOString() ?? midnight); // this day and the one shown beside it, no more

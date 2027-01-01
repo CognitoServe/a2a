@@ -292,6 +292,44 @@ describe('the tray board', () => {
 });
 
 describe('workspace routes', () => {
+  it('give each day of the calendar its agents and tokens; what nobody reported stays unknown', async () => {
+    const s = await openStore();
+    session(s, ref('a'), 'claude-code', {}, [[-60, 'prompt_submit'], [-58, 'agent_stop']], 'One');
+    session(s, ref('b'), 'codex', {}, [[-50, 'prompt_submit'], [-48, 'agent_stop']], 'Two');
+    session(s, ref('c'), 'codex', {}, [[-1440, 'prompt_submit'], [-1439, 'prompt_submit']], 'Three');
+    const use = (requestKey: string, sessionRef: string, provider: Provider, input: number | null) =>
+      s.addUsage({ provider, sessionRef, at: at(-40), requestKey, model: 'm', promptId: null, input, inputCalculated: false, cacheRead: input, cacheWrite: input, output: input, reasoning: null, costUsd: null });
+    use('1', ref('a'), 'claude-code', 100);
+    const token = 'd'.repeat(64);
+    const viewer = await startViewer(() => s, token, () => ({}), () => false, 0);
+    assert.ok(viewer !== undefined);
+    viewers.push(viewer);
+    type Day = { day: string; sessions: number; prompts: number; agents: string[]; usage: { total: number } | null; without_usage: string[] };
+    const days = async () => ((await (await fetch(new URL(viewer.link).origin + '/api/today', { headers: { Authorization: `Bearer ${token}` } })).json()) as { calendar: Day[] }).calendar;
+    const [early, late] = (await days()) as [Day, Day];
+    assert.deepEqual([early.day, early.sessions, early.prompts, early.agents, early.usage, early.without_usage], [localDay(at(-1440)), 1, 2, ['codex'], null, ['codex']]);
+    assert.deepEqual([late.day, late.sessions, late.prompts, late.agents, late.usage?.total, late.without_usage], [localDay(at(0)), 2, 2, ['claude-code', 'codex'], 400, ['codex']]);
+
+    // The tooltip's words. The page's modules look up elements when they load; here they find stand-ins.
+    const stand: unknown = new Proxy(() => {}, { get: (_, k) => (k === Symbol.toPrimitive ? () => '' : stand), set: () => true, apply: () => stand });
+    const names = ['document', 'window', 'localStorage', 'sessionStorage'] as const;
+    const real = names.map((n) => Object.getOwnPropertyDescriptor(globalThis, n));
+    for (const n of names) Object.defineProperty(globalThis, n, { value: n === 'window' ? {} : stand, configurable: true });
+    try {
+      const page = '../src/viewer/overview.js';
+      const { dayFacts } = (await import(page)) as { dayFacts: (d: Day) => [string, string][] };
+      assert.deepEqual(dayFacts(early), [['Prompts', '2'], ['Sessions', '1'], ['Tokens', 'Unknown'], ['Active agents', 'Codex']]);
+      assert.equal(dayFacts(late)[2]?.[1], '400+', 'Codex reported none');
+      use('2', ref('b'), 'codex', 50);
+      assert.equal(dayFacts((await days())[1] as Day)[2]?.[1], '600', 'asked again after more usage arrived');
+      s.deleteConversation(ref('a'));
+      use('3', ref('b'), 'codex', null);
+      assert.equal(dayFacts((await days())[1] as Day)[2]?.[1], '200+', 'a request without numbers');
+    } finally {
+      names.forEach((n, i) => { const d = real[i]; if (d) Object.defineProperty(globalThis, n, d); else Reflect.deleteProperty(globalThis, n); });
+    }
+  });
+
   it('need the token, the right host and origin, and answer only what they should', async () => {
     const s = await openStore();
     session(s, ref('a'), 'claude-code', { project: 'Shop' }, [[-60, 'prompt_submit'], [-58, 'agent_stop']], 'Fix the basket', 'Fixed it.');

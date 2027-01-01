@@ -22,14 +22,41 @@ export function sessionRows(rows, { actions = true } = {}) {
   return ul;
 }
 
-/** One square per day that is still kept, darker to brighter by prompts sent; a day opens its conversations. */
+/** What is known about a day of the calendar; a number nobody reported is unknown, never zero. */
+export function dayFacts(d): [string, string][] {
+  const tokens = d.usage ? named(d.usage, ['total'])[0][1] : '–';
+  return [['Prompts', String(d.prompts)], ['Sessions', String(d.sessions)], ['Tokens', tokens === '–' ? 'Unknown' : tokens + (d.without_usage.length && !tokens.endsWith('+') ? '+' : '')], ['Active agents', d.agents.map((a) => NAME[a]).join(', ')]];
+}
+
+/** Keeps the day's tooltip at its square while the page scrolls under it. */
+let follow = () => {};
+document.addEventListener('scroll', () => follow(), { capture: true, passive: true });
+
+/** The tooltip of the calendar: at once, above its square or below it, and always inside the window. */
+function dayTip() {
+  const tip = el('div', 'caltip'); tip.setAttribute('role', 'tooltip'); tip.setAttribute('aria-hidden', 'true'); tip.hidden = true; // a square's own label says the same
+  const hide = () => { tip.hidden = true; follow = () => {}; };
+  const show = (square: Element, name: string, rows: [string, string][]) => {
+    tip.replaceChildren(el('strong', null, name), rows.length ? facts(rows) : el('div', 'muted', 'Nothing recorded')); tip.hidden = false;
+    follow = () => {
+      const at = square.getBoundingClientRect(); const { width, height } = tip.getBoundingClientRect(); const edge = 8;
+      tip.style.left = Math.max(edge, Math.min(at.left + at.width / 2 - width / 2, document.documentElement.clientWidth - width - edge)) + 'px';
+      tip.style.top = (at.top - height - edge >= edge ? at.top - height - edge : at.bottom + edge) + 'px';
+    };
+    follow();
+  };
+  return { tip, show, hide };
+}
+
+/** One square per day that is still kept, darker to brighter by prompts sent; a day tells its numbers and opens its conversations. */
 export function calendar(days, keptDays: number) {
   const weeks = Math.max(4, Math.min(26, Math.ceil(keptDays / 7) + 1)); const size = 13; const gap = 3; const left = 30;
   const by = new Map<string, any>(days.map((d) => [d.day, d]));
   const now = new Date(); const monday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - ((now.getDay() + 6) % 7) - (weeks - 1) * 7);
   const max = Math.max(1, ...days.map((d) => d.prompts || 0));
   const width = left + weeks * (size + gap); const height = 18 + 7 * (size + gap);
-  const svg = svgEl('svg', { viewBox: '0 0 ' + width + ' ' + height, width, height, class: 'cal', role: 'img', 'aria-label': 'Activity per day; the same days are listed under "Days as a list"' });
+  const svg = svgEl('svg', { viewBox: '0 0 ' + width + ' ' + height, width, height, class: 'cal', role: 'group', 'aria-label': 'Activity per day; arrow keys move between days. The same days are listed under "Days as a list"' });
+  const { tip, show, hide } = dayTip(); const squares: any[] = [];
   for (const [i, name] of [[0, 'Mon'], [2, 'Wed'], [4, 'Fri']] as [number, string][]) { const t = svgEl('text', { x: 0, y: 18 + i * (size + gap) + 10, class: 'axis' }); t.textContent = name; svg.append(t); }
   let month = -1; let labelled = -9;
   for (let w = 0; w < weeks; w++) {
@@ -38,12 +65,24 @@ export function calendar(days, keptDays: number) {
       if (i === 0 && d.getMonth() !== month) { month = d.getMonth(); if (w - labelled >= 3) { labelled = w; const t = svgEl('text', { x: left + w * (size + gap), y: 11, class: 'axis' }); t.textContent = d.toLocaleDateString([], { month: 'short' }); svg.append(t); } }
       const key = dayKey(d); const n = by.get(key); const level = !n ? 0 : Math.max(1, Math.ceil(((n.prompts || 0) / max) * 4));
       const rect = svgEl('rect', { x: left + w * (size + gap), y: 18 + i * (size + gap), width: size, height: size, rx: 3, class: 'l' + level });
-      const tip = svgEl('title', {}); tip.textContent = dayName(key) + ': ' + (n ? plural(n.prompts, 'prompt') + ', ' + plural(n.sessions, 'session') : 'nothing recorded'); rect.append(tip);
-      if (n) { rect.classList.add('has'); rect.onclick = () => showFiltered({ from: key, to: key }).catch(fail); }
+      const rows = n ? dayFacts(n) : []; const open = () => showFiltered({ from: key, to: key }).catch(fail);
+      rect.setAttribute('role', n ? 'button' : 'img'); rect.setAttribute('aria-label', dayName(key) + ': ' + (rows.map(([k, v]) => k + ' ' + v).join(', ') || 'nothing recorded'));
+      rect.setAttribute('tabindex', '-1'); rect.dataset.key = 'day-' + key;
+      // A finger opens the day at once; only a mouse or pen hovers.
+      rect.onpointerenter = (e: PointerEvent) => { if (e.pointerType !== 'touch') show(rect, dayName(key), rows); };
+      rect.onpointerleave = hide; rect.onblur = hide;
+      rect.onfocus = () => { for (const s of squares) s.setAttribute('tabindex', s === rect ? '0' : '-1'); if (rect.matches(':focus-visible')) show(rect, dayName(key), rows); };
+      const at = squares.push(rect) - 1;
+      rect.onkeydown = (e: KeyboardEvent) => {
+        const step = { ArrowUp: -1, ArrowDown: 1, ArrowLeft: -7, ArrowRight: 7 }[e.key];
+        if (step) { e.preventDefault(); squares[at + step]?.focus(); } else if (e.key === 'Escape') hide(); else if (n && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); open(); }
+      };
+      if (n) { rect.classList.add('has'); rect.onclick = open; }
       svg.append(rect);
     }
   }
-  const box = el('div', 'calbox'); box.append(svg);
+  squares.at(-1)?.setAttribute('tabindex', '0'); // one stop for the Tab key, at today
+  const box = el('div', 'calbox'); box.append(svg, tip);
   const key = el('div', 'calkey small muted'); key.append('Fewer prompts'); for (let i = 1; i <= 4; i++) key.append(el('i', 'l' + i)); key.append('More'); box.append(key);
   if (days.length) {
     const list = el('details'); list.append(el('summary', null, 'Days as a list')); const ul = el('ul', 'daylist');

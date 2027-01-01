@@ -2443,3 +2443,9 @@ Each finding was reproduced first, corrected (D-095), and the same script run ag
 ## EXP-4.84 — Draft release of v0.2.13 (2026-12-30)
 - Tag `v0.2.13` on `0a1bf63`. First run: one of 445 server tests failed (*requests for addresses without an account leave password resets working*); nothing was built. It waits at most 3 s for a mail sent in the background behind some 375 requests; a slow computer is the assumed cause, not reproduced. The failed job passed on a second run. **To do after this release:** let that test wait longer.
 - Draft pre-release: installer, `SHA256SUMS.txt`, manifest, licence notices. Downloaded: checksums right, manifest names `0a1bf63`, not signed, 86 bundled files. Without sign-in no release is visible. The installer was not run.
+
+## EXP-4.85 — The calendar tells a day's numbers at once (2027-01-01)
+- **Change:** own tooltip instead of the browser's delayed title. `/api/today` adds agents and usage to the calendar's existing days, read from the tables that exist; no schema change, no dependency. `+` also when an agent active that day reported no usage at all.
+- **In a browser** (preview with invented data): hover, leaving, Tab, arrow keys, Escape, Enter and a mouse click work; a day before usage was recorded says *Unknown*. At 390 × 560 all squares in three scroll positions, with synthetic pointer events: no tooltip left the window or covered its square. A synthetic touch event shows no tooltip; no real touch screen was tried.
+- **Speed** with 100,000 usage rows, the most that is kept: first answer 1.0 s, longest block 28 ms, 14 ms when asked again without new usage. While usage keeps arriving, *Overview* can therefore answer up to a second later on such a history.
+- **Tests:** workspace 21, personal 23, usage report 9, Markdown 6, window 3: all 62 pass; lint and type check clean. The other suites and the desktop app were not run, and no installer was built.

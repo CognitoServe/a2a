@@ -166,6 +166,19 @@ export async function usageSince(q: Query, from: string): Promise<UsageTotals> {
   return id === null ? nothing() : add(await collect(q, { from }, id - 1));
 }
 
+/** The totals of each local day since a time, and the agents they come from, for the calendar. */
+export async function usageDays(q: Query, from: string): Promise<ReadonlyMap<string, { readonly usage: UsageTotals; readonly agents: readonly Provider[] }>> {
+  const { id } = q('SELECT min(id) AS id FROM usage WHERE at >= ?').get(from) as { id: number | null };
+  const days = new Map<string, Part[]>();
+  for (const part of id === null ? [] : await collect(q, { from }, id - 1)) {
+    const day = part.at.slice(0, 10);
+    const known = days.get(day);
+    if (known === undefined) days.set(day, [part]);
+    else known.push(part);
+  }
+  return new Map([...days].map(([day, parts]) => [day, { usage: add(parts), agents: [...new Set(parts.map((p) => p.provider))] }]));
+}
+
 export async function reportUsage(q: Query, conversation: (ref: string) => { readonly title: string | null; readonly last_at: string } | undefined, filter: UsageFilter): Promise<UsageReport> {
   const { from = '', to = '\uffff', provider, project } = filter;
   /** The first usage of every agent and model, whatever the filter. */

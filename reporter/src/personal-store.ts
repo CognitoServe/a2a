@@ -21,7 +21,7 @@ import { createGithubCache, type GithubCache } from './personal-github.js';
 import { createLibrary, type Library } from './personal-library.js';
 import type { UsageSurface } from './personal-usage.js';
 import { noteRecording, pauses, reportTime, type Span, type TimeReport } from './time-report.js';
-import { reportUsage, usageSince, type UsageFilter, type UsageReport, type UsageTotals } from './usage-report.js';
+import { reportUsage, usageDays, usageSince, type UsageFilter, type UsageReport, type UsageTotals } from './usage-report.js';
 
 export type ResponseStatus = 'final' | 'none' | 'missing' | 'failed' | 'unavailable';
 
@@ -187,6 +187,8 @@ export interface PersonalStore {
   /** Usage totals over time and by provider, model, project and session; local dates. */
   usageReport(filter?: UsageFilter): Promise<UsageReport>;
   usageSince(from: string): Promise<UsageTotals>;
+  /** Usage per local day since a time; a day without any is absent, which means unknown. */
+  usageDays(from: string): ReturnType<typeof usageDays>;
   /** Where time went (D-091). `notRecording`: when the reporter was not running; pauses are known here. */
   timeReport(filter?: UsageFilter, notRecording?: readonly Span[]): Promise<TimeReport>;
   /** Says that recording is on or off from now on. */
@@ -217,7 +219,7 @@ export interface PersonalStore {
   /** Branches observed for each session (D-075), newest first. */
   branches(sessionRefs: readonly string[]): readonly { readonly session_ref: string; readonly branch: string; readonly first_at: string; readonly last_at: string }[];
   /** Local days with observed events since `since`: for the calendar. */
-  calendar(since: string): readonly { readonly day: string; readonly sessions: number; readonly prompts: number; readonly events: number }[];
+  calendar(since: string): readonly { readonly day: string; readonly sessions: number; readonly prompts: number; readonly events: number; readonly agents: readonly Provider[] }[];
   /** Small encrypted values: the person's preferences and connection secrets (D-075). Null removes. */
   vault: { get(name: string): string | undefined; set(name: string, value: string | null): void };
   /** The person's own library (D-077); deleting history leaves it. */
@@ -719,6 +721,8 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     return known !== null && known !== text && !known.endsWith(`\n\n${text}`);
   };
 
+  /** The calendar's usage, until more is recorded or deleted. */
+  let daysKnown: { readonly key: string; readonly days: Awaited<ReturnType<typeof usageDays>> } | undefined;
   const store: PersonalStore = {
     addPrompt({ provider, sessionRef, sessionId, turnKey, at, text, truncated }) {
       const result = transaction(() => {
@@ -948,6 +952,11 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
 
     usageReport: (filter = {}) => reportUsage(q, (ref) => store.conversationInfo(ref), filter),
     usageSince: (from) => usageSince(q, from),
+    async usageDays(from) {
+      const key = `${from}|${store.usageStamp()}`;
+      if (daysKnown?.key !== key) daysKnown = { key, days: await usageDays(q, from) };
+      return daysKnown.days;
+    },
     timeReport: (filter = {}, notRecording = []) => reportTime(q, store, filter, [...notRecording, ...pauses(store.vault)]),
     noteRecording: (on) => noteRecording(store.vault, on),
 
@@ -1023,8 +1032,12 @@ function createStore(db: DatabaseSync, key: Buffer, limits: StoreLimits): Person
     },
     calendar(since) {
       return (
-        q("SELECT date(at, 'localtime') AS day, count(DISTINCT session_ref) AS sessions, sum(type = 'prompt_submit') AS prompts, count(*) AS events FROM timeline WHERE at >= ? GROUP BY day ORDER BY day").all(since) as Row[]
-      ).map((r) => ({ day: r['day'] as string, sessions: Number(r['sessions']), prompts: Number(r['prompts']), events: Number(r['events']) }));
+        q(
+          `SELECT day, count(*) AS sessions, sum(prompts) AS prompts, sum(events) AS events, group_concat(DISTINCT provider) AS agents
+           FROM (SELECT date(at, 'localtime') AS day, session_ref, sum(type = 'prompt_submit') AS prompts, count(*) AS events FROM timeline WHERE at >= ? GROUP BY day, session_ref)
+           JOIN conversations USING (session_ref) GROUP BY day ORDER BY day`,
+        ).all(since) as Row[]
+      ).map((r) => ({ day: r['day'] as string, sessions: Number(r['sessions']), prompts: Number(r['prompts']), events: Number(r['events']), agents: (r['agents'] as string).split(',').sort() as Provider[] }));
     },
     vault: {
       get(name) {

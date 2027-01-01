@@ -2,6 +2,11 @@
 
 What changed for a person who uses A2A. Why and how it was tested: [decisions](docs/DECISIONS.md), [experiments](docs/EXPERIMENTS.md).
 
+## 0.2.14 (not released)
+**Changed**
+- The activity calendar on *Overview* shows a day's prompts, sessions, tokens and active agents as soon as you point at it, or move to it with the arrow keys.
+  Tokens that no agent reported are *Unknown*; a `+` means that some are missing. A click or tap still opens the day's conversations.
+
 ## 0.2.13 (beta, not released yet)
 **Fixed**
 - When the history file cannot be written, for example on a full disk, A2A now says so, keeps up to 200 texts waiting and writes each once when it can.

@@ -790,3 +790,4 @@ The owner decides on: GitHub's description and topics; whether their own compute
 using GitHub's no-reply address for new commits (the current address is in all public ones, and history is not rewritten).
 The live TLS key was limited and replaced on 2026-12-25 with the owner's approval. The owner decides on: code signing for a later version.
 Codex's `/hooks` review stays untested (accepted by the owner, 2026-12-21). The owner decides on each push and on releasing.
+- **Calendar tooltip: DONE, awaiting review (2027-01-01, EXP-4.85).** Version 0.2.14 in the source, not built, installed, tagged or released. Tag `v0.2.13` and its draft are untouched. The release description `docs/releases/v0.2.14.md` is still to be written.
